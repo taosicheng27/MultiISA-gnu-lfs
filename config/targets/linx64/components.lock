@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 目标锁：linx64（默认目标，V1.0.0 统一布局，L4）
+# 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
+target:
+  name: "linx64"
+  arch_label: "linx64"
+  triplet: "linx64-unknown-linux-gnu"
+  build_triplet: "x86_64-pc-linux-gnu"
+  kernel_arch: "linx"
+  kernel_root: "src/targets/linx64/linux-6.18.8-linx"
+  dynamic_loader: "/lib/ld-linux-linx64.so.1"
+  elf_machine: "0xe9"
+  patch_dir: "patches/targets/linx64"
+  layout: "unified (build/targets/linx64, logs/targets/linx64)"
+  conformance: "L4"
+  boot_firmware: "QEMU virt built-in MBR disk boot ROM (p1 raw ELF kernel + p2 ext4 root; no UEFI/BIOS/GRUB)"
+  scope: "full LFS 13.1-systemd (31 stages incl. chapter11-diskboot) + debugging/QEMU/systemd-boot + L4 disk boot"

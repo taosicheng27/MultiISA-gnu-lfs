@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # shellcheck shell=bash
 # LFS 构建环境。与宿主工具链环境分开，避免污染。
+#
+# 多目标对称构建布局：
+#   LFS_TARGET_NAME=<linx64|x86_64|aarch64|riscv64|loongarch64> 选择目标（默认 linx64）。
+#   每个目标由 config/targets/<name>/target.env 描述，统一目录模型：
+#   build/targets/<name>/{lfs,src,lfs-build,lfs-stamps,host}、
+#   logs/targets/<name>/{lfs,tests}、config/targets/<name>/lfs-stages.tsv、
+#   patches/targets/<name>/（+ patches/common/）、out/src/images/targets/<name>/。
 set -euo pipefail
 
 LFS_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,21 +16,72 @@ GNU_LFS_ROOT="$(cd "$LFS_SCRIPTS_DIR/../.." && pwd)"
 # shellcheck source=../../config/versions.env
 source "$GNU_LFS_ROOT/config/versions.env"
 
-export LFS="$GNU_LFS_ROOT/build/lfs"
-export LFS_TGT="${LFS_TGT:-linx64-unknown-linux-gnu}"
+LFS_TARGET_NAME="${LFS_TARGET_NAME:-linx64}"
+export LFS_TARGET_NAME
+TARGET_ENV="$GNU_LFS_ROOT/config/targets/$LFS_TARGET_NAME/target.env"
+if [[ ! -f "$TARGET_ENV" ]]; then
+  echo "ERROR: unknown LFS target '$LFS_TARGET_NAME' (missing $TARGET_ENV)" >&2
+  echo "       available: $(cd "$GNU_LFS_ROOT/config/targets" 2>/dev/null && ls -d */ | tr -d '/' | tr '\n' ' ')" >&2
+  exit 1
+fi
+# shellcheck source=../../config/targets/linx64/target.env
+source "$TARGET_ENV"
+
+export TARGET_NAME TARGET_ARCH_LABEL TARGET_TRIPLET TARGET_BUILD_TRIPLET
+export TARGET_KERNEL_ARCH TARGET_KERNEL_ROOT TARGET_MIN_KERNEL
+export TARGET_KERNEL_VERSION TARGET_KERNEL_CONFIG TARGET_KERNEL_ARTIFACT
+export TARGET_KERNEL_BOOT_IMAGE TARGET_IMAGE_FILE TARGET_MESON_CPU_FAMILY
+export TARGET_DYNAMIC_LOADER TARGET_DYNAMIC_LOADER_PATH TARGET_ELF_MACHINE
+export TARGET_LIBDIR TARGET_SLIBDIR TARGET_RTLDDIR TARGET_LIBC_SO_PATH
+export TARGET_MIN_KERNEL="${TARGET_MIN_KERNEL:-5.4}"
+export TARGET_QEMU_USER TARGET_QEMU_SYSTEM TARGET_QEMU_USER_STATIC
+export TARGET_HAS_LINX_OVERLAY TARGET_CONFIG_SUB_REF TARGET_GCC_PATCH_MARKER
+export TARGET_PATCH_DIR TARGET_LEGACY_LAYOUT TARGET_CONFORMANCE
+export TARGET_OS_NAME TARGET_OS_ID
+export TARGET_ROOT TARGET_HOST_BUILD_ROOT TARGET_OUT_ROOT TARGET_SRC_ROOT TARGET_IMAGES_ROOT
+
+resolve_cmd() {
+  local c="$1"
+  if [[ "$c" == */* ]]; then
+    printf '%s\n' "$c"
+  elif [[ -x "$BASELINE/qemu/bin/$c" ]]; then
+    printf '%s\n' "$BASELINE/qemu/bin/$c"
+  elif [[ -x "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c" ]]; then
+    printf '%s\n' "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c"
+  elif command -v "$c" >/dev/null 2>&1; then
+    command -v "$c"
+  else
+    printf '%s\n' "$c"
+  fi
+}
+
+# 目标布局：所有目标统一为 build/targets/<target>/ 对称隔离布局。
+_target_root="$GNU_LFS_ROOT/build/targets/$LFS_TARGET_NAME"
+export LFS="$_target_root/lfs"
+export LFS_SRC="$_target_root/src"
+export LFS_BUILD="$_target_root/lfs-build"
+export LFS_STAMPS="$_target_root/lfs-stamps"
+export LFS_LOGS_DIR="$LOGS_ROOT/targets/$LFS_TARGET_NAME/lfs"
+export TEST_LOGS_DIR="$LOGS_ROOT/targets/$LFS_TARGET_NAME/tests"
+export TARGET_STAGES_FILE="$GNU_LFS_ROOT/config/targets/$LFS_TARGET_NAME/lfs-stages.tsv"
+unset _target_root
+
+export LFS_TGT="$TARGET_TRIPLET"
 export LFS_SOURCES="$LFS_PACKAGES"
-export LFS_SRC="$GNU_LFS_ROOT/build/src"
-export LFS_BUILD="$GNU_LFS_ROOT/build/lfs-build"
 export LFS_TOOLS="$LFS/tools"
-export LFS_STAMPS="$GNU_LFS_ROOT/build/lfs-stamps"
 export PATH="$LFS_TOOLS/bin:$PATH"
 export LC_ALL=POSIX
 export LANG=POSIX
 export PYTHONDONTWRITEBYTECODE=1
-# 隔离宿主机交叉编译与头文件/库搜索环境变量，防止污染 OpenSSL Configure / Kbuild / pkg-config。
 unset CROSS_COMPILE ARCH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR \
   CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
-# R3：编译并发使用 JOBS（默认自适应宿主核心数；所有 install 显式使用 -j1）。
+# 目标侧 QEMU 用户态/系统态（linx64 为 vendor 基线，其它目标为宿主 qemu-*）。
+export QEMU_USER="$(resolve_cmd "$TARGET_QEMU_USER")"
+export QEMU_SYSTEM="$(resolve_cmd "$TARGET_QEMU_SYSTEM")"
+export TARGET_QEMU_USER_STATIC="$(resolve_cmd "$TARGET_QEMU_USER_STATIC")"
+export TARGET_QEMU_USER="$QEMU_USER"
+export TARGET_QEMU_SYSTEM="$QEMU_SYSTEM"
+# 编译并发自适应宿主 CPU 核心数（支持 JOBS / MAX_JOBS 覆盖）。
 export MAKEFLAGS="-j$JOBS"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}" # 2026-01-01
 export TMPDIR="$TMP_ROOT"
@@ -32,15 +91,14 @@ umask 022
 
 export LOGS_ROOT
 mkdir -p "$LFS" "$LFS_SRC" "$LFS_BUILD" "$LFS_TOOLS" "$LFS_STAMPS" \
-  "$LOGS_ROOT/lfs" "$TMP_ROOT"
+  "$LFS_LOGS_DIR" "$TEST_LOGS_DIR" "$TMP_ROOT"
 
-# 异地工作区自动重定位：当工作区路径变化时自动同步预构建工具链 specs 与元数据。
-if [[ -d "$LFS" && -f "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" ]] && \
+if [[ -d "$GNU_LFS_ROOT/build/targets" && -f "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" ]] && \
    [[ "$(cat "$GNU_LFS_ROOT/build/.relocated-workspace" 2>/dev/null || true)" != "$WORKSPACE" ]]; then
   RELOCATE_QUIET=1 bash "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" --quiet
 fi
 
-# 策略护栏（R3 / R1 落地约束）：临时目录必须在 $WORKSPACE/tmp 下。
+# 策略护栏：临时目录必须在 $WORKSPACE/tmp 下。
 if [[ "$TMP_ROOT" != "$WORKSPACE/tmp" ]]; then
   echo "ERROR: TMP_ROOT=$TMP_ROOT，必须是 \$WORKSPACE/tmp" >&2; exit 1
 fi
@@ -61,13 +119,52 @@ require_file() { [[ -f "$1" ]] || die "missing file: $1"; }
 require_dir()  { [[ -d "$1" ]] || die "missing dir: $1"; }
 require_exec() { [[ -x "$1" ]] || die "missing executable: $1"; }
 
-# LFS 书中的包解压到 $LFS_SRC/<name>；只允许从共享包池取源码。
+# QEMU 系统测试/启动冒烟串行锁与可选负载门限（见 qemu-test-lock.sh）。
+# shellcheck source=../qemu-test-lock.sh
+source "$GNU_LFS_ROOT/scripts/qemu-test-lock.sh"
+
+# 确保完整内核源码树可用：非 linx 目标按需从只读 13.1 包池解包到
+# src/targets/<t>/linux-<ver>；linx64 使用已维护的可写源码树。
+lfs_ensure_kernel_source() {
+  local root="$1"
+  if [[ -f "$root/Makefile" ]]; then
+    return 0
+  fi
+  case "$root" in
+    "$TARGET_SRC_ROOT"/*) ;;
+    *) die "kernel root must be under $TARGET_SRC_ROOT (got $root)" ;;
+  esac
+  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
+    die "manual kernel source missing: $root"
+  fi
+  local tarball="$LFS_SOURCES/linux-${TARGET_KERNEL_VERSION}.tar.xz"
+  require_file "$tarball"
+  mkdir -p "$(dirname "$root")"
+  log "extracting $(basename "$tarball") -> $root"
+  rm -rf "$root"
+  tar -xf "$tarball" -C "$(dirname "$root")"
+  local extracted="$(dirname "$root")/linux-${TARGET_KERNEL_VERSION}"
+  [[ -d "$extracted" ]] || die "unexpected tarball layout: $tarball"
+  if [[ "$extracted" != "$root" ]]; then
+    mv "$extracted" "$root"
+  fi
+  [[ -f "$root/Makefile" ]] || die "kernel source incomplete: $root"
+}
+
+# LFS 书中的包解压到 $LFS_SRC/<name>；只允许从 13.1 包池取源码。
 extract_tarball() {
   local tarball="$1"
   local name
   name="$(basename "$tarball")"
   name="${name%.tar.xz}"; name="${name%.tar.gz}"; name="${name%.tar.bz2}"
   name="${name%.tar}"
+  if [[ "${MANUAL_DEV:-0}" == "1" && -d "$GNU_LFS_ROOT/src/$name" ]]; then
+    if [[ -L "$LFS_SRC/$name" || ! -e "$LFS_SRC/$name" ]]; then
+      ln -sfn "$GNU_LFS_ROOT/src/$name" "$LFS_SRC/$name"
+    fi
+    log "MANUAL_DEV=1: using hand-maintained source $GNU_LFS_ROOT/src/$name"
+    return 0
+  fi
   if [[ -d "$LFS_SRC/$name" ]]; then
     log "reusing $LFS_SRC/$name"
     return 0
@@ -78,23 +175,88 @@ extract_tarball() {
   [[ -d "$LFS_SRC/$name" ]] || die "unexpected tarball layout: $tarball"
 }
 
-# Older autotools tarballs do not know linx64. Reuse the patched
-# config.sub from the binutils source tree (LFS 13.1 + Linx patch).
-lfs_use_linx_config_sub() {
-  local dir="$1" f
-  local ref="$LFS_SRC/binutils-2.47/config.sub"
+# Older autotools tarballs do not know linx64 (and some do not know the
+# LFS cross triplets).  Reuse the patched config.sub from the binutils tree.
+lfs_use_config_sub() {
+  local dir="$1"
+  local ref="$TARGET_CONFIG_SUB_REF"
   if [[ ! -f "$ref" ]]; then
-    ref="$GNU_LFS_ROOT/src/binutils-2.47/config.sub"
+    ref="$TARGET_SRC_ROOT/binutils-2.47/config.sub"
+  fi
+  if [[ ! -f "$ref" ]]; then
+    ref="$LFS_SRC/binutils-2.47/config.sub"
+  fi
+  if [[ ! -f "$ref" ]]; then
+    # Non-linx targets have no extracted binutils tree yet at chapter06
+    # start; pull config.sub straight from the read-only 13.1 tarball.
+    ref="$LFS_BUILD/.ref-config.sub"
+    if [[ ! -f "$ref" ]]; then
+      local tarball="$LFS_SOURCES/binutils-${BINUTILS_VERSION}.tar.xz"
+      require_file "$tarball"
+      tar -xOf "$tarball" "binutils-${BINUTILS_VERSION}/config.sub" >"$ref"
+    fi
+    chmod +x "$ref"
   fi
   require_file "$ref"
-  rm -f "$dir/config.sub"
   cp "$ref" "$dir/config.sub"
-  while IFS= read -r -d '' f; do
-    [[ "$f" == "$dir/config.sub" ]] && continue
-    rm -f "$f"
-    cp "$ref" "$f"
-  done < <(find "$dir" -maxdepth 5 \( -type f -o -type l \) -name 'config.sub' -print0 2>/dev/null)
+  # Link-style config.sub files use a project-provided "config.sub" in
+  # nested dirs such as build-aux/config.sub, build-aux/m4-autogen/config.sub,
+  # conftools/config.sub, etc.
+  if [[ -f "$ref" && -x "$ref" ]]; then
+    while IFS= read -r -d '' sub; do
+      cp "$ref" "$sub"
+    done < <(find "$dir" -mindepth 2 -type f -name config.sub -print0 2>/dev/null)
+  fi
   return 0
+}
+# 兼容旧调用名（Linx 阶段脚本既有引用）。
+lfs_use_linx_config_sub() { lfs_use_config_sub "$@"; }
+
+# 应用补丁序列：先应用 <TARGET_PATCH_DIR>/<component>，后应用 patches/common/<component>。
+# 每个补丁：可正向 dry-run -> 应用；可反向 dry-run -> 已应用；否则失败。
+# 可选第三个参数为要跳过的补丁文件名（供阶段脚本单独预处理特定补丁）。
+lfs_apply_patches() {
+  local comp="$1" srcdir="$2" exclude="${3:-}"
+  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
+    log "MANUAL_DEV=1: using hand-maintained source (skip patches: $comp)"
+    return 0
+  fi
+  local dir patch_file
+  # 先应用目标专属补丁，再应用跨目标公共补丁（公共补丁若已被目标补丁覆盖，
+  # 反向 dry-run 会判定“已应用”；例如 linx64 的 0001-linx-skeleton 已包含
+  # common/gcc 的 libstdc++ 修复）。
+  for dir in "$TARGET_PATCH_DIR/$comp" "$GNU_LFS_ROOT/patches/common/$comp"; do
+    [[ -d "$dir" ]] || continue
+    for patch_file in "$dir"/*.patch; do
+      [[ -e "$patch_file" ]] || continue
+      if [[ -n "$exclude" && "$(basename "$patch_file")" == "$exclude" ]]; then
+        continue
+      fi
+      if patch -Np1 --dry-run -d "$srcdir" <"$patch_file" >/dev/null 2>&1; then
+        log "applying $(basename "$patch_file")"
+        patch -Np1 -d "$srcdir" <"$patch_file"
+      elif patch -R -Np1 --dry-run -d "$srcdir" <"$patch_file" >/dev/null 2>&1; then
+        log "already applied: $(basename "$patch_file")"
+      else
+        die "patch does not apply: $patch_file"
+      fi
+    done
+  done
+}
+
+# 带“整序列已应用”标记的补丁应用（用于存在重叠补丁的组件，如 gcc）。
+lfs_apply_patches_marked() {
+  local comp="$1" srcdir="$2" marker="$3"
+  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
+    log "MANUAL_DEV=1: using hand-maintained source (skip patches: $comp)"
+    return 0
+  fi
+  if [[ -f "$marker" ]]; then
+    log "$comp patch series already applied: $marker"
+    return 0
+  fi
+  lfs_apply_patches "$comp" "$srcdir"
+  touch "$marker"
 }
 
 # Build a simple chapter-6 autotools package with the pass1 cross compiler.
@@ -112,7 +274,7 @@ lfs_build_simple_pkg() {
   extract_tarball "$tarball"
   local src="$LFS_SRC/$srcdir"
   require_dir "$src"
-  lfs_use_linx_config_sub "$src"
+  lfs_use_config_sub "$src"
 
   local build="$LFS_BUILD/$name"
   rm -rf "$build"
@@ -120,11 +282,11 @@ lfs_build_simple_pkg() {
   cd "$build"
 
   local triplet
-  triplet="x86_64-pc-linux-gnu"
+  triplet="$TARGET_BUILD_TRIPLET"
 
   log "configure $name (host=$LFS_TGT)"
   CC="$LFS_TGT-gcc" CXX="$LFS_TGT-g++" \
-  CFLAGS="${CFLAGS--O2 -fPIE}" \
+  CFLAGS="${CFLAGS--O2 -fPIC}" \
   LDFLAGS="${LDFLAGS--pie}" \
   ac_cv_c_stack_direction=-1 \
   sv_cv_stack_direction=-1 \
@@ -144,63 +306,4 @@ lfs_build_simple_pkg() {
   make -j1 DESTDIR="$LFS" install
 
   touch "$stamp"
-}
-
-# 返回有序补丁序列已经应用到 $dir 的最大前缀长度（栈尾反向检测）。
-lfs_patch_series_applied_count() {
-  local dir="$1"
-  shift
-  local -a patches=("$@")
-  local stamp="$dir/.linx-patches-applied"
-  local count=0 i base sha
-  if [[ -f "$stamp" ]]; then
-    for ((i = 0; i < ${#patches[@]}; i++)); do
-      base="$(basename "${patches[$i]}")"
-      sha="$(sha256sum "${patches[$i]}" | awk '{print $1}')"
-      if grep -Fxq "${sha}  ${base}" "$stamp" 2>/dev/null; then
-        count=$((i + 1))
-      else
-        break
-      fi
-    done
-    printf '%s\n' "$count"
-    return 0
-  fi
-  for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
-    if patch -d "$dir" -p1 -F0 --dry-run --reverse --force --silent <"${patches[$i]}" >/dev/null 2>&1; then
-      printf '%s\n' "$((i + 1))"
-      return 0
-    fi
-  done
-  printf '0\n'
-}
-
-# 幂等应用有序补丁序列：已应用前缀跳过，只应用剩余后缀并记录序列标记。
-lfs_apply_patch_series() {
-  local label="$1" dir="$2"
-  shift 2
-  local -a patches=("$@")
-  local stamp="$dir/.linx-patches-applied"
-  local applied i p base sha
-  if ((${#patches[@]} == 0)); then
-    log "$label: no patches to apply"
-    return 0
-  fi
-  require_dir "$dir"
-  applied="$(lfs_patch_series_applied_count "$dir" "${patches[@]}")"
-  for ((i = 0; i < ${#patches[@]}; i++)); do
-    p="${patches[$i]}"
-    base="$(basename "$p")"
-    sha="$(sha256sum "$p" | awk '{print $1}')"
-    if ((i < applied)); then
-      log "$label: already applied $base"
-    else
-      log "$label: applying $base"
-      patch -d "$dir" -p1 --forward --batch --silent <"$p" \
-        || die "$label: patch failed: $p"
-    fi
-    if [[ ! -f "$stamp" ]] || ! grep -Fxq "${sha}  ${base}" "$stamp" 2>/dev/null; then
-      printf '%s  %s\n' "$sha" "$base" >>"$stamp"
-    fi
-  done
 }

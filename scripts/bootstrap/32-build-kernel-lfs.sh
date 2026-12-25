@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 32：从锁定 LinxISA/linux (6.18.8) + patches/kernel/0000..0014-*.patch
-#          与 linx_lfs_defconfig（CONFIG_LINX_INTC=n）编译并引导验证 P02（vendor/kernel/lfs-6.18.8-linx/）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从锁定 LinxISA/linux (6.18.8) + patches/targets/linx64/kernel/0000..0019-*.patch
+#          与 linx_lfs_defconfig（CONFIG_LINX_INTC=n + CONFIG_DEBUG_INFO_DWARF4=y）编译并引导验证
+#          LFS-Kernel（vendor/kernel/lfs-6.18.8-linx/）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +21,7 @@ done
 
 LFS_KDIR="$BASELINE/kernel/lfs-6.18.8-linx"
 if (( FORCE == 0 )) && [[ -f "$LFS_KDIR/vmlinux-6.18.8-linx" && -f "$LFS_KDIR/System.map-6.18.8-linx" && -f "$LFS_KDIR/config-6.18.8-linx" ]]; then
-  log "[32] reusing existing P02 LFS kernel in $LFS_KDIR (use --force to rebuild)"
+  log "[32] reusing existing LFS-Kernel LFS kernel in $LFS_KDIR (use --force to rebuild)"
   exit 0
 fi
 
@@ -36,16 +38,15 @@ require_exec "$QEMU_SYSTEM_BASELINE"
 require_file "$PROOF_INITRD"
 
 rm -rf "$WORK_SRC" "$BUILD"
-mkdir -p "$WORK_SRC" "$BUILD" "$LFS_KDIR"
+mkdir -p "$WORK_SRC" "$BUILD" "$LFS_KDIR" "$(dirname "$KERNEL_SRC")"
 tar -C "$LINUX_BASE" --exclude='.git' -cf - . | tar -C "$WORK_SRC" -xf -
 
 kernel_patches=()
-for kp in "$ROOT"/patches/kernel/*.patch; do
+for kp in "$ROOT"/patches/targets/linx64/kernel/*.patch; do
   [[ -f "$kp" ]] && kernel_patches+=("$kp")
 done
 apply_patch_series "linux-lfs" "$WORK_SRC" "${kernel_patches[@]}"
 
-# 同步已打补丁的内核工作树至 src/linux-6.18.8-linx，供后续 LFS 阶段直接复用
 rm -rf "$KERNEL_SRC"
 mkdir -p "$KERNEL_SRC"
 tar -C "$WORK_SRC" -cf - . | tar -C "$KERNEL_SRC" -xf -
@@ -58,11 +59,11 @@ MAKE_K=(
   KBUILD_BUILD_TIMESTAMP="Thu Jan  1 00:00:00 UTC 2026"
   make -C "$WORK_SRC" O="$BUILD" ARCH=linx
   "LLVM=$LLVM_BIN/"
-  "CC=$LLVM_BIN/clang --target=linx64-unknown-linux-gnu -fintegrated-as"
+  "CC=$LLVM_BIN/clang --target=linx64-unknown-linux-gnu -fintegrated-as -ffile-prefix-map=$WORK_SRC=. -ffile-prefix-map=$BUILD=. -ffile-prefix-map=$WORKSPACE=."
   "HOSTCC=cc" "HOSTCXX=c++"
 )
 
-log "[32] configuring linx_lfs_defconfig (CONFIG_LINX_INTC=n)"
+log "[32] configuring linx_lfs_defconfig (CONFIG_LINX_INTC=n, DWARF4=y)"
 "${MAKE_K[@]}" linx_lfs_defconfig >"$LOG" 2>&1 || { tail -n 50 "$LOG" >&2; die "linx_lfs_defconfig failed; see $LOG"; }
 
 for opt in LINX_INTC_DRIVER SERIAL_EARLYCON CGROUPS MEMCG CGROUP_SCHED \
@@ -70,21 +71,24 @@ for opt in LINX_INTC_DRIVER SERIAL_EARLYCON CGROUPS MEMCG CGROUP_SCHED \
            BLK_CGROUP BPF_SYSCALL CGROUP_BPF EPOLL SIGNALFD TIMERFD EVENTFD \
            AIO INOTIFY_USER FANOTIFY SYSVIPC POSIX_MQUEUE PID_NS USER_NS \
            IPC_NS SECCOMP SECCOMP_FILTER EXT4_FS EXT4_FS_POSIX_ACL \
-           UNIX98_PTYS BLK_DEV_LOOP VIRTIO_NET; do
+           UNIX98_PTYS BLK_DEV_LOOP VIRTIO_NET DEBUG_INFO_DWARF4; do
   grep -q "^CONFIG_${opt}=y$" "$BUILD/.config" || die "linx_lfs_defconfig missing CONFIG_${opt}=y"
 done
 if grep -q '^CONFIG_LINX_INTC=y$' "$BUILD/.config"; then
   die "linx_lfs_defconfig must keep CONFIG_LINX_INTC disabled"
 fi
 
-log "[32] building P02 LFS vmlinux (-j$BOOTSTRAP_JOBS)"
+log "[32] building LFS-Kernel LFS vmlinux (-j$BOOTSTRAP_JOBS)"
 "${MAKE_K[@]}" "KALLSYMS_EXTRA_PASS=128" -j"$BOOTSTRAP_JOBS" vmlinux \
-  >>"$LOG" 2>&1 || { tail -n 80 "$LOG" >&2; die "P02 LFS vmlinux build failed; see $LOG"; }
+  >>"$LOG" 2>&1 || { tail -n 80 "$LOG" >&2; die "LFS-Kernel LFS vmlinux build failed; see $LOG"; }
 
 require_file "$BUILD/vmlinux"
 require_file "$BUILD/System.map"
+if ! "$LLVM_BIN/llvm-readelf" -S "$BUILD/vmlinux" 2>/dev/null | grep -q '\.debug_info'; then
+  die "LFS-Kernel LFS vmlinux missing .debug_info section (check LLVM 0002 DWARF4 patch)"
+fi
 
-log "[32] running QEMU boot smoke test for P02 LFS vmlinux"
+log "[32] running QEMU boot smoke test for LFS-Kernel LFS vmlinux"
 : >"$BOOT_LOG"
 set +e
 env \
@@ -102,13 +106,13 @@ set -e
 
 if grep -Eq 'Unable to handle kernel paging request|Oops' "$BOOT_LOG"; then
   tail -n 40 "$BOOT_LOG" >&2
-  die "P02 LFS kernel oops during boot; see $BOOT_LOG"
+  die "LFS-Kernel LFS kernel oops during boot; see $BOOT_LOG"
 fi
-grep -Fq 'linx_pc_watch: pc=0x10000' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "P02 kernel missed pc=0x10000"; }
-grep -Fq 'linx_pc_watch: pc=0x10002' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "P02 kernel missed pc=0x10002"; }
+grep -Fq 'linx_pc_watch: pc=0x10000' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "LFS-Kernel kernel missed pc=0x10000"; }
+grep -Fq 'linx_pc_watch: pc=0x10002' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "LFS-Kernel kernel missed pc=0x10002"; }
 
 cp -f "$BUILD/vmlinux" "$LFS_KDIR/vmlinux-6.18.8-linx"
 cp -f "$BUILD/System.map" "$LFS_KDIR/System.map-6.18.8-linx"
 cp -f "$BUILD/.config" "$LFS_KDIR/config-6.18.8-linx"
 
-log "[32] P02 ready: $LFS_KDIR/vmlinux-6.18.8-linx"
+log "[32] LFS-Kernel ready: $LFS_KDIR/vmlinux-6.18.8-linx"

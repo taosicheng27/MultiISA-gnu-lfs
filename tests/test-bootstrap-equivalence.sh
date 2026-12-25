@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 自动化等价性验收测试：逐项比对从锁定上游源码全新编译生成的 P01~P10 与原预置参考成品的一致性。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 自动化等价性验收测试：逐项比对从锁定上游源码全新编译生成的 UAPI-Headers~ISA-Catalog 与原预置参考成品的一致性。
 #
 # 用法：
-#   bash tests/test-bootstrap-equivalence.sh [--ref-dir tmp/reference-v0.7.0]
+#   bash tests/test-bootstrap-equivalence.sh [--ref-dir tmp/reference-baseline]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../scripts/00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-REF_ROOT="$TMP_ROOT/reference-v0.7.0"
+REF_ROOT="$TMP_ROOT/reference-baseline"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ref-dir) REF_ROOT="$2"; shift 2 ;;
@@ -36,57 +37,57 @@ WORK_TMP="$(mktemp -d "$TMP_ROOT/equiv-check.XXXXXX")"
 trap 'rm -rf "$WORK_TMP"' EXIT
 
 echo "======================================================================"
-echo " Bootstrap Source-Build Equivalence Verification (P01 ~ P10)"
+echo " Bootstrap Source-Build Equivalence Verification (UAPI / LLVM / Kernel / musl / QEMU / ISA)"
 echo "   New build : $NEW_VENDOR"
 echo "   Reference : $REF_VENDOR"
 echo "======================================================================"
 
 # ----------------------------------------------------------------------
-# P10: linxisa-v0.58.json (100% Bit-for-Bit SHA256 Identical)
+# ISA-Catalog: linxisa-v0.58.json (100% Bit-for-Bit SHA256 Identical)
 # ----------------------------------------------------------------------
-echo "== [P10] ISA Machine Catalog (linxisa-v0.58.json) =="
+echo "== [ISA-Catalog] ISA Machine Catalog (linxisa-v0.58.json) =="
 sha_new="$(sha256sum "$NEW_VENDOR/isa/linxisa-v0.58.json" | awk '{print $1}')"
 sha_ref="$(sha256sum "$REF_VENDOR/isa/linxisa-v0.58.json" | awk '{print $1}')"
 if [[ "$sha_new" == "$sha_ref" ]]; then
-  pass "P10 linxisa-v0.58.json SHA-256 100% identical ($sha_new)"
+  pass "ISA-Catalog linxisa-v0.58.json SHA-256 100% identical ($sha_new)"
 else
-  fail "P10 SHA-256 mismatch: new=$sha_new ref=$sha_ref"
+  fail "ISA-Catalog SHA-256 mismatch: new=$sha_new ref=$sha_ref"
 fi
 
 # ----------------------------------------------------------------------
-# P01: Kernel UAPI Headers (985 .h files, 100% Bit-for-Bit Identical)
+# UAPI-Headers: Kernel UAPI Headers (985 .h files, 100% Bit-for-Bit Identical)
 # ----------------------------------------------------------------------
-echo "== [P01] Linux 6.18.8 UAPI Headers (uapi-headers-6.18.8-linx) =="
+echo "== [UAPI-Headers] Linux 6.18.8 UAPI Headers (uapi-headers-6.18.8-linx) =="
 if diff -ruN "$REF_VENDOR/kernel/uapi-headers-6.18.8-linx" "$NEW_VENDOR/kernel/uapi-headers-6.18.8-linx" >"$WORK_TMP/p01.diff"; then
   cnt="$(find "$NEW_VENDOR/kernel/uapi-headers-6.18.8-linx" -type f -name '*.h' | wc -l)"
-  pass "P01 all $cnt UAPI .h files 100% byte-for-byte identical (diff -ruN = 0)"
+  pass "UAPI-Headers all $cnt UAPI .h files 100% byte-for-byte identical (diff -ruN = 0)"
 else
   head -n 30 "$WORK_TMP/p01.diff" >&2
-  fail "P01 UAPI headers differ from reference"
+  fail "UAPI-Headers UAPI headers differ from reference"
 fi
 
 # ----------------------------------------------------------------------
-# P09: QEMU Foreign Prebuilt Blobs Elimination
+# QEMU Foreign Prebuilt Blobs Elimination
 # ----------------------------------------------------------------------
-echo "== [P09] QEMU Foreign Prebuilt Blobs Elimination (src/qemu-linx) =="
-foreign_vdso="$(find "$ROOT/src/qemu-linx/linux-user" -type f -name 'vdso*.so' 2>/dev/null | wc -l)"
-foreign_rom="$(find "$ROOT/src/qemu-linx/pc-bios" -maxdepth 2 -type f \( -name '*.bin' -o -name '*.rom' -o -name '*.img' -o -name '*.lid' -o -name '*.ndrv' -o -name '*.bz2' -o -name '*.dtb' -o -name 'openbios-*' -o -name 'palcode-*' -o -name 'u-boot*' \) 2>/dev/null | wc -l)"
+echo "== [QEMU-Blob-Free] QEMU Foreign Prebuilt Blobs Elimination (src/targets/linx64/qemu-linx) =="
+foreign_vdso="$(find "$ROOT/src/targets/linx64/qemu-linx/linux-user" -type f -name 'vdso*.so' 2>/dev/null | wc -l)"
+foreign_rom="$(find "$ROOT/src/targets/linx64/qemu-linx/pc-bios" -maxdepth 2 -type f \( -name '*.bin' -o -name '*.rom' -o -name '*.img' -o -name '*.lid' -o -name '*.ndrv' -o -name '*.bz2' -o -name '*.dtb' -o -name 'openbios-*' -o -name 'palcode-*' -o -name 'u-boot*' \) 2>/dev/null | wc -l)"
 if (( foreign_vdso == 0 && foreign_rom == 0 )); then
-  pass "P09 eliminated: 0 foreign vdso*.so and 0 foreign pc-bios binary blobs in src/qemu-linx"
+  pass "Foreign blobs eliminated: 0 foreign vdso*.so and 0 foreign pc-bios binary blobs in src/targets/linx64/qemu-linx"
 else
-  fail "P09 remaining foreign blobs: vdso=$foreign_vdso rom=$foreign_rom"
+  fail "Remaining foreign blobs: vdso=$foreign_vdso rom=$foreign_rom"
 fi
 
 # ----------------------------------------------------------------------
-# P03: LLVM/Clang/LLD 23 Commit Identity & Target Codegen Bit-for-Bit Check
+# LLVM-Toolchain: LLVM/Clang/LLD 23 Commit Identity & Target Codegen Bit-for-Bit Check
 # ----------------------------------------------------------------------
-echo "== [P03] LinxISA LLVM/Clang/LLD 23 Toolchain & Oracle Target Codegen =="
+echo "== [LLVM-Toolchain] LinxISA LLVM/Clang/LLD 23 Toolchain & Oracle Target Codegen =="
 ver_new="$("$NEW_VENDOR/llvm/bin/clang" --version | head -n 1)"
 ver_ref="$("$REF_VENDOR/llvm/bin/clang" --version | head -n 1)"
 if [[ "$ver_new" == "$ver_ref" ]]; then
-  pass "P03 clang --version exact match: $ver_new"
+  pass "LLVM-Toolchain clang --version exact match: $ver_new"
 else
-  fail "P03 clang --version mismatch: new='$ver_new' ref='$ver_ref'"
+  fail "LLVM-Toolchain clang --version mismatch: new='$ver_new' ref='$ver_ref'"
 fi
 
 cat >"$WORK_TMP/oracle_probe.c" <<'EOF'
@@ -130,36 +131,36 @@ for sec in (".text", ".data", ".rela.text", ".note.pto.isa"):
     assert s_new[sec] == s_ref[sec], f"section {sec} differs ({len(s_new[sec])} vs {len(s_ref[sec])})"
 PY
 if [[ $? -eq 0 ]]; then
-  pass "P03 target linx64 codegen (.text, .data, .rela.text, .note.pto.isa) 100% byte-identical to reference clang"
+  pass "LLVM-Toolchain target linx64 codegen (.text, .data, .rela.text, .note.pto.isa) 100% byte-identical to reference clang"
 else
-  fail "P03 target linx64 codegen differs from reference clang"
+  fail "LLVM-Toolchain target linx64 codegen differs from reference clang"
 fi
 
 # ----------------------------------------------------------------------
-# P06 & P07: musl libc.a (1350 members) & hello-linx64.elf
+# musl-Sysroot & Smoke-ELF: musl libc.a (1350 members) & hello-linx64.elf
 # ----------------------------------------------------------------------
-echo "== [P06] LinxISA musl Static C Library (musl/lib/libc.a) =="
+echo "== [musl-Sysroot] LinxISA musl Static C Library (musl/lib/libc.a) =="
 "$NEW_VENDOR/llvm/bin/llvm-ar" t "$NEW_VENDOR/musl/lib/libc.a" | LC_ALL=C sort >"$WORK_TMP/musl_members_new.txt"
 "$NEW_VENDOR/llvm/bin/llvm-ar" t "$REF_VENDOR/musl/lib/libc.a" | LC_ALL=C sort >"$WORK_TMP/musl_members_ref.txt"
 if diff -u "$WORK_TMP/musl_members_ref.txt" "$WORK_TMP/musl_members_new.txt" >"$WORK_TMP/musl_members.diff"; then
   mcnt="$(wc -l <"$WORK_TMP/musl_members_new.txt")"
-  pass "P06 musl libc.a archive member list 100% identical ($mcnt .lo objects)"
+  pass "musl-Sysroot musl libc.a archive member list 100% identical ($mcnt .lo objects)"
 else
   head -n 20 "$WORK_TMP/musl_members.diff" >&2
-  fail "P06 musl libc.a member list differs"
+  fail "musl-Sysroot musl libc.a member list differs"
 fi
 
 "$NEW_VENDOR/llvm/bin/llvm-nm" --defined-only -g "$NEW_VENDOR/musl/lib/libc.a" 2>/dev/null | awk 'NF>=3{print $2, $3}' | LC_ALL=C sort -u >"$WORK_TMP/musl_syms_new.txt"
 "$NEW_VENDOR/llvm/bin/llvm-nm" --defined-only -g "$REF_VENDOR/musl/lib/libc.a" 2>/dev/null | awk 'NF>=3{print $2, $3}' | LC_ALL=C sort -u >"$WORK_TMP/musl_syms_ref.txt"
 if diff -u "$WORK_TMP/musl_syms_ref.txt" "$WORK_TMP/musl_syms_new.txt" >"$WORK_TMP/musl_syms.diff"; then
   scnt="$(wc -l <"$WORK_TMP/musl_syms_new.txt")"
-  pass "P06 musl libc.a exported global symbols 100% identical ($scnt symbols)"
+  pass "musl-Sysroot musl libc.a exported global symbols 100% identical ($scnt symbols)"
 else
   head -n 20 "$WORK_TMP/musl_syms.diff" >&2
-  fail "P06 musl libc.a exported global symbols differ"
+  fail "musl-Sysroot musl libc.a exported global symbols differ"
 fi
 
-echo "== [P07] Smoke ELF (hello/hello-linx64.elf) =="
+echo "== [Smoke-ELF] Smoke ELF (hello/hello-linx64.elf) =="
 python3 - "$NEW_VENDOR/hello/hello-linx64.elf" "$REF_VENDOR/hello/hello-linx64.elf" <<'PY'
 import pathlib, struct, sys
 
@@ -187,15 +188,15 @@ for sec in (".note.pto.isa", ".text", ".rodata"):
     assert s1[sec] == s2[sec], f"hello-linx64.elf section {sec} differs"
 PY
 if [[ $? -eq 0 ]]; then
-  pass "P07 hello-linx64.elf ELF header, entry (0x40001520), .note.pto.isa, .text & .rodata 100% byte-identical"
+  pass "Smoke-ELF hello-linx64.elf ELF header, entry (0x40001520), .note.pto.isa, .text & .rodata 100% byte-identical"
 else
-  fail "P07 hello-linx64.elf binary structure differs"
+  fail "Smoke-ELF hello-linx64.elf binary structure differs"
 fi
 
 # ----------------------------------------------------------------------
-# P05: Initramfs CPIO Archives (25 entries + /init machine code)
+# Initramfs: Initramfs CPIO Archives (25 entries + /init machine code)
 # ----------------------------------------------------------------------
-echo "== [P05] Initramfs CPIO Archives (userspace-proof & interactive) =="
+echo "== [Initramfs] Initramfs CPIO Archives (userspace-proof & interactive) =="
 for cpio_name in initramfs-userspace-proof.cpio initramfs-interactive.cpio; do
   python3 - "$NEW_VENDOR/kernel/$cpio_name" "$REF_VENDOR/kernel/$cpio_name" <<'PY'
 import pathlib, struct, sys
@@ -254,28 +255,28 @@ for fn in ("init", "bin/busybox"):
     assert h1[3][".text"] == h2[3][".text"], f"{fn} .text machine code mismatch"
 PY
   if [[ $? -eq 0 ]]; then
-    pass "P05 $cpio_name (25 entries, permissions, dev nodes, symlinks & /init .text+.note.pto.isa) 100% identical"
+    pass "Initramfs $cpio_name (25 entries, permissions, dev nodes, symlinks & /init .text+.note.pto.isa) 100% identical"
   else
-    fail "P05 $cpio_name differs from reference"
+    fail "Initramfs $cpio_name differs from reference"
   fi
 done
 
 # ----------------------------------------------------------------------
-# P04 & P02: Baseline Kernel (vmlinux) & LFS Kernel (vmlinux-6.18.8-linx)
+# Baseline-Kernel & LFS-Kernel: Baseline Kernel (vmlinux) & LFS Kernel (vmlinux-6.18.8-linx)
 # ----------------------------------------------------------------------
-echo "== [P04 & P02] Linux 6.18.8 Baseline & LFS Kernel Binaries =="
+echo "== [Baseline-Kernel & LFS-Kernel] Linux 6.18.8 Baseline & LFS Kernel Binaries =="
 grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$REF_VENDOR/kernel/lfs-6.18.8-linx/config-6.18.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_ref.txt"
 grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$NEW_VENDOR/kernel/lfs-6.18.8-linx/config-6.18.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_new.txt"
 if diff -u "$WORK_TMP/kcfg_ref.txt" "$WORK_TMP/kcfg_new.txt" >"$WORK_TMP/kcfg.diff"; then
   kcfg_cnt="$(wc -l <"$WORK_TMP/kcfg_new.txt")"
-  pass "P02 config-6.18.8-linx all $kcfg_cnt functional Kconfig options 100% identical"
+  pass "LFS-Kernel config-6.18.8-linx all $kcfg_cnt functional Kconfig options 100% identical"
 else
   head -n 20 "$WORK_TMP/kcfg.diff" >&2
-  fail "P02 config-6.18.8-linx differs from reference"
+  fail "LFS-Kernel config-6.18.8-linx differs from reference"
 fi
 
-for pair in "P04:$NEW_VENDOR/kernel/vmlinux:$REF_VENDOR/kernel/vmlinux" \
-            "P02:$NEW_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx:$REF_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx"; do
+for pair in "Baseline-Kernel:$NEW_VENDOR/kernel/vmlinux:$REF_VENDOR/kernel/vmlinux" \
+            "LFS-Kernel:$NEW_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx:$REF_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx"; do
   IFS=: read -r pid knew kref <<<"$pair"
   note_new="$(python3 -c 'import importlib.util, pathlib, sys; spec=importlib.util.spec_from_file_location("cni", sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.parse_elf_note(pathlib.Path(sys.argv[2])))' "$ROOT/scripts/check-note-identity.py" "$knew")"
   note_ref="$(python3 -c 'import importlib.util, pathlib, sys; spec=importlib.util.spec_from_file_location("cni", sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.parse_elf_note(pathlib.Path(sys.argv[2])))' "$ROOT/scripts/check-note-identity.py" "$kref")"
@@ -296,23 +297,23 @@ for pair in "P04:$NEW_VENDOR/kernel/vmlinux:$REF_VENDOR/kernel/vmlinux" \
 done
 
 # ----------------------------------------------------------------------
-# P08: QEMU User & System Emulators Version, Path Audit & Runtime Equivalence
+# MultiISA-QEMU: QEMU User & System Emulators Version, Path Audit & Runtime Equivalence
 # ----------------------------------------------------------------------
-echo "== [P08] QEMU 10.2.50 User & System Emulators =="
+echo "== [MultiISA-QEMU] QEMU 10.2.50 User & System Emulators =="
 qver_new="$("$NEW_VENDOR/qemu/bin/qemu-linx64" --version | head -n 1)"
 qver_ref="$("$REF_VENDOR/qemu/bin/qemu-linx64" --version | head -n 1)"
 if [[ "$qver_new" == "$qver_ref" ]]; then
-  pass "P08 qemu-linx64 version exact match: $qver_new"
+  pass "MultiISA-QEMU qemu-linx64 version exact match: $qver_new"
 else
-  fail "P08 qemu-linx64 version mismatch: new='$qver_new' ref='$qver_ref'"
+  fail "MultiISA-QEMU qemu-linx64 version mismatch: new='$qver_new' ref='$qver_ref'"
 fi
 
 out_new="$("$NEW_VENDOR/qemu/bin/qemu-linx64" "$NEW_VENDOR/hello/hello-linx64.elf")"
 out_ref="$("$REF_VENDOR/qemu/bin/qemu-linx64" "$REF_VENDOR/hello/hello-linx64.elf")"
 if [[ "$out_new" == "$out_ref" && "$out_new" == "Hello, Linx!" ]]; then
-  pass "P08+P07 user-mode runtime output 100% identical ('$out_new')"
+  pass "MultiISA-QEMU+Smoke-ELF user-mode runtime output 100% identical ('$out_new')"
 else
-  fail "P08+P07 user-mode runtime output mismatch: new='$out_new' ref='$out_ref'"
+  fail "MultiISA-QEMU+Smoke-ELF user-mode runtime output mismatch: new='$out_new' ref='$out_ref'"
 fi
 
 echo "======================================================================"

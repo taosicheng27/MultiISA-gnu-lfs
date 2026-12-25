@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+stage	chapter	packages	status	notes
+chapter05-binutils-pass1	5	binutils-2.47	done	13.1 tarball + patches/targets/linx64/binutils/0001-linx-port.patch
+chapter05-gcc-pass1	5	gcc-16.2.0	done	patches/gcc (0001+0002+0003: startfile/specs, jump table, local/initial-exec TLS); c,c++; all-gcc + target libgcc (soft-fp) + libgcc_eh stub; --disable-threads; 2026-12-18: 块化每16指令插回退头、jump 末尾 c.bstop、子字 CAS
+chapter05-linux-headers	5	linux-6.18.8-linx	done	installed 985 headers via make headers
+chapter05-glibc	5	glibc-2.44+linx	done	patches/glibc overlay; static (--disable-shared) closure, hello under qemu
+chapter05-libstdcxx	5	gcc-16.2.0	done	static libstdc++/libsupc++ built+installed (PIC -fPIC for static-pie); 用 glibc 头重建 unwinder(-Dinhibit_libc 去除, 走 _dl_find_object); exceptions closed static+dynamic+static-pie (cxx-eh 3/3, static-pie C++ 7/7)
+chapter06-glibc-shared	6	glibc-2.44+linx	done	shared libc.so/ld.so/Scrt1.o/rcrt1.o installed; static-pie enabled (SUPPORT_STATIC_PIE + start-pie.o, patch 0004); *link --eh-frame-hdr for both toolchains; dynamic/PIE/no-PIE hello 3/3 + static-pie test 7/7
+chapter06-m4	6	m4-1.4.21	done	portable; stack-direction cached; runs under qemu -L
+chapter06-ncurses	6	ncurses-6.6	done	portable; runs under qemu -L
+chapter06-bash	6	bash-5.3	done	portable; runs under qemu -L
+chapter06-coreutils	6	coreutils-9.11	done	portable; runs under qemu -L
+chapter06-diffutils	6	diffutils-3.12	done	portable; runs under qemu -L
+chapter06-file	6	file-5.48	done	portable; runs under qemu -L
+chapter06-findutils	6	findutils-4.11.0	done	portable; runs under qemu -L
+chapter06-gawk	6	gawk-5.4.1	done	portable; runs under qemu -L
+chapter06-grep	6	grep-3.12	done	portable; runs under qemu -L
+chapter06-gzip	6	gzip-1.14	done	portable; runs under qemu -L
+chapter06-make	6	make-4.4.1	done	portable; runs under qemu -L
+chapter06-patch	6	patch-2.8	done	portable; runs under qemu -L
+chapter06-sed	6	sed-4.10	done	portable; runs under qemu -L
+chapter06-tar	6	tar-1.35	done	portable; runs under qemu -L
+chapter06-xz	6	xz-5.8.3	done	portable; runs under qemu -L
+chapter06-binutils-pass2	6	binutils-2.47	done	static libbfd/opcodes + PIE target as/ld; runs under qemu -L
+chapter06-gmp	6	gmp-6.3.0	done	target cc1 math library (static, -fPIE; built)
+chapter06-mpfr	6	mpfr-4.2.2	done	target cc1 math library (static, -fPIE; built)
+chapter06-mpc	6	mpc-1.4.1	done	target cc1 math library (static, -fPIE; built)
+chapter06-gcc-pass2	6	gcc-16.2.0	done	gcc self-host gate: target gcc/g++ + libstdc++/libgcc_s built; cc1/cc1plus run under qemu; 目标 g++ 静态/动态异常与 STL 通过
+chapter07-chroot	7	-	done	chroot skeleton (/bin->usr/bin, etc, specs cleanup) + private-userns binfmt/chroot validation: bash, gcc --sysroot=/ dynamic hello, ldd; scripts/lfs/stages/chapter07-chroot.sh
+chapter08-system	8	many	done	zlib/libcap/expat/pcre2/libxcrypt/util-linux/kmod/dbus/openssl(shared+static, libcrypto.so.4/libssl.so.4)/systemd + attr/acl/procps-ng/psmisc(killall/fuser/pstree/pstree.x11) + vim 9.2.1025(huge/multibyte, vi symlink, xxd, tinfo) + shadow/relevant login + iproute2/inetutils network tools built into $LFS; target gcc specs fixed; systemd 261.2 runs under qemu -L; systemd-resolved can dlopen shared OpenSSL; scripts/lfs/stages/chapter08-system.sh; extra ecosystem packages via scripts/lfs/chapter08-extra-packages.sh: bc/bison/bzip2/e2fsprogs/flex/gdbm/iana-etc/less/lz4/mpdecimal/pkgconf/readline/sqlite/tzdata/zstd (libffi blocked: no linx64 port)
+chapter10-kernel	10	linux-6.18.8-linx	done	linx_lfs_defconfig + INTC graduation (CONFIG_LINX_INTC=n, INTC driver/earlycon, systemd options); machine-sink disabled (ADDTPC/LO12); 0014 execveat fd sign-extend; 0015 quiet Linx dbg + debug errno cleanup; 0016 ptrace 25-reg GPR + NT_LINX_BLOCKSTATE; 0017 futex inline asm stray .previous (DWARF fix); 0018 syscall restart from block header; CONFIG_DEBUG_INFO_DWARF4 debug vmlinux (97MB, strip-debug 14.9MB) with QEMU gdbstub symbols/lines; proof initrd + guest selftests/stability pass
+chapter10-image	10	-	done	ext4 image (4G, label linx-lfs, uid/gid 0) from rootfs-stage (target gcc/g++ dev env kept, toolchain strip-debug, static-pie glibc rcrt1/specs, rootfs-fix login root/linx + systemd-networkd eth0/lo + systemd-resolved stub DNS 127.0.0.53 + resolved.conf.d DNS=10.0.2.3 DNSSEC=no, PTO note 184B normalized, target native gdb + gdbserver installed) + QEMU -kernel bash-init smoke (gdb/gdbserver --version); images/lfs-linx.img; scripts/lfs/stages/chapter10-image.sh
+chapter11-diskboot	11	-	done	L4 independent disk boot: MBR p1=kernel ELF, p2=ext4 root; QEMU virt disk boot ROM (no -kernel) + serial systemd login checks; L4.done + sha256 evidence

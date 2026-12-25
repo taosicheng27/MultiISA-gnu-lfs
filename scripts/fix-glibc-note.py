@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 """fix-glibc-note.py
 
 把 Linx glibc fork 的 sysdeps/linx/dl-prop.h 中的 PTO ISA identity
@@ -10,6 +11,9 @@
   python3 scripts/fix-glibc-note.py --glibc-root /path/to/glibc --dry-run
 
 说明：
+  - 官方源码+补丁模式（默认）的构建输入为 vendor/lfs13.1sd/glibc-2.44.tar.xz +
+    patches/targets/linx64/glibc/；其中 0001-linx-overlay.patch 已包含 0.58.6 identity，无需本脚本；
+  - 本脚本仅用于修复旧 Linx glibc fork / 手工 dl-prop.h（例如历史参考树）到 0.58.6；
   - 只改 identity 字符串/注释，不改逻辑；
   - 写入前备份 dl-prop.h.bak；
   - 若目标已经是 0.58.6，则 no-op；

@@ -1,0 +1,123 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] glibc: fix static-only chapter05 build header and stub ordering
+
+Allow clean static glibc 2.44 pass1 build across all five target architectures.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+diff --git a/Makeconfig b/Makeconfig
+index e7dbd9f..2f74064 100644
+--- a/Makeconfig
++++ b/Makeconfig
+@@ -1235,7 +1235,11 @@ subdir-srcdirs = $(foreach dir,$(subdirs),\
+ 	sed '/^[ 	]*#/d;/^[ 	]*$$/d' $< > $@T
+ 	mv -f $@T $@
+ 
+-ifeq (yes, $(build-shared))
++# Linx bring-up: soversions data, libc-modules.h, dl-tunable-list.h,
++# gcc-macros.h, and the ABI version machinery (Versions.all/abi-versions.h)
++# are also required by static-only builds (--disable-shared), which still
++# compile PIC objects.  Only the shared library version maps remain
++# conditional on $(build-shared) (see the inner ifeq below).
+ 
+ # To generate a header to support more than one ABI for different
+ # architecture variants, the CPU/Makefile defines abi-variants to be a
+@@ -1326,7 +1330,9 @@ before-compile += $(common-objpfx)gcc-macros.h
+ 
+ # Generate version maps, but wait until sysdep-subdirs is known
+ ifeq ($(sysd-sorted-done),t)
+-ifeq ($(build-shared),yes)
++# sysd-versions and Versions.mk are also generated for static-only builds:
++# sysd-versions records the subdirectory list that Versions.v.i depends on,
++# and the version maps it defines are simply unused without shared objects.
+ -include $(common-objpfx)sysd-versions
+ -include $(common-objpfx)Versions.mk
+ $(addprefix $(common-objpfx),$(version-maps)): $(common-objpfx)sysd-versions
+@@ -1376,7 +1382,6 @@ $(common-objpfx)versions.stmp: $(common-objpfx)Versions.all \
+ 	mv -f $(common-objpfx)sysd-versionsT $(common-objpfx)sysd-versions
+ 	touch $@
+ endif # avoid-generated
+-endif # $(build-shared) = yes
+ 
+ -include $(common-objpfx)time64-compat.mk
+ postclean-generated += time64-compat.mk
+@@ -1408,8 +1413,6 @@ ifndef rtld-version-installed-name
+ rtld-version-installed-name = ld-$(version).so
+ endif
+ 
+-endif # build-shared
+-
+ 
+ ifeq ($(build-shared),yes)
+ libm = $(common-objpfx)math/libm.so$(libm.so-version)
+diff --git a/Makefile b/Makefile
+index a6aabca..cebf295 100644
+--- a/Makefile
++++ b/Makefile
+@@ -79,9 +79,8 @@ vpath %.h $(subdir-dirs)
+ install-others = $(inst_includedir)/gnu/stubs.h
+ install-bin-script =
+ 
+-ifeq (yes,$(build-shared))
++# Linx bring-up: static-only builds generate and install this header too.
+ headers += gnu/lib-names.h
+-endif
+ 
+ include Makerules
+ 
+diff --git a/Makerules b/Makerules
+index 6bef57e..2875207 100644
+--- a/Makerules
++++ b/Makerules
+@@ -93,7 +93,8 @@ before-compile := $(filter $(common-objpfx)mach% $(common-objpfx)hurd%,\
+ 			       $(before-compile))
+ 
+ # Even before that, we need abi-versions.h which is generated right here.
+-ifeq ($(build-shared),yes)
++# Linx bring-up: static-only builds compile PIC objects and include
++# shlib-compat.h, so abi-versions.h is needed even when build-shared is no.
+ ifndef avoid-generated
+ before-compile := $(common-objpfx)abi-versions.h $(before-compile)
+ $(common-objpfx)abi-versions.h: $(..)scripts/abi-versions.awk \
+@@ -106,14 +107,15 @@ $(common-objpfx)%.latest: $(common-objpfx)abi-versions.h
+ 	    $(common-objpfx)abi-versions.h > $@T
+ 	mv -f $@T $@
+ 
++ifeq ($(build-shared),yes)
+ # first-versions.h and ldbl-compat-choose.h provide macros used in
+ # various symbol versioning macro calls.
+ before-compile := $(common-objpfx)first-versions.h \
+ 		  $(common-objpfx)ldbl-compat-choose.h $(before-compile)
+ $(common-objpfx)first-versions.h: $(common-objpfx)versions.stmp
+ $(common-objpfx)ldbl-compat-choose.h: $(common-objpfx)versions.stmp
+-endif # avoid-generated
+ endif # $(build-shared) = yes
++endif # avoid-generated
+ 
+ ifndef avoid-generated
+ ifneq (,$(CXX))
+@@ -289,9 +291,11 @@ $(objpfx)test-as-const-%.c: $(..)scripts/gen-as-const.py $(..)Makerules \
+ 	mv -f $@T $@
+ endif
+ 
+-ifeq (yes,$(build-shared))
+ # Generate the header containing the names of all shared libraries.
+ # We use a stamp file to avoid unnecessary recompilations.
++# Linx bring-up: static-only builds include this header too (for example
++# nptl/pthread_cancel.c uses LIBC_SO with __libc_dlopen), so it is not
++# conditional on $(build-shared).
+ before-compile += $(common-objpfx)gnu/lib-names.h
+ ifeq ($(soversions.mk-done),t)
+ ifndef abi-variants
+@@ -350,8 +354,7 @@ $(common-objpfx)$(lib-names-stmp-abi): $(..)scripts/lib-names.awk \
+ 	touch $@
+ endif
+ common-generated += $(lib-names-h-abi) $(lib-names-stmp-abi)
+-endif
+-
++
+ ###############################################################################
+ # NOTE!  Everything adding to before-compile needs to come before this point! #
+ ###############################################################################

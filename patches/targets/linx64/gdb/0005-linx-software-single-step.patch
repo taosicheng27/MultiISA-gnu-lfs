@@ -1,0 +1,466 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] gdb/linx: implement block-structured ISA software single-stepping
+
+Add set_gdbarch_get_next_pcs and NT_LINX_BLOCKSTATE BPC synchronization for native and remote single-stepping.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/gdb/linx-tdep.c
++++ b/gdb/linx-tdep.c
+@@ -31,6 +31,9 @@
+ #include "target-descriptions.h"
+ #include "target/target.h"
+ #include "value.h"
++#include "target.h"
++
++#include <vector>
+ 
+ /* Linx64 register numbers.  The DWARF register numbers are the same as
+    the GDB raw register numbers for r0..r23; the PC is a GDB-only
+@@ -366,6 +369,390 @@
+ }
+ 
+ 
++/* Software single-step support.  The Linx kernel does not implement
++   PTRACE_SINGLESTEP; plant internal breakpoints at the possible next PCs.  */
++
++enum
++{
++  LINX_BR_NONE = 0,
++  LINX_BR_FALL = 1,
++  LINX_BR_DIRECT = 2,
++  LINX_BR_COND = 3,
++  LINX_BR_CALL = 4,
++  LINX_BR_IND = 5,
++  LINX_BR_ICALL = 6,
++  LINX_BR_RET = 7
++};
++
++/* Provided by gdb/linx-linux-nat.c when GDB itself runs on Linx64.  */
++extern bool linx_get_block_bpc (CORE_ADDR *bpc) __attribute__((weak));
++
++static bool
++linx_read_insn (CORE_ADDR pc, uint64_t *word, int *len)
++{
++  gdb_byte buf[8] = { 0 };
++  gdb_byte hbuf[2];
++
++  if (target_read_memory (pc, hbuf, sizeof (hbuf)) != 0)
++    return false;
++
++  unsigned int hw = hbuf[0] | ((unsigned int) hbuf[1] << 8);
++  int n = linx_insn_length (hw);
++
++  if (target_read_memory (pc, buf, n) != 0)
++    return false;
++
++  uint64_t v = 0;
++  for (int i = 0; i < n; i++)
++    v |= ((uint64_t) buf[i]) << (8 * i);
++
++  *word = v;
++  *len = n;
++  return true;
++}
++
++static int64_t
++linx_sign_extend (uint64_t v, int bits)
++{
++  uint64_t sign = UINT64_C (1) << (bits - 1);
++  return (int64_t) ((v ^ sign) - sign);
++}
++
++static CORE_ADDR
++linx_pcrel_target (CORE_ADDR pc, int64_t simm_hw)
++{
++  return (CORE_ADDR) ((int64_t) pc + (simm_hw << 1));
++}
++
++static bool
++linx_decode_header (uint64_t word, int len, CORE_ADDR pc, int *br_type,
++		    CORE_ADDR *target)
++{
++  *br_type = LINX_BR_NONE;
++  *target = 0;
++
++  if (len == 2)
++    {
++      uint16_t hw = (uint16_t) word;
++
++      if ((hw & 0x000f) == 0x0002 || (hw & 0x000f) == 0x0004)
++	{
++	  int64_t simm = linx_sign_extend ((hw >> 4) & 0xfff, 12);
++	  *br_type = ((hw & 0x000f) == 0x0002)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((hw & 0xc7ff) == 0x0000)
++	{
++	  int br = (hw >> 11) & 0x7;
++	  if (br != 0)
++	    {
++	      *br_type = br;
++	      return true;
++	    }
++	  return false;
++	}
++      if ((hw & 0xc7ff) == 0x0080)
++	{
++	  int br = (hw >> 11) & 0x7;
++	  if (br != 0)
++	    {
++	      *br_type = br;
++	      return true;
++	    }
++	}
++      if (hw == 0x0840)
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  if (len == 4)
++    {
++      uint32_t insn = (uint32_t) word;
++
++      if ((insn & 0x7f) == 0x11 || (insn & 0x7f) == 0x21)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 7), 25);
++	  *br_type = ((insn & 0x7f) == 0x11)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if (insn == 0x00001001 || insn == 0x00005001 || insn == 0x00007001)
++	{
++	  *br_type = (insn == 0x00001001) ? LINX_BR_FALL
++		     : (insn == 0x00005001) ? LINX_BR_IND : LINX_BR_RET;
++	  return true;
++	}
++      if ((insn & 0x7fff) == 0x00002001 || (insn & 0x7fff) == 0x00003001)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 15), 17);
++	  *br_type = ((insn & 0x7fff) == 0x00002001)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if (insn == 0x00001101 || insn == 0x00005101 || insn == 0x00007101)
++	{
++	  *br_type = (insn == 0x00001101) ? LINX_BR_FALL
++		     : (insn == 0x00005101) ? LINX_BR_IND : LINX_BR_RET;
++	  return true;
++	}
++      if ((insn & 0x7fff) == 0x00002101 || (insn & 0x7fff) == 0x00003101)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 15), 17);
++	  *br_type = ((insn & 0x7fff) == 0x00002101)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0xf83f000f) == 0x50160002)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 4) & 0xfff, 12);
++	  *br_type = LINX_BR_CALL;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0xf83fffff) == 0x50166001)
++	{
++	  *br_type = LINX_BR_ICALL;
++	  return true;
++	}
++      if (insn == 0x00001081)
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  if (len == 6)
++    {
++      uint64_t insn = word;
++
++      if ((insn & 0xf83f0000007fULL) == 0x501600000011ULL)
++	{
++	  int64_t simm = linx_sign_extend ((insn >> 7) & 0x1ffffff, 25);
++	  *br_type = LINX_BR_CALL;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0x00007fff000fULL) == 0x00001001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00002001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00003001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00004001000eULL)
++	{
++	  uint64_t raw = ((insn >> 31) & 0x1ffffULL)
++			 | (((insn >> 4) & 0xfffULL) << 17);
++	  int64_t simm = linx_sign_extend (raw, 29);
++	  uint64_t m = insn & 0x00007fff000fULL;
++
++	  *br_type = (m == 0x00001001000eULL) ? LINX_BR_FALL
++		     : (m == 0x00002001000eULL) ? LINX_BR_DIRECT
++		     : (m == 0x00003001000eULL) ? LINX_BR_COND : LINX_BR_CALL;
++	  if (*br_type == LINX_BR_DIRECT || *br_type == LINX_BR_COND
++	      || *br_type == LINX_BR_CALL)
++	    *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0x00007fff000fULL) == 0x00001081000eULL)
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  return false;
++}
++
++static bool
++linx_is_bstop (uint64_t word, int len)
++{
++  if (len == 2)
++    return (uint16_t) word == 0x0000;
++  if (len == 4)
++    return (uint32_t) word == 0x00000001;
++  return false;
++}
++
++static bool
++linx_is_block_boundary (CORE_ADDR pc)
++{
++  uint64_t word;
++  int len;
++  int br;
++  CORE_ADDR target;
++
++  if (!linx_read_insn (pc, &word, &len))
++    return false;
++  if (linx_is_bstop (word, len))
++    return true;
++  return linx_decode_header (word, len, pc, &br, &target);
++}
++
++static int
++linx_scan_setc_tgt (CORE_ADDR bpc, CORE_ADDR limit)
++{
++  CORE_ADDR pc = bpc;
++  int reg = -1;
++
++  while (pc < limit)
++    {
++      uint64_t word;
++      int len;
++
++      if (!linx_read_insn (pc, &word, &len))
++	break;
++
++      if (len == 2 && (word & 0xf83f) == 0x001c)
++	reg = (word >> 6) & 0x1f;
++      else if (len == 4 && (word & 0xfff07fff) == 0x0000403b)
++	reg = (word >> 15) & 0x1f;
++
++      pc += len;
++      if (pc > bpc && linx_is_block_boundary (pc))
++	break;
++    }
++
++  return reg;
++}
++
++static bool
++linx_read_reg (regcache *regcache, int regno, CORE_ADDR *value)
++{
++  ULONGEST v = 0;
++
++  if (regno < 0 || regno >= LINX_NUM_REGS)
++    return false;
++  if (regcache->raw_read (regno, &v) != REG_VALID)
++    return false;
++  *value = v;
++  return true;
++}
++
++static std::vector<CORE_ADDR>
++linx_software_single_step (struct regcache *regcache)
++{
++  std::vector<CORE_ADDR> next_pcs;
++  CORE_ADDR pc = regcache_read_pc (regcache);
++  uint64_t word;
++  int len;
++  int br = LINX_BR_NONE;
++  CORE_ADDR target = 0;
++  bool pc_is_header = false;
++
++  if (!linx_read_insn (pc, &word, &len))
++    {
++      next_pcs.push_back (pc + 2);
++      return next_pcs;
++    }
++
++  pc_is_header = linx_decode_header (word, len, pc, &br, &target);
++  CORE_ADDR next = pc + len;
++  bool block_ends = linx_is_bstop (word, len)
++		    || linx_is_block_boundary (next);
++
++  if (!block_ends)
++    {
++      next_pcs.push_back (next);
++      return next_pcs;
++    }
++
++  CORE_ADDR hpc = pc_is_header ? pc : 0;
++  int hbr = br;
++  CORE_ADDR htarget = target;
++
++  if (!pc_is_header)
++    {
++      CORE_ADDR bpc = 0;
++      if (linx_get_block_bpc != nullptr && linx_get_block_bpc (&bpc)
++	  && bpc != 0 && bpc < next)
++	{
++	  uint64_t hword;
++	  int hlen;
++	  int dbr;
++	  CORE_ADDR dtgt;
++
++	  if (linx_read_insn (bpc, &hword, &hlen)
++	      && linx_decode_header (hword, hlen, bpc, &dbr, &dtgt))
++	    {
++	      hpc = bpc;
++	      hbr = dbr;
++	      htarget = dtgt;
++	    }
++	}
++      if (hbr == LINX_BR_NONE)
++	{
++	  next_pcs.push_back (next);
++	  return next_pcs;
++	}
++    }
++
++  int tgt_reg = -1;
++  if (hpc != 0)
++    tgt_reg = linx_scan_setc_tgt (hpc, next);
++
++  auto add_target = [&] (bool use_reg)
++    {
++      CORE_ADDR t = 0;
++      if (use_reg && tgt_reg >= 0 && linx_read_reg (regcache, tgt_reg, &t))
++	next_pcs.push_back (t);
++      else if (htarget != 0)
++	next_pcs.push_back (htarget);
++      else
++	next_pcs.push_back (next);
++    };
++
++  switch (hbr & 0x7)
++    {
++    case LINX_BR_FALL:
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_DIRECT:
++      add_target (tgt_reg >= 0);
++      break;
++    case LINX_BR_COND:
++      next_pcs.push_back (next);
++      add_target (tgt_reg >= 0);
++      break;
++    case LINX_BR_CALL:
++      add_target (false);
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_IND:
++      add_target (true);
++      break;
++    case LINX_BR_ICALL:
++      add_target (true);
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_RET:
++      if (tgt_reg >= 0)
++	add_target (true);
++      else
++	{
++	  CORE_ADDR ra;
++	  if (linx_read_reg (regcache, LINX_RA_REGNUM, &ra))
++	    next_pcs.push_back (ra);
++	  else
++	    next_pcs.push_back (next);
++	}
++      break;
++    default:
++      next_pcs.push_back (next);
++      break;
++    }
++
++  if (next_pcs.empty ())
++    next_pcs.push_back (next);
++  return next_pcs;
++}
++
+ /* Implement the print_insn gdbarch method.  */
+ 
+ static int
+@@ -434,6 +821,7 @@
+   set_gdbarch_sw_breakpoint_from_kind (gdbarch,
+ 				       linx_sw_breakpoint_from_kind);
+   set_gdbarch_have_nonsteppable_watchpoint (gdbarch, true);
++  set_gdbarch_get_next_pcs (gdbarch, linx_software_single_step);
+ 
+   set_gdbarch_print_insn (gdbarch, linx_print_insn);
+   set_gdbarch_register_reggroup_p (gdbarch, default_register_reggroup_p);
+--- a/gdb/linx-linux-nat.c
++++ b/gdb/linx-linux-nat.c
+@@ -29,6 +29,10 @@
+ #include <sys/uio.h>
+ #include <elf.h>
+ 
++#ifndef NT_LINX_BLOCKSTATE
++#define NT_LINX_BLOCKSTATE 0xb00
++#endif
++
+ /* Linx64 Linux ptrace register order (25 words):
+    zero, sp, a0-a7, ra, s0-s8, x0-x3, pc.  This matches GDB's raw
+    register numbering for the Linx64 target.  */
+@@ -167,6 +171,32 @@
+     }
+ }
+ 
++/* Read the current block header PC from the kernel block-state regset.
++   Used by linx-tdep.c software single-step when PC is inside a block.  */
++
++bool
++linx_get_block_bpc (CORE_ADDR *bpc)
++{
++  unsigned long state[4];
++  struct iovec iov;
++
++  if (inferior_ptid == null_ptid)
++    return false;
++
++  iov.iov_base = state;
++  iov.iov_len = sizeof (state);
++
++  int tid = get_ptrace_pid (inferior_ptid);
++  if (ptrace (PTRACE_GETREGSET, tid,
++	      (PTRACE_TYPE_ARG3) (long) NT_LINX_BLOCKSTATE, &iov) != 0)
++    return false;
++  if (iov.iov_len < sizeof (unsigned long))
++    return false;
++
++  *bpc = state[0];
++  return true;
++}
++
+ /* Initialize Linx64 Linux native support.  */
+ 
+ INIT_GDB_FILE (linx_linux_nat)

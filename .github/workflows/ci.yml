@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 name: CI
 
 on:
@@ -15,17 +17,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: FSFE REUSE v3.2 compliance lint
+        uses: fsfe/reuse-action@v5
+
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y shellcheck python3
 
-      - name: Offline static policy and assets check
-        run: make static-check
+      - name: Offline static policy, assets, and 5-ISA target isolation check
+        run: PYTHONDONTWRITEBYTECODE=1 make static-check
 
       - name: ISA catalog generation check
         run: |
-          python3 tools/gen_linx_isa.py --isa config/isa/linxisa-v0.58.json --out tmp/ci-isa
+          PYTHONDONTWRITEBYTECODE=1 python3 tools/gen_linx_isa.py --isa config/isa/linxisa-v0.58.json --out tmp/ci-isa
           test -s tmp/ci-isa/linx-isa-summary.json
           test -s tmp/ci-isa/linx-opcodes.json
           rm -rf tmp/ci-isa
@@ -36,7 +41,7 @@ jobs:
       - name: PTO note canonical 184B record check
         run: |
           mkdir -p tmp
-          python3 scripts/normalize-pto-note.py --emit-record tmp/ci-pto-note.bin
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/normalize-pto-note.py --emit-record tmp/ci-pto-note.bin
           test "$(stat -c %s tmp/ci-pto-note.bin)" -eq 184
           rm -f tmp/ci-pto-note.bin
 

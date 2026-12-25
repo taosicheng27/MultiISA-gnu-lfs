@@ -1,0 +1,2252 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx: downgrade bring-up debug pr_err flood to pr_debug and restore standard errnos
+
+Quiet early bring-up pr_err diagnostics and remove pid<=64 debug errno remapping.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/arch/linx/kernel/process.c
++++ b/arch/linx/kernel/process.c
+@@ -107,7 +107,7 @@
+ 	unsigned long old_bpc = regs->bpc;
+ 
+ 	/* called by `load_elf_binary` */
+-	pr_err("Linx dbg: start_thread enter pc=%lx sp=%lx old_cstate=%lx old_tpc=%lx old_bpc=%lx\n",
++	pr_debug("Linx dbg: start_thread enter pc=%lx sp=%lx old_cstate=%lx old_tpc=%lx old_bpc=%lx\n",
+ 	       pc, sp, old_cstate, old_tpc, old_bpc);
+ 
+ 	memset(regs, 0, sizeof(*regs));
+@@ -124,7 +124,7 @@
+ #ifdef CONFIG_LINX_INTC
+ 	current_thread_info()->flags &= ~_TIF_WORK_MASK;
+ #endif
+-	pr_err("Linx dbg: start_thread exit new_cstate=%lx new_tpc=%lx new_bpc=%lx new_sp=%lx\n",
++	pr_debug("Linx dbg: start_thread exit new_cstate=%lx new_tpc=%lx new_bpc=%lx new_sp=%lx\n",
+ 	       regs->cstate, regs->tpc, regs->bpc, regs->sp);
+ }
+ 
+@@ -147,7 +147,7 @@
+ asmlinkage void linx_trace_ret_from_exception(struct pt_regs *regs)
+ {
+ 	if (linx_trace_ret_from_exception_enabled && current && current->pid == 1) {
+-		pr_err("Linx dbg: ret_from_exception trace pid=1 flags=%lx pt_cstate=%lx pt_tpc=%lx pt_bpc=%lx pt_sp=%lx live_ssr_cstate=%lx user_mode=%d\n",
++		pr_debug("Linx dbg: ret_from_exception trace pid=1 flags=%lx pt_cstate=%lx pt_tpc=%lx pt_bpc=%lx pt_sp=%lx live_ssr_cstate=%lx user_mode=%d\n",
+ 		       current_thread_info()->flags,
+ 		       regs->cstate, regs->tpc, regs->bpc, regs->sp,
+ 		       ssr_read(SSR_CSTATE), user_mode(regs) ? 1 : 0);
+--- a/arch/linx/kernel/signal.c
++++ b/arch/linx/kernel/signal.c
+@@ -302,7 +302,7 @@
+ {
+ #ifdef CONFIG_LINX_INTC
+ 	if (current && current->pid == 1)
+-		pr_err("Linx dbg: do_notify_resume pid=1 flags=%lx cstate=%lx tpc=%lx bpc=%lx\n",
++		pr_debug("Linx dbg: do_notify_resume pid=1 flags=%lx cstate=%lx tpc=%lx bpc=%lx\n",
+ 		       thread_info_flags, regs->cstate, regs->tpc, regs->bpc);
+ #endif
+ 	if (thread_info_flags & _TIF_UPROBE)
+--- a/drivers/base/faux.c
++++ b/drivers/base/faux.c
+@@ -236,23 +236,23 @@
+ {
+ 	int ret;
+ 
+-	pr_err("Linx dbg: faux_bus_init enter\n");
++	pr_debug("Linx dbg: faux_bus_init enter\n");
+ 	ret = device_register(&faux_bus_root);
+ 	if (ret) {
+ 		put_device(&faux_bus_root);
+ 		return ret;
+ 	}
+-	pr_err("Linx dbg: faux_bus_init after device_register\n");
++	pr_debug("Linx dbg: faux_bus_init after device_register\n");
+ 
+ 	ret = bus_register(&faux_bus_type);
+ 	if (ret)
+ 		goto error_bus;
+-	pr_err("Linx dbg: faux_bus_init after bus_register\n");
++	pr_debug("Linx dbg: faux_bus_init after bus_register\n");
+ 
+ 	ret = driver_register(&faux_driver);
+ 	if (ret)
+ 		goto error_driver;
+-	pr_err("Linx dbg: faux_bus_init after driver_register\n");
++	pr_debug("Linx dbg: faux_bus_init after driver_register\n");
+ 
+ 	return ret;
+ 
+--- a/drivers/base/init.c
++++ b/drivers/base/init.c
+@@ -20,22 +20,22 @@
+  */
+ void __init driver_init(void)
+ {
+-	pr_err("Linx dbg: driver_init enter\n");
++	pr_debug("Linx dbg: driver_init enter\n");
+ 	/* These are the core pieces */
+ 	bdi_init(&noop_backing_dev_info);
+-	pr_err("Linx dbg: driver_init after bdi_init\n");
++	pr_debug("Linx dbg: driver_init after bdi_init\n");
+ 	devtmpfs_init();
+-	pr_err("Linx dbg: driver_init after devtmpfs_init\n");
++	pr_debug("Linx dbg: driver_init after devtmpfs_init\n");
+ 	devices_init();
+-	pr_err("Linx dbg: driver_init after devices_init\n");
++	pr_debug("Linx dbg: driver_init after devices_init\n");
+ 	buses_init();
+-	pr_err("Linx dbg: driver_init after buses_init\n");
++	pr_debug("Linx dbg: driver_init after buses_init\n");
+ 	classes_init();
+-	pr_err("Linx dbg: driver_init after classes_init\n");
++	pr_debug("Linx dbg: driver_init after classes_init\n");
+ 	firmware_init();
+-	pr_err("Linx dbg: driver_init after firmware_init\n");
++	pr_debug("Linx dbg: driver_init after firmware_init\n");
+ 	hypervisor_init();
+-	pr_err("Linx dbg: driver_init after hypervisor_init\n");
++	pr_debug("Linx dbg: driver_init after hypervisor_init\n");
+ 
+ 	/* These are also core pieces, but must come after the
+ 	 * core core pieces.
+@@ -46,23 +46,23 @@
+ 	 * driver_register(). Keep it disabled until the driver-core interaction
+ 	 * is debugged; it is not required for the early initramfs boot lane.
+ 	 */
+-	pr_warn("Linx dbg: skipping faux_bus_init during bring-up\n");
++	pr_debug("Linx dbg: skipping faux_bus_init during bring-up\n");
+ #else
+ 	faux_bus_init();
+-	pr_err("Linx dbg: driver_init after faux_bus_init\n");
++	pr_debug("Linx dbg: driver_init after faux_bus_init\n");
+ #endif
+ 	of_core_init();
+-	pr_err("Linx dbg: driver_init after of_core_init\n");
++	pr_debug("Linx dbg: driver_init after of_core_init\n");
+ 	platform_bus_init();
+-	pr_err("Linx dbg: driver_init after platform_bus_init\n");
++	pr_debug("Linx dbg: driver_init after platform_bus_init\n");
+ 	auxiliary_bus_init();
+-	pr_err("Linx dbg: driver_init after auxiliary_bus_init\n");
++	pr_debug("Linx dbg: driver_init after auxiliary_bus_init\n");
+ 	memory_dev_init();
+-	pr_err("Linx dbg: driver_init after memory_dev_init\n");
++	pr_debug("Linx dbg: driver_init after memory_dev_init\n");
+ 	node_dev_init();
+-	pr_err("Linx dbg: driver_init after node_dev_init\n");
++	pr_debug("Linx dbg: driver_init after node_dev_init\n");
+ 	cpu_dev_init();
+-	pr_err("Linx dbg: driver_init after cpu_dev_init\n");
++	pr_debug("Linx dbg: driver_init after cpu_dev_init\n");
+ 	container_dev_init();
+-	pr_err("Linx dbg: driver_init after container_dev_init\n");
++	pr_debug("Linx dbg: driver_init after container_dev_init\n");
+ }
+--- a/drivers/clocksource/timer-linx.c
++++ b/drivers/clocksource/timer-linx.c
+@@ -50,7 +50,7 @@
+ 				   struct clock_event_device *ce)
+ {
+ 	if (linx_dbg_next_event_count < 8) {
+-		pr_err("Linx dbg: timer next_event delta=%lu now=%llu irq=%u count=%d\n",
++		pr_debug("Linx dbg: timer next_event delta=%lu now=%llu irq=%u count=%d\n",
+ 		       delta, get_cycles64(), linx_timer_irq,
+ 		       linx_dbg_next_event_count);
+ 		linx_dbg_next_event_count++;
+@@ -91,7 +91,7 @@
+ 	struct clock_event_device *evdev = this_cpu_ptr(&linx_clock_event);
+ 
+ 	if (linx_dbg_interrupt_count < 8) {
+-		pr_err("Linx dbg: timer irq irq=%d now=%llu count=%d\n",
++		pr_debug("Linx dbg: timer irq irq=%d now=%llu count=%d\n",
+ 		       irq, get_cycles64(), linx_dbg_interrupt_count);
+ 		linx_dbg_interrupt_count++;
+ 	}
+--- a/drivers/irqchip/irq-linx-cpu-intc.c
++++ b/drivers/irqchip/irq-linx-cpu-intc.c
+@@ -31,7 +31,7 @@
+ 	unsigned long hwirq = regs->traparg0 & (LINX_CPU_INTC_NR_IRQS - 1);
+ 
+ 	if (linx_dbg_irq_dispatch_count < 8) {
+-		pr_err("Linx dbg: intc dispatch hwirq=%lu trapno=0x%lx traparg0=0x%lx ip=0x%lx ecfg=0x%lx count=%d\n",
++		pr_debug("Linx dbg: intc dispatch hwirq=%lu trapno=0x%lx traparg0=0x%lx ip=0x%lx ecfg=0x%lx count=%d\n",
+ 		       hwirq, regs->trapno, regs->traparg0,
+ 		       ssr_read(SSR_A1_IPENDING), ssr_read(SSR_A1_ECONFIG),
+ 		       linx_dbg_irq_dispatch_count);
+@@ -74,7 +74,7 @@
+ static void linx_intc_irq_eoi(struct irq_data *d)
+ {
+ 	if (linx_dbg_irq_eoi_count < 8) {
+-		pr_err("Linx dbg: intc eoi hwirq=%lu ip_before=0x%lx count=%d\n",
++		pr_debug("Linx dbg: intc eoi hwirq=%lu ip_before=0x%lx count=%d\n",
+ 		       d->hwirq, ssr_read(SSR_A1_IPENDING),
+ 		       linx_dbg_irq_eoi_count);
+ 		linx_dbg_irq_eoi_count++;
+--- a/drivers/tty/serial/linx_virt_uart.c
++++ b/drivers/tty/serial/linx_virt_uart.c
+@@ -459,11 +459,11 @@
+ 	int id;
+ 	int rc;
+ 
+-	pr_err("Linx dbg: linx_vuart_probe start\n");
++	pr_debug("Linx dbg: linx_vuart_probe start\n");
+ 	id = of_alias_get_id(pdev->dev.of_node, "serial");
+ 	if (id < 0)
+ 		id = 0;
+-	pr_err("Linx dbg: linx_vuart_probe id=%d\n", id);
++	pr_debug("Linx dbg: linx_vuart_probe id=%d\n", id);
+ 	if (id >= linx_vuart_uart_driver.nr)
+ 		return -EINVAL;
+ 	if (linx_vuart_port_inuse[id])
+@@ -478,7 +478,7 @@
+ 		linx_vuart_port_inuse[id] = false;
+ 		return -ENODEV;
+ 	}
+-	pr_err("Linx dbg: linx_vuart_probe resource start=%pa end=%pa\n",
++	pr_debug("Linx dbg: linx_vuart_probe resource start=%pa end=%pa\n",
+ 	       &res->start, &res->end);
+ 	size = resource_size(res);
+ 	lport->port.mapbase = res->start;
+@@ -503,17 +503,17 @@
+ 	lport->port.ops = &linx_vuart_uart_ops;
+ 	lport->port.flags = UPF_BOOT_AUTOCONF;
+ 	lport->port.line = id;
+-	pr_err("Linx dbg: linx_vuart_probe before tx-ready test membase=%px\n",
++	pr_debug("Linx dbg: linx_vuart_probe before tx-ready test membase=%px\n",
+ 	       lport->port.membase);
+ 
+-	pr_err("Linx dbg: linx_vuart_probe before timer_setup\n");
++	pr_debug("Linx dbg: linx_vuart_probe before timer_setup\n");
+ 	timer_setup(&lport->poll_timer, linx_vuart_poll_timer, 0);
+ 	lport->poll_enabled = false;
+ 
+-	pr_err("Linx dbg: linx_vuart_probe before uart_add_one_port\n");
++	pr_debug("Linx dbg: linx_vuart_probe before uart_add_one_port\n");
+ 	linx_vuart_ports[id] = lport;
+ 	rc = uart_add_one_port(&linx_vuart_uart_driver, &lport->port);
+-	pr_err("Linx dbg: linx_vuart_probe after uart_add_one_port rc=%d\n", rc);
++	pr_debug("Linx dbg: linx_vuart_probe after uart_add_one_port rc=%d\n", rc);
+ 	if (rc) {
+ 		linx_vuart_ports[id] = NULL;
+ 		linx_vuart_port_inuse[id] = false;
+@@ -521,7 +521,7 @@
+ 	}
+ 
+ 	platform_set_drvdata(pdev, lport);
+-	pr_err("Linx dbg: linx_vuart_probe done\n");
++	pr_debug("Linx dbg: linx_vuart_probe done\n");
+ 
+ 	return 0;
+ }
+--- a/drivers/tty/serial/serial_base_bus.c
++++ b/drivers/tty/serial/serial_base_bus.c
+@@ -254,30 +254,30 @@
+ 
+ #ifdef CONFIG_LINX_INTC
+ 	serial_base_initialized = true;
+-	pr_err("Linx dbg: serial_base_init skipped for Linx bring-up\n");
++	pr_debug("Linx dbg: serial_base_init skipped for Linx bring-up\n");
+ 	return 0;
+ #endif
+ 
+-	pr_err("Linx dbg: serial_base_init before bus_register\n");
++	pr_debug("Linx dbg: serial_base_init before bus_register\n");
+ 	ret = bus_register(&serial_base_bus_type);
+-	pr_err("Linx dbg: serial_base_init after bus_register ret=%d\n", ret);
++	pr_debug("Linx dbg: serial_base_init after bus_register ret=%d\n", ret);
+ 	if (ret)
+ 		return ret;
+ 
+-	pr_err("Linx dbg: serial_base_init before ctrl_init\n");
++	pr_debug("Linx dbg: serial_base_init before ctrl_init\n");
+ 	ret = serial_base_ctrl_init();
+-	pr_err("Linx dbg: serial_base_init after ctrl_init ret=%d\n", ret);
++	pr_debug("Linx dbg: serial_base_init after ctrl_init ret=%d\n", ret);
+ 	if (ret)
+ 		goto err_bus_unregister;
+ 
+-	pr_err("Linx dbg: serial_base_init before port_init\n");
++	pr_debug("Linx dbg: serial_base_init before port_init\n");
+ 	ret = serial_base_port_init();
+-	pr_err("Linx dbg: serial_base_init after port_init ret=%d\n", ret);
++	pr_debug("Linx dbg: serial_base_init after port_init ret=%d\n", ret);
+ 	if (ret)
+ 		goto err_ctrl_exit;
+ 
+ 	serial_base_initialized = true;
+-	pr_err("Linx dbg: serial_base_init done\n");
++	pr_debug("Linx dbg: serial_base_init done\n");
+ 
+ 	return 0;
+ 
+--- a/drivers/tty/tty_io.c
++++ b/drivers/tty/tty_io.c
+@@ -3628,15 +3628,15 @@
+  */
+ int __init tty_init(void)
+ {
+-	pr_err("Linx dbg: tty_init start\n");
++	pr_debug("Linx dbg: tty_init start\n");
+ 	register_sysctl_init("dev/tty", tty_table);
+-	pr_err("Linx dbg: tty_init after register_sysctl_init\n");
++	pr_debug("Linx dbg: tty_init after register_sysctl_init\n");
+ 	cdev_init(&tty_cdev, &tty_fops);
+-	pr_err("Linx dbg: tty_init after tty cdev_init\n");
++	pr_debug("Linx dbg: tty_init after tty cdev_init\n");
+ 	if (cdev_add(&tty_cdev, MKDEV(TTYAUX_MAJOR, 0), 1) ||
+ 	    register_chrdev_region(MKDEV(TTYAUX_MAJOR, 0), 1, "/dev/tty") < 0)
+ 		panic("Couldn't register /dev/tty driver\n");
+-	pr_err("Linx dbg: tty_init after /dev/tty registration\n");
++	pr_debug("Linx dbg: tty_init after /dev/tty registration\n");
+ 
+ #ifdef CONFIG_LINX_INTC
+ 	/*
+@@ -3645,36 +3645,36 @@
+ 	 * device_create() leg that currently wedges early boot.
+ 	 */
+ 	cdev_init(&console_cdev, &console_fops);
+-	pr_err("Linx dbg: tty_init after console cdev_init\n");
++	pr_debug("Linx dbg: tty_init after console cdev_init\n");
+ 	if (cdev_add(&console_cdev, MKDEV(TTYAUX_MAJOR, 1), 1) ||
+ 	    register_chrdev_region(MKDEV(TTYAUX_MAJOR, 1), 1, "/dev/console") < 0)
+ 		panic("Couldn't register /dev/console driver\n");
+-	pr_err("Linx dbg: tty_init after /dev/console registration\n");
+-	pr_err("Linx dbg: tty_init skipping device_create path for Linx bring-up\n");
++	pr_debug("Linx dbg: tty_init after /dev/console registration\n");
++	pr_debug("Linx dbg: tty_init skipping device_create path for Linx bring-up\n");
+ 	return 0;
+ #endif
+ 
+ 	device_create(&tty_class, NULL, MKDEV(TTYAUX_MAJOR, 0), NULL, "tty");
+-	pr_err("Linx dbg: tty_init after device_create tty\n");
++	pr_debug("Linx dbg: tty_init after device_create tty\n");
+ 
+ 	cdev_init(&console_cdev, &console_fops);
+-	pr_err("Linx dbg: tty_init after console cdev_init\n");
++	pr_debug("Linx dbg: tty_init after console cdev_init\n");
+ 	if (cdev_add(&console_cdev, MKDEV(TTYAUX_MAJOR, 1), 1) ||
+ 	    register_chrdev_region(MKDEV(TTYAUX_MAJOR, 1), 1, "/dev/console") < 0)
+ 		panic("Couldn't register /dev/console driver\n");
+-	pr_err("Linx dbg: tty_init after /dev/console registration\n");
++	pr_debug("Linx dbg: tty_init after /dev/console registration\n");
+ 	consdev = device_create_with_groups(&tty_class, NULL,
+ 					    MKDEV(TTYAUX_MAJOR, 1), NULL,
+ 					    cons_dev_groups, "console");
+-	pr_err("Linx dbg: tty_init after device_create console consdev=%px err=%ld\n",
++	pr_debug("Linx dbg: tty_init after device_create console consdev=%px err=%ld\n",
+ 	       consdev, IS_ERR(consdev) ? PTR_ERR(consdev) : 0L);
+ 	if (IS_ERR(consdev))
+ 		consdev = NULL;
+ 
+ #ifdef CONFIG_VT
+ 	vty_init(&console_fops);
+-	pr_err("Linx dbg: tty_init after vty_init\n");
++	pr_debug("Linx dbg: tty_init after vty_init\n");
+ #endif
+-	pr_err("Linx dbg: tty_init done\n");
++	pr_debug("Linx dbg: tty_init done\n");
+ 	return 0;
+ }
+--- a/fs/binfmt_elf.c
++++ b/fs/binfmt_elf.c
+@@ -1175,7 +1175,7 @@
+ 	linx_debug_uart_putc('p');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after load_elf_phdrs ptr=%px\n", elf_phdata);
++	pr_debug("Linx dbg: load_elf_binary after load_elf_phdrs ptr=%px\n", elf_phdata);
+ #endif
+ 	if (!elf_phdata)
+ 		goto out;
+@@ -1328,7 +1328,7 @@
+ 	linx_debug_uart_putc('o');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after parse_elf_properties retval=%d\n", retval);
++	pr_debug("Linx dbg: load_elf_binary after parse_elf_properties retval=%d\n", retval);
+ #endif
+ 	if (retval)
+ 		goto out_free_dentry;
+@@ -1345,7 +1345,7 @@
+ 	linx_debug_uart_putc('c');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after arch_check_elf retval=%d interp=%d\n",
++	pr_debug("Linx dbg: load_elf_binary after arch_check_elf retval=%d interp=%d\n",
+ 	       retval, interpreter ? 1 : 0);
+ #endif
+ 	if (retval)
+@@ -1357,7 +1357,7 @@
+ 	linx_debug_uart_putc('n');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after begin_new_exec retval=%d\n", retval);
++	pr_debug("Linx dbg: load_elf_binary after begin_new_exec retval=%d\n", retval);
+ #endif
+ 	if (retval)
+ 		goto out_free_dentry;
+@@ -1386,7 +1386,7 @@
+ 	linx_debug_uart_putc('a');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after setup_arg_pages retval=%d stack_top=%lx p=%lx\n",
++	pr_debug("Linx dbg: load_elf_binary after setup_arg_pages retval=%d stack_top=%lx p=%lx\n",
+ 	       retval, stack_top, bprm->p);
+ #endif
+ 	if (retval < 0)
+@@ -1547,10 +1547,6 @@
+ 					if (BAD_ADDR(load_bias)) {
+ 						retval = IS_ERR_VALUE(load_bias) ?
+ 							 PTR_ERR((void*)load_bias) : -EINVAL;
+-#ifdef CONFIG_ARCH_LINX
+-						if (retval == -ENODEV && current->pid <= 64)
+-							retval = -119;
+-#endif
+ 						goto out_free_dentry;
+ 					}
+ 					vm_munmap(load_bias, total_size);
+@@ -1581,10 +1577,6 @@
+ 			if (BAD_ADDR(error)) {
+ 				retval = IS_ERR_VALUE(error) ?
+ 					PTR_ERR((void*)error) : -EINVAL;
+-#ifdef CONFIG_ARCH_LINX
+-				if (retval == -ENODEV && current->pid <= 64)
+-					retval = -120 - i;
+-#endif
+ 				goto out_free_dentry;
+ 			}
+ 
+@@ -1712,7 +1704,7 @@
+ 	linx_debug_uart_putc('T');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after create_elf_tables retval=%d elf_entry=%lx e_entry=%lx load_bias=%lx stack=%lx start_code=%lx end_code=%lx start_data=%lx end_data=%lx brk=%lx interp=%d\n",
++	pr_debug("Linx dbg: load_elf_binary after create_elf_tables retval=%d elf_entry=%lx e_entry=%lx load_bias=%lx stack=%lx start_code=%lx end_code=%lx start_data=%lx end_data=%lx brk=%lx interp=%d\n",
+ 	       retval, elf_entry, e_entry, load_bias, bprm->p, start_code,
+ 	       end_code, start_data, end_data,
+ 	       current->mm ? current->mm->brk : 0UL,
+@@ -1806,7 +1798,7 @@
+ 	linx_debug_uart_putc('F');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary before START_THREAD elf_entry=%lx stack=%lx mm_start_stack=%lx\n",
++	pr_debug("Linx dbg: load_elf_binary before START_THREAD elf_entry=%lx stack=%lx mm_start_stack=%lx\n",
+ 	       elf_entry, bprm->p, current->mm ? current->mm->start_stack : 0UL);
+ #endif
+ 	START_THREAD(elf_ex, regs, elf_entry, bprm->p);
+@@ -1814,14 +1806,14 @@
+ 	linx_debug_uart_putc('S');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: load_elf_binary after START_THREAD regs->cstate=%lx regs->tpc=%lx regs->bpc=%lx regs->sp=%lx\n",
++	pr_debug("Linx dbg: load_elf_binary after START_THREAD regs->cstate=%lx regs->tpc=%lx regs->bpc=%lx regs->sp=%lx\n",
+ 	       regs->cstate, regs->tpc, regs->bpc, regs->sp);
+ #endif
+ 	retval = 0;
+ out:
+ #ifdef CONFIG_LINX_INTC
+ 	if (retval)
+-		pr_err("Linx dbg: load_elf_binary exit stage=%d retval=%d type=%u machine=%u entry=%llx\n",
++		pr_debug("Linx dbg: load_elf_binary exit stage=%d retval=%d type=%u machine=%u entry=%llx\n",
+ 		       stage, retval, elf_ex->e_type, elf_ex->e_machine,
+ 		       (unsigned long long)elf_ex->e_entry);
+ #endif
+--- a/fs/binfmt_elf_fdpic.c
++++ b/fs/binfmt_elf_fdpic.c
+@@ -465,7 +465,7 @@
+ 	retval = create_elf_fdpic_tables(bprm, current->mm, &exec_params,
+ 					 &interp_params);
+ 	if (dbg)
+-		pr_err("Linx dbg: elf_fdpic after tables retval=%d exec_entry=%lx interp_entry=%lx start_stack=%lx start_brk=%lx brk=%lx map_addr=%lx interp_map_addr=%lx\n",
++		pr_debug("Linx dbg: elf_fdpic after tables retval=%d exec_entry=%lx interp_entry=%lx start_stack=%lx start_brk=%lx brk=%lx map_addr=%lx interp_map_addr=%lx\n",
+ 		       retval, exec_params.entry_addr, interp_params.entry_addr,
+ 		       current->mm ? current->mm->start_stack : 0UL,
+ 		       current->mm ? current->mm->start_brk : 0UL,
+@@ -498,13 +498,13 @@
+ 	/* everything is now ready... get the userspace context ready to roll */
+ 	entryaddr = interp_params.entry_addr ?: exec_params.entry_addr;
+ 	if (dbg)
+-		pr_err("Linx dbg: elf_fdpic before start_thread entryaddr=%lx start_stack=%lx dyn_exec=%lx dyn_interp=%lx\n",
++		pr_debug("Linx dbg: elf_fdpic before start_thread entryaddr=%lx start_stack=%lx dyn_exec=%lx dyn_interp=%lx\n",
+ 		       entryaddr,
+ 		       current->mm ? current->mm->start_stack : 0UL,
+ 		       exec_params.dynamic_addr, interp_params.dynamic_addr);
+ 	start_thread(regs, entryaddr, current->mm->start_stack);
+ 	if (dbg)
+-		pr_err("Linx dbg: elf_fdpic after start_thread cstate=%lx tpc=%lx bpc=%lx sp=%lx\n",
++		pr_debug("Linx dbg: elf_fdpic after start_thread cstate=%lx tpc=%lx bpc=%lx sp=%lx\n",
+ 		       regs->cstate, regs->tpc, regs->bpc, regs->sp);
+ 
+ 	retval = 0;
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -3263,23 +3263,23 @@
+ 
+ void __init vfs_caches_init(void)
+ {
+-	pr_err("Linx dbg: vfs_caches_init start\n");
++	pr_debug("Linx dbg: vfs_caches_init start\n");
+ 	names_cachep = kmem_cache_create_usercopy("names_cache", PATH_MAX, 0,
+ 			SLAB_HWCACHE_ALIGN|SLAB_PANIC, 0, PATH_MAX, NULL);
+ 
+-	pr_err("Linx dbg: vfs_caches_init dcache_init\n");
++	pr_debug("Linx dbg: vfs_caches_init dcache_init\n");
+ 	dcache_init();
+-	pr_err("Linx dbg: vfs_caches_init inode_init\n");
++	pr_debug("Linx dbg: vfs_caches_init inode_init\n");
+ 	inode_init();
+-	pr_err("Linx dbg: vfs_caches_init files_init\n");
++	pr_debug("Linx dbg: vfs_caches_init files_init\n");
+ 	files_init();
+-	pr_err("Linx dbg: vfs_caches_init files_maxfiles_init\n");
++	pr_debug("Linx dbg: vfs_caches_init files_maxfiles_init\n");
+ 	files_maxfiles_init();
+-	pr_err("Linx dbg: vfs_caches_init mnt_init\n");
++	pr_debug("Linx dbg: vfs_caches_init mnt_init\n");
+ 	mnt_init();
+-	pr_err("Linx dbg: vfs_caches_init bdev_cache_init\n");
++	pr_debug("Linx dbg: vfs_caches_init bdev_cache_init\n");
+ 	bdev_cache_init();
+-	pr_err("Linx dbg: vfs_caches_init chrdev_init\n");
++	pr_debug("Linx dbg: vfs_caches_init chrdev_init\n");
+ 	chrdev_init();
+-	pr_err("Linx dbg: vfs_caches_init done\n");
+-}
++	pr_debug("Linx dbg: vfs_caches_init done\n");
++}
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -166,14 +166,14 @@
+ 	 * ahead of time.
+ 	 */
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: get_arg_page before expand pos=%016lx write=%d vm_start=%016lx vm_end=%016lx mm=%px vma=%px\n",
++	pr_debug("Linx dbg: get_arg_page before expand pos=%016lx write=%d vm_start=%016lx vm_end=%016lx mm=%px vma=%px\n",
+ 	       pos, write, vma ? vma->vm_start : 0UL, vma ? vma->vm_end : 0UL,
+ 	       mm, vma);
+ #endif
+ 	if (!mmap_read_lock_maybe_expand(mm, vma, pos, write))
+ 		return NULL;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: get_arg_page after expand pos=%016lx\n", pos);
++	pr_debug("Linx dbg: get_arg_page after expand pos=%016lx\n", pos);
+ #endif
+ 
+ 	/*
+@@ -181,13 +181,13 @@
+ 	 * doing the exec and 'mm' is the new process's mm.
+ 	 */
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: get_arg_page before gup pos=%016lx\n", pos);
++	pr_debug("Linx dbg: get_arg_page before gup pos=%016lx\n", pos);
+ #endif
+ 	ret = get_user_pages_remote(mm, pos, 1,
+ 			write ? FOLL_WRITE : 0,
+ 			&page, NULL);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: get_arg_page after gup ret=%d page=%px pos=%016lx\n",
++	pr_debug("Linx dbg: get_arg_page after gup ret=%d page=%px pos=%016lx\n",
+ 	       ret, ret > 0 ? page : NULL, pos);
+ #endif
+ 	mmap_read_unlock(mm);
+@@ -528,15 +528,11 @@
+ 			ret = -EFAULT;
+ 			str = get_user_arg_ptr(argv, i);
+ 			if (IS_ERR(str)) {
+-				if (current->pid <= 64)
+-					ret = -160 - i;
+ 				goto out;
+ 			}
+ 
+ 			len = linx_exec_strnlen_user(str, MAX_ARG_STRLEN);
+ 			if (!len) {
+-				if (current->pid <= 64)
+-					ret = -170 - i;
+ 				goto out;
+ 			}
+ 
+@@ -631,7 +627,7 @@
+ 					char c;
+ 
+ 					if (__get_user(c, str + i)) {
+-						ret = -150 - i;
++						ret = -EFAULT;
+ 						user_read_access_end();
+ 						goto out;
+ 					}
+@@ -805,7 +801,7 @@
+ 			vm_flags);
+ 	tlb_finish_mmu(&tlb);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: setup_arg_pages after mprotect_fixup ret=%d vm_start=%lx vm_end=%lx stack_shift=%lx p=%lx\n",
++	pr_debug("Linx dbg: setup_arg_pages after mprotect_fixup ret=%d vm_start=%lx vm_end=%lx stack_shift=%lx p=%lx\n",
+ 	       ret, vma->vm_start, vma->vm_end, stack_shift, bprm->p);
+ #endif
+ 
+@@ -827,7 +823,7 @@
+ 		 */
+ 		ret = relocate_vma_down(vma, stack_shift);
+ #ifdef CONFIG_LINX_INTC
+-		pr_err("Linx dbg: setup_arg_pages after relocate_vma_down ret=%d new_start=%lx new_end=%lx p=%lx\n",
++		pr_debug("Linx dbg: setup_arg_pages after relocate_vma_down ret=%d new_start=%lx new_end=%lx p=%lx\n",
+ 		       ret, vma->vm_start, vma->vm_end, bprm->p);
+ #endif
+ 		if (ret)
+@@ -855,7 +851,7 @@
+ 	current->mm->start_stack = bprm->p;
+ 	ret = expand_stack_locked(vma, stack_base);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: setup_arg_pages after expand_stack_locked ret=%d stack_base=%lx start_stack=%lx vm_start=%lx vm_end=%lx\n",
++	pr_debug("Linx dbg: setup_arg_pages after expand_stack_locked ret=%d stack_base=%lx start_stack=%lx vm_start=%lx vm_end=%lx\n",
+ 	       ret, stack_base, current->mm->start_stack, vma->vm_start, vma->vm_end);
+ #endif
+ 	if (ret)
+@@ -928,10 +924,6 @@
+ 
+ 	file = do_filp_open(fd, name, &open_exec_flags);
+ 	if (IS_ERR(file)) {
+-#ifdef CONFIG_ARCH_LINX
+-		if (PTR_ERR(file) == -ENODEV && current->pid <= 64)
+-			return ERR_PTR(-125);
+-#endif
+ 		return file;
+ 	}
+ 
+@@ -1799,7 +1791,7 @@
+ 
+ 	memset(bprm->buf, 0, BINPRM_BUF_SIZE);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: prepare_binprm before kernel_read file=%pd2 size=%u pos=%lld\n",
++	pr_debug("Linx dbg: prepare_binprm before kernel_read file=%pd2 size=%u pos=%lld\n",
+ 	       bprm->file ? bprm->file->f_path.dentry : NULL, BINPRM_BUF_SIZE, pos);
+ 	if (bprm->file && bprm->file->f_mapping &&
+ 	    bprm->file->f_mapping->a_ops &&
+@@ -1811,7 +1803,7 @@
+ 
+ 		folio = read_mapping_folio(bprm->file->f_mapping, 0, bprm->file);
+ 		if (IS_ERR(folio)) {
+-			pr_err("Linx dbg: prepare_binprm read_mapping_folio failed ret=%ld\n",
++			pr_debug("Linx dbg: prepare_binprm read_mapping_folio failed ret=%ld\n",
+ 			       PTR_ERR(folio));
+ 			return PTR_ERR(folio);
+ 		}
+@@ -1821,7 +1813,7 @@
+ 		kunmap_local(kaddr);
+ 		folio_put(folio);
+ 
+-		pr_err("Linx dbg: prepare_binprm direct-read bytes=%zu magic=%02x%02x%02x%02x e_machine=%u e_type=%u\n",
++		pr_debug("Linx dbg: prepare_binprm direct-read bytes=%zu magic=%02x%02x%02x%02x e_machine=%u e_type=%u\n",
+ 		       bytes,
+ 		       (unsigned char)bprm->buf[0], (unsigned char)bprm->buf[1],
+ 		       (unsigned char)bprm->buf[2], (unsigned char)bprm->buf[3],
+@@ -1835,7 +1827,7 @@
+ 	{
+ 		int ret = kernel_read(bprm->file, bprm->buf, BINPRM_BUF_SIZE, &pos);
+ #ifdef CONFIG_LINX_INTC
+-		pr_err("Linx dbg: prepare_binprm after kernel_read ret=%d pos=%lld magic=%02x%02x%02x%02x\n",
++		pr_debug("Linx dbg: prepare_binprm after kernel_read ret=%d pos=%lld magic=%02x%02x%02x%02x\n",
+ 		       ret, pos,
+ 		       (unsigned char)bprm->buf[0], (unsigned char)bprm->buf[1],
+ 		       (unsigned char)bprm->buf[2], (unsigned char)bprm->buf[3]);
+@@ -1889,7 +1881,7 @@
+ 	int retval;
+ 
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: search_binary_handler enter file=%pd2 argc=%d envc=%d p=%016lx\n",
++	pr_debug("Linx dbg: search_binary_handler enter file=%pd2 argc=%d envc=%d p=%016lx\n",
+ 	       bprm->file ? bprm->file->f_path.dentry : NULL,
+ 	       bprm->argc, bprm->envc, bprm->p);
+ #endif
+@@ -1902,7 +1894,7 @@
+ 	linx_debug_uart_putc('P');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: search_binary_handler after prepare_binprm retval=%d file=%pd2\n",
++	pr_debug("Linx dbg: search_binary_handler after prepare_binprm retval=%d file=%pd2\n",
+ 	       retval, bprm->file ? bprm->file->f_path.dentry : NULL);
+ #endif
+ 	if (retval < 0)
+@@ -1913,7 +1905,7 @@
+ 	linx_debug_uart_putc('C');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: search_binary_handler after security_bprm_check retval=%d file=%pd2\n",
++	pr_debug("Linx dbg: search_binary_handler after security_bprm_check retval=%d file=%pd2\n",
+ 	       retval, bprm->file ? bprm->file->f_path.dentry : NULL);
+ #endif
+ 	if (retval)
+@@ -1948,7 +1940,7 @@
+ 			linx_debug_uart_putc(']');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-			pr_err("Linx dbg: search_binary_handler try fmt=%px load_binary=%px file=%pd2\n",
++			pr_debug("Linx dbg: search_binary_handler try fmt=%px load_binary=%px file=%pd2\n",
+ 			       fmt, fmt->load_binary,
+ 			       bprm->file ? bprm->file->f_path.dentry : NULL);
+ #endif
+@@ -1957,12 +1949,8 @@
+ 			       fmt->load_binary);
+ #endif
+ 		retval = fmt->load_binary(bprm);
+-#ifdef CONFIG_ARCH_LINX
+-		if (retval == -ENODEV && current->pid <= 64)
+-			retval = -136;
+-#endif
+-#ifdef CONFIG_LINX_INTC
+-				pr_err("Linx dbg: search_binary_handler done fmt=%px load_binary=%px ret=%d point_of_no_return=%d interp=%px\n",
++#ifdef CONFIG_LINX_INTC
++				pr_debug("Linx dbg: search_binary_handler done fmt=%px load_binary=%px ret=%d point_of_no_return=%d interp=%px\n",
+ 				       fmt, fmt->load_binary, retval,
+ 			       bprm->point_of_no_return ? 1 : 0, bprm->interpreter);
+ #endif
+@@ -2011,20 +1999,16 @@
+ 			linx_debug_uart_putc('h');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-			pr_err("Linx dbg: exec_binprm before search depth=%d file=%pd2 interp=%px\n",
++			pr_debug("Linx dbg: exec_binprm before search depth=%d file=%pd2 interp=%px\n",
+ 			       depth, bprm->file ? bprm->file->f_path.dentry : NULL,
+ 			       bprm->interpreter);
+ #endif
+ 			ret = search_binary_handler(bprm);
+-#ifdef CONFIG_ARCH_LINX
+-			if (ret == -ENODEV && current->pid <= 64)
+-				ret = -133;
+-#endif
+ #ifdef CONFIG_LINX
+ 				linx_debug_uart_putc('r');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-			pr_err("Linx dbg: exec_binprm after search depth=%d ret=%d point_of_no_return=%d interp=%px file=%pd2\n",
++			pr_debug("Linx dbg: exec_binprm after search depth=%d ret=%d point_of_no_return=%d interp=%px file=%pd2\n",
+ 			       depth, ret, bprm->point_of_no_return ? 1 : 0,
+ 			       bprm->interpreter,
+ 			       bprm->file ? bprm->file->f_path.dentry : NULL);
+@@ -2083,10 +2067,6 @@
+ 
+ 	/* Set the unchanging part of bprm->cred */
+ 	retval = security_bprm_creds_for_exec(bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -131;
+-#endif
+ #ifdef CONFIG_LINX
+ 		linx_debug_uart_putc('3');
+ #endif
+@@ -2097,16 +2077,12 @@
+ 	linx_debug_uart_putc('4');
+ #endif
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: bprm_execve before exec_binprm file=%pd2 argc=%d envc=%d\n",
++	pr_debug("Linx dbg: bprm_execve before exec_binprm file=%pd2 argc=%d envc=%d\n",
+ 	       bprm->file ? bprm->file->f_path.dentry : NULL, bprm->argc, bprm->envc);
+ #endif
+ 	retval = exec_binprm(bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -132;
+-#endif
+-#ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: bprm_execve after exec_binprm retval=%d file=%pd2\n",
++#ifdef CONFIG_LINX_INTC
++	pr_debug("Linx dbg: bprm_execve after exec_binprm retval=%d file=%pd2\n",
+ 	       retval, bprm->file ? bprm->file->f_path.dentry : NULL);
+ #endif
+ #ifdef CONFIG_LINX
+@@ -2153,17 +2129,11 @@
+ #endif
+ 
+ 	if (IS_ERR(filename)) {
+-#ifdef CONFIG_ARCH_LINX
+-		if (PTR_ERR(filename) == -ENODEV && current->pid <= 64)
+-			return -121;
+-		if (PTR_ERR(filename) == -EFAULT && current->pid <= 64)
+-			return -141;
+-#endif
+ 		return PTR_ERR(filename);
+ 	}
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat start pid=%d comm=%s file=%s flags=0x%x\n",
++		pr_debug("Linx dbg: do_execveat start pid=%d comm=%s file=%s flags=0x%x\n",
+ 		       current->pid, current->comm, filename->name, flags);
+ #endif
+ 
+@@ -2190,94 +2160,64 @@
+ 	}
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after alloc_bprm pid=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after alloc_bprm pid=%d p=%lx\n",
+ 		       current->pid, bprm->p);
+ #endif
+ 
+ 	retval = count(argv, MAX_ARG_STRINGS);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -126;
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -142;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ 	bprm->argc = retval;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after count argv pid=%d argc=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after count argv pid=%d argc=%d p=%lx\n",
+ 		       current->pid, bprm->argc, bprm->p);
+ #endif
+ 
+ 	retval = count(envp, MAX_ARG_STRINGS);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -127;
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -143;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ 	bprm->envc = retval;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after count env pid=%d envc=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after count env pid=%d envc=%d p=%lx\n",
+ 		       current->pid, bprm->envc, bprm->p);
+ #endif
+ 
+ 	retval = bprm_stack_limits(bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -128;
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -144;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after stack_limits pid=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after stack_limits pid=%d p=%lx\n",
+ 		       current->pid, bprm->p);
+ #endif
+ 
+ 	retval = copy_string_kernel(bprm->filename, bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -145;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ 	bprm->exec = bprm->p;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after copy filename pid=%d p=%lx exec=%lx\n",
++		pr_debug("Linx dbg: do_execveat after copy filename pid=%d p=%lx exec=%lx\n",
+ 		       current->pid, bprm->p, bprm->exec);
+ #endif
+ 
+ 	retval = copy_strings(bprm->envc, envp, bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -146;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after copy env pid=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after copy env pid=%d p=%lx\n",
+ 		       current->pid, bprm->p);
+ #endif
+ 
+ 	retval = copy_strings(bprm->argc, argv, bprm);
+-#ifdef CONFIG_ARCH_LINX
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -147;
+-#endif
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after copy argv pid=%d p=%lx\n",
++		pr_debug("Linx dbg: do_execveat after copy argv pid=%d p=%lx\n",
+ 		       current->pid, bprm->p);
+ #endif
+ 
+@@ -2289,10 +2229,6 @@
+ 	 */
+ 	if (bprm->argc == 0) {
+ 		retval = copy_string_kernel("", bprm);
+-#ifdef CONFIG_ARCH_LINX
+-		if (retval == -EFAULT && current->pid <= 64)
+-			retval = -148;
+-#endif
+ 		if (retval < 0)
+ 			goto out_free;
+ 		bprm->argc = 1;
+@@ -2303,17 +2239,13 @@
+ 
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat before bprm_execve pid=%d argc=%d envc=%d\n",
++		pr_debug("Linx dbg: do_execveat before bprm_execve pid=%d argc=%d envc=%d\n",
+ 		       current->pid, bprm->argc, bprm->envc);
+ #endif
+ 	retval = bprm_execve(bprm);
+ #ifdef CONFIG_ARCH_LINX
+-	if (retval == -ENODEV && current->pid <= 64)
+-		retval = -130;
+-	if (retval == -EFAULT && current->pid <= 64)
+-		retval = -149;
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat after bprm_execve pid=%d retval=%d\n",
++		pr_debug("Linx dbg: do_execveat after bprm_execve pid=%d retval=%d\n",
+ 		       current->pid, retval);
+ #endif
+ out_free:
+@@ -2322,7 +2254,7 @@
+ out_ret:
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exec)
+-		pr_err("Linx dbg: do_execveat ret pid=%d retval=%d\n",
++		pr_debug("Linx dbg: do_execveat ret pid=%d retval=%d\n",
+ 		       current->pid, retval);
+ #endif
+ 	putname(filename);
+@@ -2360,7 +2292,7 @@
+ 		goto out_ret;
+ 	}
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after alloc_bprm file=%s bprm=%px p=%016lx\n",
++	pr_debug("Linx dbg: kernel_execve after alloc_bprm file=%s bprm=%px p=%016lx\n",
+ 	       kernel_filename, bprm, bprm->p);
+ #endif
+ 
+@@ -2371,7 +2303,7 @@
+ 		goto out_free;
+ 	bprm->argc = retval;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after count argv file=%s argc=%d p=%016lx\n",
++	pr_debug("Linx dbg: kernel_execve after count argv file=%s argc=%d p=%016lx\n",
+ 	       kernel_filename, bprm->argc, bprm->p);
+ #endif
+ 
+@@ -2380,7 +2312,7 @@
+ 		goto out_free;
+ 	bprm->envc = retval;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after count env file=%s envc=%d p=%016lx\n",
++	pr_debug("Linx dbg: kernel_execve after count env file=%s envc=%d p=%016lx\n",
+ 	       kernel_filename, bprm->envc, bprm->p);
+ #endif
+ 
+@@ -2391,7 +2323,7 @@
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after stack_limits file=%s argc=%d envc=%d p=%016lx retval=%d\n",
++	pr_debug("Linx dbg: kernel_execve after stack_limits file=%s argc=%d envc=%d p=%016lx retval=%d\n",
+ 	       kernel_filename, bprm->argc, bprm->envc, bprm->p, retval);
+ #endif
+ 
+@@ -2403,7 +2335,7 @@
+ 		goto out_free;
+ 	bprm->exec = bprm->p;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after copy filename file=%s p=%016lx exec=%016lx retval=%d\n",
++	pr_debug("Linx dbg: kernel_execve after copy filename file=%s p=%016lx exec=%016lx retval=%d\n",
+ 	       kernel_filename, bprm->p, bprm->exec, retval);
+ #endif
+ 
+@@ -2414,7 +2346,7 @@
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after copy env file=%s p=%lx retval=%d\n",
++	pr_debug("Linx dbg: kernel_execve after copy env file=%s p=%lx retval=%d\n",
+ 	       kernel_filename, bprm->p, retval);
+ #endif
+ 
+@@ -2425,12 +2357,12 @@
+ 	if (retval < 0)
+ 		goto out_free;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after copy argv file=%s p=%lx retval=%d\n",
++	pr_debug("Linx dbg: kernel_execve after copy argv file=%s p=%lx retval=%d\n",
+ 	       kernel_filename, bprm->p, retval);
+ #endif
+ 
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve before bprm_execve file=%s argc=%d envc=%d bprm_p=%lx\n",
++	pr_debug("Linx dbg: kernel_execve before bprm_execve file=%s argc=%d envc=%d bprm_p=%lx\n",
+ 	       kernel_filename, bprm->argc, bprm->envc, bprm->p);
+ #endif
+ #ifdef CONFIG_LINX
+@@ -2438,7 +2370,7 @@
+ #endif
+ 	retval = bprm_execve(bprm);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: kernel_execve after bprm_execve retval=%d file=%s\n",
++	pr_debug("Linx dbg: kernel_execve after bprm_execve retval=%d file=%s\n",
+ 	       retval, kernel_filename);
+ #endif
+ #ifdef CONFIG_LINX
+--- a/fs/fs_context.c
++++ b/fs/fs_context.c
+@@ -512,34 +512,34 @@
+ 	bool tmpfs = fc->fs_type && !strcmp(fc->fs_type->name, "tmpfs");
+ 
+ 	if (tmpfs)
+-		pr_err("Linx dbg: put_fs_context tmpfs start root=%px active=%d\n",
++		pr_debug("Linx dbg: put_fs_context tmpfs start root=%px active=%d\n",
+ 		       fc->root, fc->root ? atomic_read(&fc->root->d_sb->s_active) : -1);
+ 	if (fc->root) {
+ 		sb = fc->root->d_sb;
+ 		if (tmpfs)
+-			pr_err("Linx dbg: put_fs_context tmpfs before dput\n");
++			pr_debug("Linx dbg: put_fs_context tmpfs before dput\n");
+ 		dput(fc->root);
+ 		if (tmpfs)
+-			pr_err("Linx dbg: put_fs_context tmpfs after dput active=%d\n",
++			pr_debug("Linx dbg: put_fs_context tmpfs after dput active=%d\n",
+ 			       atomic_read(&sb->s_active));
+ 		fc->root = NULL;
+ 		if (tmpfs)
+-			pr_err("Linx dbg: put_fs_context tmpfs before deactivate_super\n");
++			pr_debug("Linx dbg: put_fs_context tmpfs before deactivate_super\n");
+ 		deactivate_super(sb);
+ 		if (tmpfs)
+-			pr_err("Linx dbg: put_fs_context tmpfs after deactivate_super\n");
++			pr_debug("Linx dbg: put_fs_context tmpfs after deactivate_super\n");
+ 	}
+ 
+ 	if (tmpfs)
+-		pr_err("Linx dbg: put_fs_context tmpfs before ops free need=%d\n", fc->need_free);
++		pr_debug("Linx dbg: put_fs_context tmpfs before ops free need=%d\n", fc->need_free);
+ 	if (fc->need_free && fc->ops && fc->ops->free)
+ 		fc->ops->free(fc);
+ 	if (tmpfs)
+-		pr_err("Linx dbg: put_fs_context tmpfs after ops free\n");
++		pr_debug("Linx dbg: put_fs_context tmpfs after ops free\n");
+ 
+ 	security_free_mnt_opts(&fc->security);
+ 	if (tmpfs)
+-		pr_err("Linx dbg: put_fs_context tmpfs after security\n");
++		pr_debug("Linx dbg: put_fs_context tmpfs after security\n");
+ 	put_net(fc->net_ns);
+ 	put_user_ns(fc->user_ns);
+ 	put_cred(fc->cred);
+@@ -548,7 +548,7 @@
+ 	kfree(fc->source);
+ 	kfree(fc);
+ 	if (tmpfs)
+-		pr_err("Linx dbg: put_fs_context tmpfs done\n");
++		pr_debug("Linx dbg: put_fs_context tmpfs done\n");
+ }
+ EXPORT_SYMBOL(put_fs_context);
+ 
+--- a/fs/init.c
++++ b/fs/init.c
+@@ -269,7 +269,7 @@
+ 		return fd;
+ 	fd_install(fd, get_file(file));
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: init_dup fd=%d files=%px\n", fd, current->files);
++	pr_debug("Linx dbg: init_dup fd=%d files=%px\n", fd, current->files);
+ #endif
+ 	return 0;
+ }
+--- a/fs/namespace.c
++++ b/fs/namespace.c
+@@ -1373,34 +1373,34 @@
+ 		return ERR_PTR(-EINVAL);
+ 
+ 	if (!strcmp(type->name, "tmpfs"))
+-		pr_err("Linx dbg: vfs_kern_mount tmpfs start flags=0x%x\n", flags);
++		pr_debug("Linx dbg: vfs_kern_mount tmpfs start flags=0x%x\n", flags);
+ 	fc = fs_context_for_mount(type, flags);
+ 	if (IS_ERR(fc))
+ 		return ERR_CAST(fc);
+ 	if (!strcmp(type->name, "tmpfs"))
+-		pr_err("Linx dbg: vfs_kern_mount tmpfs after fs_context\n");
++		pr_debug("Linx dbg: vfs_kern_mount tmpfs after fs_context\n");
+ 
+ 	if (name)
+ 		ret = vfs_parse_fs_string(fc, "source", name);
+ 	if (!strcmp(type->name, "tmpfs"))
+-		pr_err("Linx dbg: vfs_kern_mount tmpfs after source ret=%d\n", ret);
++		pr_debug("Linx dbg: vfs_kern_mount tmpfs after source ret=%d\n", ret);
+ 	if (!ret)
+ 		ret = parse_monolithic_mount_data(fc, data);
+ 	if (!strcmp(type->name, "tmpfs"))
+-		pr_err("Linx dbg: vfs_kern_mount tmpfs after data ret=%d\n", ret);
++		pr_debug("Linx dbg: vfs_kern_mount tmpfs after data ret=%d\n", ret);
+ 	if (!ret) {
+ 		if (!strcmp(type->name, "tmpfs"))
+-			pr_err("Linx dbg: vfs_kern_mount tmpfs before fc_mount\n");
++			pr_debug("Linx dbg: vfs_kern_mount tmpfs before fc_mount\n");
+ 		mnt = fc_mount(fc);
+ 		if (!strcmp(type->name, "tmpfs"))
+-			pr_err("Linx dbg: vfs_kern_mount tmpfs after fc_mount mnt=%px\n", mnt);
++			pr_debug("Linx dbg: vfs_kern_mount tmpfs after fc_mount mnt=%px\n", mnt);
+ 	} else {
+ 		mnt = ERR_PTR(ret);
+ 	}
+ 
+ 	put_fs_context(fc);
+ 	if (!strcmp(type->name, "tmpfs"))
+-		pr_err("Linx dbg: vfs_kern_mount tmpfs done\n");
++		pr_debug("Linx dbg: vfs_kern_mount tmpfs done\n");
+ 	return mnt;
+ }
+ EXPORT_SYMBOL_GPL(vfs_kern_mount);
+@@ -6194,17 +6194,17 @@
+ {
+ 	int err;
+ 
+-	pr_err("Linx dbg: mnt_init start\n");
++	pr_debug("Linx dbg: mnt_init start\n");
+ 	mnt_cache = kmem_cache_create("mnt_cache", sizeof(struct mount),
+ 			0, SLAB_HWCACHE_ALIGN|SLAB_PANIC|SLAB_ACCOUNT, NULL);
+ 
+-	pr_err("Linx dbg: mnt_init mount hash\n");
++	pr_debug("Linx dbg: mnt_init mount hash\n");
+ 	mount_hashtable = alloc_large_system_hash("Mount-cache",
+ 				sizeof(struct hlist_head),
+ 				mhash_entries, 19,
+ 				HASH_ZERO,
+ 				&m_hash_shift, &m_hash_mask, 0, 0);
+-	pr_err("Linx dbg: mnt_init mountpoint hash\n");
++	pr_debug("Linx dbg: mnt_init mountpoint hash\n");
+ 	mountpoint_hashtable = alloc_large_system_hash("Mountpoint-cache",
+ 				sizeof(struct hlist_head),
+ 				mphash_entries, 19,
+@@ -6214,25 +6214,25 @@
+ 	if (!mount_hashtable || !mountpoint_hashtable)
+ 		panic("Failed to allocate mount hash table\n");
+ 
+-	pr_err("Linx dbg: mnt_init kernfs_init\n");
++	pr_debug("Linx dbg: mnt_init kernfs_init\n");
+ 	kernfs_init();
+ 
+-	pr_err("Linx dbg: mnt_init sysfs_init\n");
++	pr_debug("Linx dbg: mnt_init sysfs_init\n");
+ 	err = sysfs_init();
+ 	if (err)
+ 		printk(KERN_WARNING "%s: sysfs_init error: %d\n",
+ 			__func__, err);
+-	pr_err("Linx dbg: mnt_init fs kobject\n");
++	pr_debug("Linx dbg: mnt_init fs kobject\n");
+ 	fs_kobj = kobject_create_and_add("fs", NULL);
+ 	if (!fs_kobj)
+ 		printk(KERN_WARNING "%s: kobj create error\n", __func__);
+-	pr_err("Linx dbg: mnt_init shmem_init\n");
++	pr_debug("Linx dbg: mnt_init shmem_init\n");
+ 	shmem_init();
+-	pr_err("Linx dbg: mnt_init init_rootfs\n");
++	pr_debug("Linx dbg: mnt_init init_rootfs\n");
+ 	init_rootfs();
+-	pr_err("Linx dbg: mnt_init init_mount_tree\n");
++	pr_debug("Linx dbg: mnt_init init_mount_tree\n");
+ 	init_mount_tree();
+-	pr_err("Linx dbg: mnt_init done\n");
++	pr_debug("Linx dbg: mnt_init done\n");
+ }
+ 
+ void put_mnt_ns(struct mnt_namespace *ns)
+--- a/fs/open.c
++++ b/fs/open.c
+@@ -936,10 +936,6 @@
+ 	f->f_op = fops_get(inode->i_fop);
+ 	if (WARN_ON(!f->f_op)) {
+ 		error = -ENODEV;
+-#ifdef CONFIG_ARCH_LINX
+-		if (current->pid <= 64)
+-			error = -124;
+-#endif
+ 		goto cleanup_all;
+ 	}
+ 
+@@ -1597,7 +1593,7 @@
+ 
+ #ifdef CONFIG_ARCH_LINX
+ 	if (current->pid <= 64)
+-		pr_err("Linx dbg: sys_close pid=%d fd=%u\n", current->pid, fd);
++		pr_debug("Linx dbg: sys_close pid=%d fd=%u\n", current->pid, fd);
+ #endif
+ 
+ 	file = file_close_fd(fd);
+--- a/fs/read_write.c
++++ b/fs/read_write.c
+@@ -617,12 +617,12 @@
+ 	iov_iter_ubuf(&iter, ITER_SOURCE, (void __user *)buf, len);
+ 
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: new_sync_write enter pid=%d file=%pd2 len=%zu pos=%lld iter_count=%zu\n",
++		pr_debug("Linx dbg: new_sync_write enter pid=%d file=%pd2 len=%zu pos=%lld iter_count=%zu\n",
+ 		       current->pid, filp->f_path.dentry, len, kiocb.ki_pos,
+ 		       iov_iter_count(&iter));
+ 	ret = filp->f_op->write_iter(&kiocb, &iter);
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: new_sync_write exit pid=%d file=%pd2 ret=%zd pos=%lld iter_count=%zu\n",
++		pr_debug("Linx dbg: new_sync_write exit pid=%d file=%pd2 ret=%zd pos=%lld iter_count=%zu\n",
+ 		       current->pid, filp->f_path.dentry, ret, kiocb.ki_pos,
+ 		       iov_iter_count(&iter));
+ 	BUG_ON(ret == -EIOCBQUEUED);
+@@ -678,7 +678,7 @@
+ 		linx_trace = !strcmp(name, "busybox") || !strcmp(name, "init");
+ 	}
+ 	if (linx_trace)
+-		pr_err("Linx dbg: __kernel_write enter file=%s count=%zu iov_len=%zu pos=%lld\n",
++		pr_debug("Linx dbg: __kernel_write enter file=%s count=%zu iov_len=%zu pos=%lld\n",
+ 		       file->f_path.dentry->d_name.name, count, iov.iov_len,
+ 		       pos ? *pos : 0);
+ #endif
+@@ -693,7 +693,7 @@
+ 	iov_iter_kvec(&iter, ITER_SOURCE, &iov, 1, iov.iov_len);
+ #ifdef CONFIG_LINX_INTC
+ 	if (linx_trace)
+-		pr_err("Linx dbg: __kernel_write iter file=%s count=%zu type=%u write_iter=%px write=%px\n",
++		pr_debug("Linx dbg: __kernel_write iter file=%s count=%zu type=%u write_iter=%px write=%px\n",
+ 		       file->f_path.dentry->d_name.name, iter.count, iter.iter_type,
+ 		       file->f_op ? file->f_op->write_iter : NULL,
+ 		       file->f_op ? file->f_op->write : NULL);
+@@ -710,7 +710,7 @@
+ 	ret = __kernel_write_iter(file, &iter, pos);
+ #ifdef CONFIG_LINX_INTC
+ 	if (linx_trace)
+-		pr_err("Linx dbg: __kernel_write exit file=%s ret=%zd pos=%lld\n",
++		pr_debug("Linx dbg: __kernel_write exit file=%s ret=%zd pos=%lld\n",
+ 		       file->f_path.dentry->d_name.name, ret, pos ? *pos : 0);
+ #endif
+ #ifdef CONFIG_LINX_DEBUG
+@@ -765,7 +765,7 @@
+ 	if (count > MAX_RW_COUNT)
+ 		count =  MAX_RW_COUNT;
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: vfs_write enter pid=%d file=%pd2 count=%zu pos=%lld fop_write=%px write_iter=%px\n",
++		pr_debug("Linx dbg: vfs_write enter pid=%d file=%pd2 count=%zu pos=%lld fop_write=%px write_iter=%px\n",
+ 		       current->pid, file->f_path.dentry, count, pos ? *pos : -1,
+ 		       file->f_op ? file->f_op->write : NULL,
+ 		       file->f_op ? file->f_op->write_iter : NULL);
+@@ -777,7 +777,7 @@
+ 	else
+ 		ret = -EINVAL;
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: vfs_write after-op pid=%d file=%pd2 ret=%zd pos=%lld\n",
++		pr_debug("Linx dbg: vfs_write after-op pid=%d file=%pd2 ret=%zd pos=%lld\n",
+ 		       current->pid, file->f_path.dentry, ret, pos ? *pos : -1);
+ 	if (ret > 0) {
+ 		fsnotify_modify(file);
+@@ -1262,7 +1262,7 @@
+ {
+ #ifdef CONFIG_ARCH_LINX
+ 	if (current->pid <= 64)
+-		pr_err("Linx dbg: sys_writev pid=%d fd=%lu vec=%px vlen=%lu\n",
++		pr_debug("Linx dbg: sys_writev pid=%d fd=%lu vec=%px vlen=%lu\n",
+ 		       current->pid, fd, vec, vlen);
+ #endif
+ 	return do_writev(fd, vec, vlen, 0);
+--- a/init/main.c
++++ b/init/main.c
+@@ -779,7 +779,7 @@
+ 	struct task_struct *tsk;
+ 	int pid;
+ 
+-	pr_err("Linx dbg: rest_init start\n");
++	pr_debug("Linx dbg: rest_init start\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('0');
+ #endif
+@@ -792,9 +792,9 @@
+ 	 */
+ 	WRITE_ONCE(rcu_scheduler_active, 2);
+ #else
+-	pr_err("Linx dbg: rest_init rcu_scheduler_starting\n");
++	pr_debug("Linx dbg: rest_init rcu_scheduler_starting\n");
+ 	rcu_scheduler_starting();
+-	pr_err("Linx dbg: rest_init after rcu_scheduler_starting\n");
++	pr_debug("Linx dbg: rest_init after rcu_scheduler_starting\n");
+ #endif
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('2');
+@@ -805,17 +805,17 @@
+ 	 * we schedule it before we create kthreadd, will OOPS.
+ 	 */
+ #ifdef CONFIG_LINX
+-	pr_err("Linx dbg: rest_init clone kernel_init\n");
++	pr_debug("Linx dbg: rest_init clone kernel_init\n");
+ 	pid = linx_kernel_clone_indirect(kernel_init, CLONE_FS, NULL, false);
+ #else
+ 	pid = user_mode_thread(kernel_init, NULL, CLONE_FS);
+ #endif
+-	pr_err("Linx dbg: rest_init kernel_init pid=%d\n", pid);
++	pr_debug("Linx dbg: rest_init kernel_init pid=%d\n", pid);
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('3');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: rest_init: kernel_init pid=%d\n", pid);
++	pr_debug("Linx dbg: rest_init: kernel_init pid=%d\n", pid);
+ #endif
+ 	/*
+ 	 * Pin init on the boot CPU. Task migration is not properly working
+@@ -824,42 +824,42 @@
+ 	 */
+ 	rcu_read_lock();
+ 	tsk = find_task_by_pid_ns(pid, &init_pid_ns);
+-	pr_err("Linx dbg: rest_init kernel_init task=%px\n", tsk);
++	pr_debug("Linx dbg: rest_init kernel_init task=%px\n", tsk);
+ 	tsk->flags |= PF_NO_SETAFFINITY;
+ 	set_cpus_allowed_ptr(tsk, cpumask_of(smp_processor_id()));
+ 	rcu_read_unlock();
+-	pr_err("Linx dbg: rest_init after pin kernel_init\n");
++	pr_debug("Linx dbg: rest_init after pin kernel_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('4');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: rest_init: pinned kernel_init\n");
++	pr_debug("Linx dbg: rest_init: pinned kernel_init\n");
+ #endif
+ 
+ 	numa_default_policy();
+ #ifdef CONFIG_LINX
+-	pr_err("Linx dbg: rest_init clone kthreadd\n");
++	pr_debug("Linx dbg: rest_init clone kthreadd\n");
+ 	pid = linx_kernel_clone_indirect(kthreadd, CLONE_FS | CLONE_FILES,
+ 					 NULL, true);
+ #else
+ 	pid = kernel_thread(kthreadd, NULL, NULL, CLONE_FS | CLONE_FILES);
+ #endif
+-	pr_err("Linx dbg: rest_init kthreadd pid=%d\n", pid);
++	pr_debug("Linx dbg: rest_init kthreadd pid=%d\n", pid);
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('5');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: rest_init: kthreadd pid=%d\n", pid);
++	pr_debug("Linx dbg: rest_init: kthreadd pid=%d\n", pid);
+ #endif
+ 	rcu_read_lock();
+ 	kthreadd_task = find_task_by_pid_ns(pid, &init_pid_ns);
+ 	rcu_read_unlock();
+-	pr_err("Linx dbg: rest_init kthreadd_task=%px\n", kthreadd_task);
++	pr_debug("Linx dbg: rest_init kthreadd_task=%px\n", kthreadd_task);
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('6');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: rest_init: kthreadd_task=%px state=%ld on_rq=%d flags=0x%lx sched_class=%px\n",
++	pr_debug("Linx dbg: rest_init: kthreadd_task=%px state=%ld on_rq=%d flags=0x%lx sched_class=%px\n",
+ 	       kthreadd_task,
+ 	       kthreadd_task ? READ_ONCE(kthreadd_task->__state) : -1L,
+ 	       kthreadd_task ? READ_ONCE(kthreadd_task->on_rq) : -1,
+@@ -876,28 +876,28 @@
+ 	 */
+ 	system_state = SYSTEM_SCHEDULING;
+ 
+-	pr_err("Linx dbg: rest_init before complete kthreadd_done\n");
++	pr_debug("Linx dbg: rest_init before complete kthreadd_done\n");
+ 	complete(&kthreadd_done);
+-	pr_err("Linx dbg: rest_init after complete kthreadd_done\n");
++	pr_debug("Linx dbg: rest_init after complete kthreadd_done\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('7');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: rest_init: kthreadd_done complete\n");
++	pr_debug("Linx dbg: rest_init: kthreadd_done complete\n");
+ #endif
+ 
+ 	/*
+ 	 * The boot idle thread must execute schedule()
+ 	 * at least once to get things moving:
+ 	 */
+-	pr_err("Linx dbg: rest_init before schedule_preempt_disabled\n");
++	pr_debug("Linx dbg: rest_init before schedule_preempt_disabled\n");
+ 	schedule_preempt_disabled();
+-	pr_err("Linx dbg: rest_init after schedule_preempt_disabled\n");
++	pr_debug("Linx dbg: rest_init after schedule_preempt_disabled\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('8');
+ #endif
+ 	/* Call into cpu_idle with preempt disabled */
+-	pr_err("Linx dbg: rest_init cpu_startup_entry\n");
++	pr_debug("Linx dbg: rest_init cpu_startup_entry\n");
+ 	cpu_startup_entry(CPUHP_ONLINE);
+ }
+ 
+@@ -1614,30 +1614,30 @@
+ 	linx_boot_mark('6');
+ #endif
+ 	vfs_caches_init();
+-	pr_err("Linx dbg: start_kernel after vfs_caches_init\n");
++	pr_debug("Linx dbg: start_kernel after vfs_caches_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('7');
+ #endif
+-	pr_err("Linx dbg: start_kernel pagecache_init\n");
++	pr_debug("Linx dbg: start_kernel pagecache_init\n");
+ 	pagecache_init();
+-	pr_err("Linx dbg: start_kernel after pagecache_init\n");
++	pr_debug("Linx dbg: start_kernel after pagecache_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('8');
+ #endif
+-	pr_err("Linx dbg: start_kernel signals_init\n");
++	pr_debug("Linx dbg: start_kernel signals_init\n");
+ 	signals_init();
+-	pr_err("Linx dbg: start_kernel after signals_init\n");
++	pr_debug("Linx dbg: start_kernel after signals_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('9');
+ #endif
+-	pr_err("Linx dbg: start_kernel seq_file_init\n");
++	pr_debug("Linx dbg: start_kernel seq_file_init\n");
+ 	seq_file_init();
+-	pr_err("Linx dbg: start_kernel after seq_file_init\n");
++	pr_debug("Linx dbg: start_kernel after seq_file_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('a');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: cpu0 online=%d active=%d possible=%d present=%d sched_class=%px\n",
++	pr_debug("Linx dbg: cpu0 online=%d active=%d possible=%d present=%d sched_class=%px\n",
+ 	       cpu_online(0), cpu_active(0), cpu_possible(0), cpu_present(0),
+ 	       current->sched_class);
+ #endif
+@@ -1653,7 +1653,7 @@
+ 	linx_boot_mark('b');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: proc_root_init done\n");
++	pr_debug("Linx dbg: proc_root_init done\n");
+ #endif
+ #ifdef CONFIG_LINX
+ 	/*
+@@ -1667,7 +1667,7 @@
+ 	linx_boot_mark('c');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: nsfs_init done\n");
++	pr_debug("Linx dbg: nsfs_init done\n");
+ #endif
+ #ifdef CONFIG_LINX
+ 	/*
+@@ -1681,58 +1681,58 @@
+ 	linx_boot_mark('d');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: pidfs_init done\n");
++	pr_debug("Linx dbg: pidfs_init done\n");
+ #endif
+ 	cpuset_init();
+-	pr_err("Linx dbg: start_kernel after cpuset_init\n");
++	pr_debug("Linx dbg: start_kernel after cpuset_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('e');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: cpuset_init done\n");
++	pr_debug("Linx dbg: cpuset_init done\n");
+ #endif
+ 	mem_cgroup_init();
+-	pr_err("Linx dbg: start_kernel after mem_cgroup_init\n");
++	pr_debug("Linx dbg: start_kernel after mem_cgroup_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('f');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: mem_cgroup_init done\n");
++	pr_debug("Linx dbg: mem_cgroup_init done\n");
+ #endif
+ 	cgroup_init();
+-	pr_err("Linx dbg: start_kernel after cgroup_init\n");
++	pr_debug("Linx dbg: start_kernel after cgroup_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('g');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: cgroup_init done\n");
++	pr_debug("Linx dbg: cgroup_init done\n");
+ #endif
+ 	taskstats_init_early();
+-	pr_err("Linx dbg: start_kernel after taskstats_init_early\n");
++	pr_debug("Linx dbg: start_kernel after taskstats_init_early\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('h');
+ #endif
+ 	delayacct_init();
+-	pr_err("Linx dbg: start_kernel after delayacct_init\n");
++	pr_debug("Linx dbg: start_kernel after delayacct_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('i');
+ #endif
+ 
+-	pr_err("Linx dbg: start_kernel acpi_subsystem_init\n");
++	pr_debug("Linx dbg: start_kernel acpi_subsystem_init\n");
+ 	acpi_subsystem_init();
+-	pr_err("Linx dbg: start_kernel after acpi_subsystem_init\n");
++	pr_debug("Linx dbg: start_kernel after acpi_subsystem_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('j');
+ #endif
+-	pr_err("Linx dbg: start_kernel arch_post_acpi_subsys_init\n");
++	pr_debug("Linx dbg: start_kernel arch_post_acpi_subsys_init\n");
+ 	arch_post_acpi_subsys_init();
+-	pr_err("Linx dbg: start_kernel after arch_post_acpi_subsys_init\n");
++	pr_debug("Linx dbg: start_kernel after arch_post_acpi_subsys_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('k');
+ #endif
+-	pr_err("Linx dbg: start_kernel kcsan_init\n");
++	pr_debug("Linx dbg: start_kernel kcsan_init\n");
+ 	kcsan_init();
+-	pr_err("Linx dbg: start_kernel after kcsan_init\n");
++	pr_debug("Linx dbg: start_kernel after kcsan_init\n");
+ #ifdef CONFIG_LINX
+ 	linx_boot_mark('l');
+ #endif
+@@ -1742,9 +1742,9 @@
+ 	linx_virt_uart_mark('F');
+ #endif
+ #if defined(CONFIG_LINX_DEBUG) && !defined(CONFIG_LINX)
+-	pr_err("Linx dbg: entering rest_init\n");
+-#endif
+-	pr_err("Linx dbg: start_kernel entering rest_init\n");
++	pr_debug("Linx dbg: entering rest_init\n");
++#endif
++	pr_debug("Linx dbg: start_kernel entering rest_init\n");
+ #ifdef LINX_INIT_CALL_SHIM
+ 	linx_boot_void_call_target = rest_init;
+ 	linx_call_void_indirect();
+@@ -2043,13 +2043,13 @@
+ {
+ 	cpuset_init_smp();
+ 	driver_init();
+-	pr_err("Linx dbg: do_basic_setup after driver_init\n");
++	pr_debug("Linx dbg: do_basic_setup after driver_init\n");
+ 	init_irq_proc();
+-	pr_err("Linx dbg: do_basic_setup after init_irq_proc\n");
++	pr_debug("Linx dbg: do_basic_setup after init_irq_proc\n");
+ 	do_ctors();
+-	pr_err("Linx dbg: do_basic_setup after do_ctors\n");
++	pr_debug("Linx dbg: do_basic_setup after do_ctors\n");
+ 	do_initcalls();
+-	pr_err("Linx dbg: do_basic_setup after do_initcalls\n");
++	pr_debug("Linx dbg: do_basic_setup after do_initcalls\n");
+ }
+ 
+ static void __init do_pre_smp_initcalls(void)
+@@ -2065,7 +2065,7 @@
+ static void __init linx_bringup_log_init_result(const char *name, int rc)
+ {
+ 	if (rc)
+-		pr_err("Linx dbg: %s failed during bring-up rc=%d\n", name, rc);
++		pr_debug("Linx dbg: %s failed during bring-up rc=%d\n", name, rc);
+ }
+ 
+ static void __init linx_bringup_init_proc_sysfs(void)
+@@ -2117,14 +2117,14 @@
+ 	driver_init();
+ 	rc = tty_init();
+ 	if (rc)
+-		pr_err("Linx dbg: tty_init failed during bring-up rc=%d\n", rc);
++		pr_debug("Linx dbg: tty_init failed during bring-up rc=%d\n", rc);
+ 
+ #ifdef CONFIG_SERIAL_LINX_VIRT_UART
+ 	rc = linx_vuart_bringup_init();
+ 	if (rc)
+-		pr_err("Linx dbg: linx_vuart_bringup_init failed rc=%d\n", rc);
++		pr_debug("Linx dbg: linx_vuart_bringup_init failed rc=%d\n", rc);
+ #else
+-	pr_warn("Linx dbg: CONFIG_SERIAL_LINX_VIRT_UART is disabled\n");
++	pr_debug("Linx dbg: CONFIG_SERIAL_LINX_VIRT_UART is disabled\n");
+ #endif
+ }
+ #endif
+@@ -2334,7 +2334,7 @@
+ 		int r1 = init_dup(file);
+ 		int r2 = init_dup(file);
+ 
+-		pr_err("Linx dbg: console_on_rootfs: init_dup r0=%d r1=%d r2=%d files=%px\n",
++		pr_debug("Linx dbg: console_on_rootfs: init_dup r0=%d r1=%d r2=%d files=%px\n",
+ 		       r0, r1, r2, current->files);
+ 	}
+ #else
+--- a/kernel/exit.c
++++ b/kernel/exit.c
+@@ -921,7 +921,7 @@
+ bool linx_dbg_exit = tsk->pid <= 64;
+ 
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit start pid=%d comm=%s code=0x%lx flags=0x%x state=0x%x mm=%px files=%px\n",
++		pr_debug("Linx dbg: do_exit start pid=%d comm=%s code=0x%lx flags=0x%x state=0x%x mm=%px files=%px\n",
+ 		       tsk->pid, tsk->comm, code, tsk->flags, tsk->__state,
+ 		       tsk->mm, tsk->files);
+ #endif
+@@ -1013,7 +1013,7 @@
+ 	exit_mm();
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_mm pid=%d state=0x%x mm=%px files=%px\n",
++		pr_debug("Linx dbg: do_exit after exit_mm pid=%d state=0x%x mm=%px files=%px\n",
+ 		       tsk->pid, tsk->__state, tsk->mm, tsk->files);
+ #endif
+ 
+@@ -1023,20 +1023,20 @@
+ 	exit_sem(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_sem pid=%d state=0x%x files=%px\n",
++		pr_debug("Linx dbg: do_exit after exit_sem pid=%d state=0x%x files=%px\n",
+ 		       tsk->pid, tsk->__state, tsk->files);
+ #endif
+ 	exit_shm(tsk);
+ 	exit_files(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_files pid=%d state=0x%x files=%px\n",
++		pr_debug("Linx dbg: do_exit after exit_files pid=%d state=0x%x files=%px\n",
+ 		       tsk->pid, tsk->__state, tsk->files);
+ #endif
+ 	exit_fs(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_fs pid=%d state=0x%x\n",
++		pr_debug("Linx dbg: do_exit after exit_fs pid=%d state=0x%x\n",
+ 		       tsk->pid, tsk->__state);
+ #endif
+ 	if (group_dead)
+@@ -1046,7 +1046,7 @@
+ 	exit_thread(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_thread pid=%d state=0x%x\n",
++		pr_debug("Linx dbg: do_exit after exit_thread pid=%d state=0x%x\n",
+ 		       tsk->pid, tsk->__state);
+ #endif
+ 
+@@ -1054,7 +1054,7 @@
+ 	cgroup_exit(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after cgroup_exit pid=%d state=0x%x\n",
++		pr_debug("Linx dbg: do_exit after cgroup_exit pid=%d state=0x%x\n",
+ 		       tsk->pid, tsk->__state);
+ #endif
+ 
+@@ -1067,7 +1067,7 @@
+ 	exit_notify(tsk, group_dead);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit after exit_notify pid=%d state=0x%x exit_state=0x%x parent=%d real_parent=%d\n",
++		pr_debug("Linx dbg: do_exit after exit_notify pid=%d state=0x%x exit_state=0x%x parent=%d real_parent=%d\n",
+ 		       tsk->pid, tsk->__state, tsk->exit_state,
+ 		       tsk->parent ? tsk->parent->pid : -1,
+ 		       tsk->real_parent ? tsk->real_parent->pid : -1);
+@@ -1104,7 +1104,7 @@
+ 	lockdep_free_task(tsk);
+ #ifdef CONFIG_ARCH_LINX
+ 	if (linx_dbg_exit)
+-		pr_err("Linx dbg: do_exit before do_task_dead pid=%d state=0x%x exit_state=0x%x\n",
++		pr_debug("Linx dbg: do_exit before do_task_dead pid=%d state=0x%x exit_state=0x%x\n",
+ 		       tsk->pid, tsk->__state, tsk->exit_state);
+ #endif
+ #ifdef CONFIG_ARCH_LINX
+@@ -1182,7 +1182,7 @@
+ {
+ #ifdef CONFIG_ARCH_LINX
+ 	if (current->pid <= 64)
+-		pr_err("Linx dbg: sys_exit pid=%d code=%d\n",
++		pr_debug("Linx dbg: sys_exit pid=%d code=%d\n",
+ 		       current->pid, error_code);
+ #endif
+ 	do_exit((error_code&0xff)<<8);
+@@ -1231,7 +1231,7 @@
+ {
+ #ifdef CONFIG_ARCH_LINX
+ 	if (current->pid <= 64)
+-		pr_err("Linx dbg: sys_exit_group pid=%d code=%d\n",
++		pr_debug("Linx dbg: sys_exit_group pid=%d code=%d\n",
+ 		       current->pid, error_code);
+ #endif
+ 	do_group_exit((error_code & 0xff) << 8);
+--- a/kernel/kthread.c
++++ b/kernel/kthread.c
+@@ -1045,7 +1045,7 @@
+ 	struct task_struct *task;
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: enter flags=0x%x node=%d namefmt=%px\n",
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: enter flags=0x%x node=%d namefmt=%px\n",
+ 	       flags, node, namefmt);
+ #endif
+ 
+@@ -1054,29 +1054,29 @@
+ 	 * tell whether we hang in the allocator or during zeroing.
+ 	 */
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: before kmalloc size=%zu\n",
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: before kmalloc size=%zu\n",
+ 	       sizeof(*worker));
+ #endif
+ 	worker = kmalloc(sizeof(*worker), GFP_KERNEL);
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: after kmalloc worker=%px\n",
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: after kmalloc worker=%px\n",
+ 	       worker);
+ #endif
+ 	if (!worker)
+ 		return ERR_PTR(-ENOMEM);
+ 	memset(worker, 0, sizeof(*worker));
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: after memset\n");
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: after memset\n");
+ #endif
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: worker=%px\n", worker);
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: worker=%px\n", worker);
+ #endif
+ 
+ 	kthread_init_worker(worker);
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: __kthread_create_worker_on_node: init done, creating task\n");
++	pr_debug("Linx dbg: __kthread_create_worker_on_node: init done, creating task\n");
+ #endif
+ 
+ 	task = __kthread_create_on_node(kthread_worker_fn, worker,
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -5431,7 +5431,7 @@
+ 		if (!trace_kthreadd)
+ 			dbg_left--;
+ 		if (trace_kthreadd) {
+-			pr_err("Linx dbg: context_switch prev=%px(pid=%d) next=%px(pid=%d) nsp=%lx nra=%lx\n",
++			pr_debug("Linx dbg: context_switch prev=%px(pid=%d) next=%px(pid=%d) nsp=%lx nra=%lx\n",
+ 			       prev, prev->pid, next, next->pid,
+ 			       next->thread.sp, next->thread.ra);
+ 			break;
+--- a/kernel/sys_ni.c
++++ b/kernel/sys_ni.c
+@@ -23,7 +23,7 @@
+ {
+ #ifdef CONFIG_LINX_INTC
+ 	if (current && current->pid == 1)
+-		pr_err("Linx dbg: sys_ni_syscall pid=1 current=%s\n", current->comm);
++		pr_debug("Linx dbg: sys_ni_syscall pid=1 current=%s\n", current->comm);
+ #endif
+ 	return -ENOSYS;
+ }
+--- a/kernel/workqueue.c
++++ b/kernel/workqueue.c
+@@ -2850,7 +2850,7 @@
+ 		unsigned long worker_u = (unsigned long)worker;
+ 
+ 		if (worker_u >= stack_base && worker_u < stack_base + THREAD_SIZE)
+-			pr_err("Linx dbg: create_worker: worker %px overlaps current stack base=%px\n",
++			pr_debug("Linx dbg: create_worker: worker %px overlaps current stack base=%px\n",
+ 			       worker, (void *)stack_base);
+ 	}
+ #endif
+@@ -3244,11 +3244,11 @@
+ static void linx_wq_dbg_worker(const char *tag, struct worker *worker)
+ {
+ 	if (!worker) {
+-		pr_err("Linx dbg: %s worker=NULL\n", tag);
++		pr_debug("Linx dbg: %s worker=NULL\n", tag);
+ 		return;
+ 	}
+ 
+-	pr_err("Linx dbg: %s worker=%px pool=%px task=%px flags=0x%x id=%d "
++	pr_debug("Linx dbg: %s worker=%px pool=%px task=%px flags=0x%x id=%d "
+ 	       "entry(n=%px p=%px) scheduled(n=%px p=%px) node(n=%px p=%px)\n",
+ 	       tag, worker, worker->pool, worker->task, worker->flags, worker->id,
+ 	       worker->entry.next, worker->entry.prev,
+@@ -8043,11 +8043,11 @@
+ 	unsigned long bogo;
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: wq_cpu_intensive_thresh_init: creating pwq_release_worker\n");
++	pr_debug("Linx dbg: wq_cpu_intensive_thresh_init: creating pwq_release_worker\n");
+ #endif
+ 	pwq_release_worker = kthread_run_worker(0, "pool_workqueue_release");
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: wq_cpu_intensive_thresh_init: pwq_release_worker=%px\n",
++	pr_debug("Linx dbg: wq_cpu_intensive_thresh_init: pwq_release_worker=%px\n",
+ 	       pwq_release_worker);
+ #endif
+ 	BUG_ON(IS_ERR(pwq_release_worker));
+@@ -8099,17 +8099,17 @@
+ 	int cpu, bkt;
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init start\n");
++	pr_debug("Linx dbg: workqueue_init start\n");
+ #endif
+ 	wq_cpu_intensive_thresh_init();
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init after thresh init\n");
++	pr_debug("Linx dbg: workqueue_init after thresh init\n");
+ #endif
+ 
+ 	mutex_lock(&wq_pool_mutex);
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init got wq_pool_mutex\n");
++	pr_debug("Linx dbg: workqueue_init got wq_pool_mutex\n");
+ #endif
+ 
+ 	/*
+@@ -8132,7 +8132,7 @@
+ 	mutex_unlock(&wq_pool_mutex);
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init pools fixed\n");
++	pr_debug("Linx dbg: workqueue_init pools fixed\n");
+ #endif
+ 
+ 	/*
+@@ -8146,7 +8146,7 @@
+ 			BUG_ON(!create_worker(pool));
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init BH workers created\n");
++	pr_debug("Linx dbg: workqueue_init BH workers created\n");
+ #endif
+ 
+ 	for_each_online_cpu(cpu) {
+@@ -8157,14 +8157,14 @@
+ 	}
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init per-cpu workers created\n");
++	pr_debug("Linx dbg: workqueue_init per-cpu workers created\n");
+ #endif
+ 
+ 	hash_for_each(unbound_pool_hash, bkt, pool, hash_node)
+ 		BUG_ON(!create_worker(pool));
+ 
+ #ifdef CONFIG_LINX_DEBUG
+-	pr_err("Linx dbg: workqueue_init unbound workers created\n");
++	pr_debug("Linx dbg: workqueue_init unbound workers created\n");
+ #endif
+ 
+ 	wq_online = true;
+--- a/lib/maple_tree.c
++++ b/lib/maple_tree.c
+@@ -5176,7 +5176,7 @@
+ #endif
+ 
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: mas_store_prealloc enter mas=%px entry=%px store_type=%u node=%px status=%u depth=%u offset=%u end=%u index=%lx last=%lx\n",
++	pr_debug("Linx dbg: mas_store_prealloc enter mas=%px entry=%px store_type=%u node=%px status=%u depth=%u offset=%u end=%u index=%lx last=%lx\n",
+ 	       mas, entry, mas->store_type, mas->node, mas->status, mas->depth,
+ 	       mas->offset, mas->end, mas->index, mas->last);
+ #endif
+@@ -5188,7 +5188,7 @@
+ 
+ 	mas_wr_walk_descend(&wr_mas);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: mas_store_prealloc after descend node=%px type=%u slots=%px content=%px offset=%u end=%u r_min=%lx r_max=%lx\n",
++	pr_debug("Linx dbg: mas_store_prealloc after descend node=%px type=%u slots=%px content=%px offset=%u end=%u r_min=%lx r_max=%lx\n",
+ 	       wr_mas.node, wr_mas.type, wr_mas.slots, wr_mas.content, mas->offset,
+ 	       mas->end, wr_mas.r_min, wr_mas.r_max);
+ #endif
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -3241,17 +3241,17 @@
+ 	if (pgdat->kcompactd)
+ 		return;
+ 
+-	pr_err("Linx dbg: kcompactd_run(%d) before create\n", nid);
++	pr_debug("Linx dbg: kcompactd_run(%d) before create\n", nid);
+ 	pgdat->kcompactd = kthread_create_on_node(kcompactd, pgdat, nid, "kcompactd%d", nid);
+-	pr_err("Linx dbg: kcompactd_run(%d) after create task=%px err=%ld\n",
++	pr_debug("Linx dbg: kcompactd_run(%d) after create task=%px err=%ld\n",
+ 	       nid, pgdat->kcompactd, IS_ERR(pgdat->kcompactd) ? PTR_ERR(pgdat->kcompactd) : 0L);
+ 	if (IS_ERR(pgdat->kcompactd)) {
+ 		pr_err("Failed to start kcompactd on node %d\n", nid);
+ 		pgdat->kcompactd = NULL;
+ 	} else {
+-		pr_err("Linx dbg: kcompactd_run(%d) before wake\n", nid);
++		pr_debug("Linx dbg: kcompactd_run(%d) before wake\n", nid);
+ 		wake_up_process(pgdat->kcompactd);
+-		pr_err("Linx dbg: kcompactd_run(%d) after wake\n", nid);
++		pr_debug("Linx dbg: kcompactd_run(%d) after wake\n", nid);
+ 	}
+ }
+ 
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -4295,7 +4295,7 @@
+ 	bool linx_dbg = current->pid <= 64 && file && file->f_path.dentry;
+ 
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: generic_perform_write enter pid=%d file=%pd2 count=%zu pos=%lld chunk=%zu\n",
++		pr_debug("Linx dbg: generic_perform_write enter pid=%d file=%pd2 count=%zu pos=%lld chunk=%zu\n",
+ 		       current->pid, file->f_path.dentry, iov_iter_count(i), pos, chunk);
+ 
+ 	do {
+@@ -4317,13 +4317,13 @@
+ 		}
+ 
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw before write_begin pid=%d file=%pd2 pos=%lld bytes=%zu offset=%zu count=%zu\n",
++			pr_debug("Linx dbg: gpw before write_begin pid=%d file=%pd2 pos=%lld bytes=%zu offset=%zu count=%zu\n",
+ 			       current->pid, file->f_path.dentry, pos, bytes,
+ 			       offset, iov_iter_count(i));
+ 		status = a_ops->write_begin(iocb, mapping, pos, bytes,
+ 						&folio, &fsdata);
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw after write_begin pid=%d file=%pd2 status=%ld folio=%px\n",
++			pr_debug("Linx dbg: gpw after write_begin pid=%d file=%pd2 status=%ld folio=%px\n",
+ 			       current->pid, file->f_path.dentry, status,
+ 			       status < 0 ? NULL : folio);
+ 		if (unlikely(status < 0))
+@@ -4343,7 +4343,7 @@
+ 		 * in page fault handling.
+ 		 */
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw before copy pid=%d file=%pd2 offset=%zu bytes=%zu count=%zu\n",
++			pr_debug("Linx dbg: gpw before copy pid=%d file=%pd2 offset=%zu bytes=%zu count=%zu\n",
+ 			       current->pid, file->f_path.dentry, offset, bytes,
+ 			       iov_iter_count(i));
+ #ifdef CONFIG_ARCH_LINX
+@@ -4352,19 +4352,19 @@
+ 		copied = copy_folio_from_iter_atomic(folio, offset, bytes, i);
+ #endif
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw after copy pid=%d file=%pd2 copied=%zu count=%zu\n",
++			pr_debug("Linx dbg: gpw after copy pid=%d file=%pd2 copied=%zu count=%zu\n",
+ 			       current->pid, file->f_path.dentry, copied,
+ 			       iov_iter_count(i));
+ 		flush_dcache_folio(folio);
+ 
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw before write_end pid=%d file=%pd2 pos=%lld bytes=%zu copied=%zu\n",
++			pr_debug("Linx dbg: gpw before write_end pid=%d file=%pd2 pos=%lld bytes=%zu copied=%zu\n",
+ 			       current->pid, file->f_path.dentry, pos, bytes,
+ 			       copied);
+ 		status = a_ops->write_end(iocb, mapping, pos, bytes, copied,
+ 						folio, fsdata);
+ 		if (linx_dbg)
+-			pr_err("Linx dbg: gpw after write_end pid=%d file=%pd2 status=%ld count=%zu\n",
++			pr_debug("Linx dbg: gpw after write_end pid=%d file=%pd2 status=%ld count=%zu\n",
+ 			       current->pid, file->f_path.dentry, status,
+ 			       iov_iter_count(i));
+ 		if (unlikely(status != copied)) {
+@@ -4407,7 +4407,7 @@
+ 		return status;
+ 	iocb->ki_pos += written;
+ 	if (linx_dbg)
+-		pr_err("Linx dbg: generic_perform_write exit pid=%d file=%pd2 written=%zd pos=%lld count=%zu\n",
++		pr_debug("Linx dbg: generic_perform_write exit pid=%d file=%pd2 written=%zd pos=%lld count=%zu\n",
+ 		       current->pid, file->f_path.dentry, written, iocb->ki_pos,
+ 		       iov_iter_count(i));
+ 	return written;
+--- a/mm/mm_init.c
++++ b/mm/mm_init.c
+@@ -2777,37 +2777,37 @@
+ 	memblock_free_all();
+ 	mem_init();
+ 	kmem_cache_init();
+-	pr_err("Linx dbg: after kmem_cache_init\n");
++	pr_debug("Linx dbg: after kmem_cache_init\n");
+ 	/*
+ 	 * page_owner must be initialized after buddy is ready, and also after
+ 	 * slab is ready so that stack_depot_init() works properly
+ 	 */
+ 	page_ext_init_flatmem_late();
+-	pr_err("Linx dbg: after page_ext_init_flatmem_late\n");
++	pr_debug("Linx dbg: after page_ext_init_flatmem_late\n");
+ 	kmemleak_init();
+-	pr_err("Linx dbg: after kmemleak_init\n");
++	pr_debug("Linx dbg: after kmemleak_init\n");
+ 	ptlock_cache_init();
+-	pr_err("Linx dbg: after ptlock_cache_init\n");
++	pr_debug("Linx dbg: after ptlock_cache_init\n");
+ 	pgtable_cache_init();
+-	pr_err("Linx dbg: after pgtable_cache_init\n");
++	pr_debug("Linx dbg: after pgtable_cache_init\n");
+ 	debug_objects_mem_init();
+-	pr_err("Linx dbg: after debug_objects_mem_init\n");
++	pr_debug("Linx dbg: after debug_objects_mem_init\n");
+ 	vmalloc_init();
+-	pr_err("Linx dbg: after vmalloc_init\n");
++	pr_debug("Linx dbg: after vmalloc_init\n");
+ 	/* If no deferred init page_ext now, as vmap is fully initialized */
+ 	if (!deferred_struct_pages)
+ 		page_ext_init();
+-	pr_err("Linx dbg: after page_ext_init\n");
++	pr_debug("Linx dbg: after page_ext_init\n");
+ 	/* Should be run before the first non-init thread is created */
+ 	init_espfix_bsp();
+-	pr_err("Linx dbg: after init_espfix_bsp\n");
++	pr_debug("Linx dbg: after init_espfix_bsp\n");
+ 	/* Should be run after espfix64 is set up. */
+ 	pti_init();
+-	pr_err("Linx dbg: after pti_init\n");
++	pr_debug("Linx dbg: after pti_init\n");
+ 	kmsan_init_runtime();
+-	pr_err("Linx dbg: after kmsan_init_runtime\n");
++	pr_debug("Linx dbg: after kmsan_init_runtime\n");
+ 	mm_cache_init();
+-	pr_err("Linx dbg: after mm_cache_init\n");
++	pr_debug("Linx dbg: after mm_cache_init\n");
+ 	execmem_init();
+-	pr_err("Linx dbg: after execmem_init\n");
+-}
++	pr_debug("Linx dbg: after execmem_init\n");
++}
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -649,22 +649,22 @@
+ static int oom_reaper(void *unused)
+ {
+ 	set_freezable();
+-	pr_err("Linx dbg: oom_reaper thread start pid=%d current=%px\n",
++	pr_debug("Linx dbg: oom_reaper thread start pid=%d current=%px\n",
+ 	       current->pid, current);
+ 
+ 	while (true) {
+ 		struct task_struct *tsk = NULL;
+ 
+-		pr_err("Linx dbg: oom_reaper before wait list=%px\n", oom_reaper_list);
++		pr_debug("Linx dbg: oom_reaper before wait list=%px\n", oom_reaper_list);
+ 		wait_event_freezable(oom_reaper_wait, oom_reaper_list != NULL);
+-		pr_err("Linx dbg: oom_reaper after wait list=%px\n", oom_reaper_list);
++		pr_debug("Linx dbg: oom_reaper after wait list=%px\n", oom_reaper_list);
+ 		spin_lock_irq(&oom_reaper_lock);
+ 		if (oom_reaper_list != NULL) {
+ 			tsk = oom_reaper_list;
+ 			oom_reaper_list = tsk->oom_reaper_list;
+ 		}
+ 		spin_unlock_irq(&oom_reaper_lock);
+-		pr_err("Linx dbg: oom_reaper popped tsk=%px next=%px\n",
++		pr_debug("Linx dbg: oom_reaper popped tsk=%px next=%px\n",
+ 		       tsk, oom_reaper_list);
+ 
+ 		if (tsk) {
+--- a/mm/slab_common.c
++++ b/mm/slab_common.c
+@@ -239,7 +239,7 @@
+ 
+ 	err = -ENOMEM;
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: create_cache vmap_area state=%d before meta\n",
++		pr_debug("Linx dbg: create_cache vmap_area state=%d before meta\n",
+ 		       slab_state);
+ 	if (slab_state < UP) {
+ 		s = memblock_alloc(sizeof(*s), SMP_CACHE_BYTES);
+@@ -252,12 +252,12 @@
+ 	if (!s)
+ 		goto out;
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: create_cache vmap_area after meta s=%px\n", s);
++		pr_debug("Linx dbg: create_cache vmap_area after meta s=%px\n", s);
+ 	err = do_kmem_cache_create(s, name, object_size, args, flags);
+ 	if (err)
+ 		goto out_free_cache;
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: create_cache vmap_area after do create\n");
++		pr_debug("Linx dbg: create_cache vmap_area after do create\n");
+ 
+ 	s->refcount = 1;
+ 	list_add(&s->list, &slab_caches);
+@@ -323,17 +323,17 @@
+ #endif
+ 
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area before lock\n");
++		pr_debug("Linx dbg: kmem_cache_create vmap_area before lock\n");
+ 	mutex_lock(&slab_mutex);
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area after lock\n");
++		pr_debug("Linx dbg: kmem_cache_create vmap_area after lock\n");
+ 
+ 	err = kmem_cache_sanity_check(name, object_size);
+ 	if (err) {
+ 		goto out_unlock;
+ 	}
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area after sanity\n");
++		pr_debug("Linx dbg: kmem_cache_create vmap_area after sanity\n");
+ 
+ 	if (flags & ~SLAB_FLAGS_PERMITTED) {
+ 		err = -EINVAL;
+@@ -361,10 +361,10 @@
+ 
+ 	args->align = calculate_alignment(flags, args->align, object_size);
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area before create_cache\n");
++		pr_debug("Linx dbg: kmem_cache_create vmap_area before create_cache\n");
+ 	s = create_cache(cache_name, object_size, args, flags);
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area after create_cache s=%px\n",
++		pr_debug("Linx dbg: kmem_cache_create vmap_area after create_cache s=%px\n",
+ 		       s);
+ 	if (IS_ERR(s)) {
+ 		err = PTR_ERR(s);
+@@ -374,7 +374,7 @@
+ out_unlock:
+ 	mutex_unlock(&slab_mutex);
+ 	if (!strcmp(name, "vmap_area"))
+-		pr_err("Linx dbg: kmem_cache_create vmap_area after unlock err=%d\n",
++		pr_debug("Linx dbg: kmem_cache_create vmap_area after unlock err=%d\n",
+ 		       err);
+ 
+ 	if (err) {
+--- a/mm/vma_exec.c
++++ b/mm/vma_exec.c
+@@ -42,7 +42,7 @@
+ 	PAGETABLE_MOVE(pmc, vma, vma, old_start, new_start, length);
+ 
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: relocate_vma_down enter old_start=%lx old_end=%lx new_start=%lx new_end=%lx shift=%lx\n",
++	pr_debug("Linx dbg: relocate_vma_down enter old_start=%lx old_end=%lx new_start=%lx new_end=%lx shift=%lx\n",
+ 	       old_start, old_end, new_start, new_end, shift);
+ #endif
+ 
+@@ -63,7 +63,7 @@
+ 	if (vma_expand(&vmg))
+ 		return -ENOMEM;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: relocate_vma_down after vma_expand vm_start=%lx vm_end=%lx\n",
++	pr_debug("Linx dbg: relocate_vma_down after vma_expand vm_start=%lx vm_end=%lx\n",
+ 	       vma->vm_start, vma->vm_end);
+ #endif
+ 
+@@ -75,7 +75,7 @@
+ 	if (length != move_page_tables(&pmc))
+ 		return -ENOMEM;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: relocate_vma_down after move_page_tables length=%lx\n", length);
++	pr_debug("Linx dbg: relocate_vma_down after move_page_tables length=%lx\n", length);
+ #endif
+ 
+ 	tlb_gather_mmu(&tlb, mm);
+@@ -98,7 +98,7 @@
+ 	}
+ 	tlb_finish_mmu(&tlb);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: relocate_vma_down after tlb_finish_mmu\n");
++	pr_debug("Linx dbg: relocate_vma_down after tlb_finish_mmu\n");
+ #endif
+ 
+ 	vma_prev(&vmi);
+@@ -106,7 +106,7 @@
+ 	{
+ 		int ret = vma_shrink(&vmi, vma, new_start, new_end, vma->vm_pgoff);
+ #ifdef CONFIG_LINX_INTC
+-		pr_err("Linx dbg: relocate_vma_down after vma_shrink ret=%d vm_start=%lx vm_end=%lx\n",
++		pr_debug("Linx dbg: relocate_vma_down after vma_shrink ret=%d vm_start=%lx vm_end=%lx\n",
+ 		       ret, vma->vm_start, vma->vm_end);
+ #endif
+ 		return ret;
+@@ -165,7 +165,7 @@
+ 	vma->vm_end = stack_top_max;
+ 	vma->vm_start = vma->vm_end - PAGE_SIZE;
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: create_init_stack_vma stack_top_max=%016lx vm_start=%016lx vm_end=%016lx\n",
++	pr_debug("Linx dbg: create_init_stack_vma stack_top_max=%016lx vm_start=%016lx vm_end=%016lx\n",
+ 	       stack_top_max, vma->vm_start, vma->vm_end);
+ #endif
+ 	vm_flags_init(vma, VM_SOFTDIRTY | VM_STACK_FLAGS | VM_STACK_INCOMPLETE_SETUP);
+@@ -180,7 +180,7 @@
+ 	*vmap = vma;
+ 	*top_mem_p = vma->vm_end - sizeof(void *);
+ #ifdef CONFIG_LINX_INTC
+-	pr_err("Linx dbg: create_init_stack_vma top_mem_p=%016lx\n", *top_mem_p);
++	pr_debug("Linx dbg: create_init_stack_vma top_mem_p=%016lx\n", *top_mem_p);
+ #endif
+ 	return 0;
+ 
+--- a/mm/vmalloc.c
++++ b/mm/vmalloc.c
+@@ -5264,12 +5264,12 @@
+ 	struct vm_struct *tmp;
+ 	int i;
+ 
+-	pr_err("Linx dbg: vmalloc_init entry\n");
++	pr_debug("Linx dbg: vmalloc_init entry\n");
+ 	/*
+ 	 * Create the cache for vmap_area objects.
+ 	 */
+ 	vmap_area_cachep = KMEM_CACHE(vmap_area, SLAB_PANIC);
+-	pr_err("Linx dbg: vmalloc_init after cache\n");
++	pr_debug("Linx dbg: vmalloc_init after cache\n");
+ 
+ 	for_each_possible_cpu(i) {
+ 		struct vmap_block_queue *vbq;
+@@ -5283,17 +5283,17 @@
+ 		INIT_WORK(&p->wq, delayed_vfree_work);
+ 		xa_init(&vbq->vmap_blocks);
+ 	}
+-	pr_err("Linx dbg: vmalloc_init after percpu\n");
++	pr_debug("Linx dbg: vmalloc_init after percpu\n");
+ 
+ 	/*
+ 	 * Setup nodes before importing vmlist.
+ 	 */
+ 	vmap_init_nodes();
+-	pr_err("Linx dbg: vmalloc_init after nodes\n");
++	pr_debug("Linx dbg: vmalloc_init after nodes\n");
+ 
+ 	/* Import existing vmlist entries. */
+ 	for (tmp = vmlist; tmp; tmp = tmp->next) {
+-		pr_err("Linx dbg: vmalloc_init import %px size=%lx\n",
++		pr_debug("Linx dbg: vmalloc_init import %px size=%lx\n",
+ 		       tmp->addr, tmp->size);
+ 		va = kmem_cache_zalloc(vmap_area_cachep, GFP_NOWAIT);
+ 		if (WARN_ON_ONCE(!va))
+@@ -5306,13 +5306,13 @@
+ 		vn = addr_to_node(va->va_start);
+ 		insert_vmap_area(va, &vn->busy.root, &vn->busy.head);
+ 	}
+-	pr_err("Linx dbg: vmalloc_init after import\n");
++	pr_debug("Linx dbg: vmalloc_init after import\n");
+ 
+ 	/*
+ 	 * Now we can initialize a free vmap space.
+ 	 */
+ 	vmap_init_free_space();
+-	pr_err("Linx dbg: vmalloc_init after free space\n");
++	pr_debug("Linx dbg: vmalloc_init after free space\n");
+ 	vmap_initialized = true;
+ 
+ 	vmap_node_shrinker = shrinker_alloc(0, "vmap-node");
+--- a/net/ipv4/af_inet.c
++++ b/net/ipv4/af_inet.c
+@@ -321,7 +321,7 @@
+ 
+ #ifdef CONFIG_LINX_INTC
+ 	if (sock->type == SOCK_RAW && answer->prot != &raw_prot) {
+-		pr_warn_once("Linx dbg: forcing raw_prot for SOCK_RAW inet_create path\n");
++		pr_debug("Linx dbg: forcing raw_prot for SOCK_RAW inet_create path\n");
+ 		sock->ops = &inet_sockraw_ops;
+ 		answer_prot = &raw_prot;
+ 		answer_flags = INET_PROTOSW_REUSE;
+@@ -401,7 +401,7 @@
+ 		inet->inet_sport = htons(inet->inet_num);
+ 		/* Add to protocol hash chains. */
+ #ifdef CONFIG_LINX_INTC
+-		pr_err("Linx dbg: inet_create before hash type=%d proto=%d answer_prot=%px sk_prot=%px hash=%ps init=%ps\n",
++		pr_debug("Linx dbg: inet_create before hash type=%d proto=%d answer_prot=%px sk_prot=%px hash=%ps init=%ps\n",
+ 		       sock->type, protocol, answer_prot, sk->sk_prot,
+ 		       answer_prot->hash, answer_prot->init);
+ #endif
+@@ -412,7 +412,7 @@
+ 
+ 	if (answer_prot->init) {
+ #ifdef CONFIG_LINX_INTC
+-		pr_err("Linx dbg: inet_create before init type=%d proto=%d answer_prot=%px sk_prot=%px init=%ps\n",
++		pr_debug("Linx dbg: inet_create before init type=%d proto=%d answer_prot=%px sk_prot=%px init=%ps\n",
+ 		       sock->type, protocol, answer_prot, sk->sk_prot,
+ 		       answer_prot->init);
+ #endif

@@ -1,22 +1,34 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# LinxISA GNU/LFS 组件与策略版本锁（V0.7.0）
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# MultiISA-gnu-lfs 组件与策略版本锁（V1.0.0）
 # 规则：所有组件版本与上游 Git Commit 集中锁定，升级须同步评审并更新本文件与 config/upstream-repos.tsv。
-# 校验脚本：scripts/check-policy.sh、scripts/check-assets.sh、scripts/normalize-pto-note.py
+# 校验脚本：scripts/check-policy.sh、scripts/check-assets.sh、scripts/check-targets.sh、scripts/normalize-pto-note.py
+
+project:
+  name: "MultiISA-gnu-lfs"
+  version: "V1.0.0"
+  release_date: "2026-12-25"
 
 policy:
-  project_version: "V0.7.0"
-  version: "V0.7.0"
-  goal: "基于 vendor/lfs13.1sd GNU 官方源码重构 LinxISA(linx64) GNU 工具链 -> LFS 13.1-systemd"
+  project_version: "V1.0.0"
+  version: "V1.0.0"
+  branch_mode: "official-source+patches"
+  goal: "基于 vendor/lfs13.1sd GNU 官方源码构建五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）GNU 工具链与 LFS 13.1-systemd 全栈系统（L0-L4）"
+  lfs_goal: "13.1-systemd"
   workspace_only: true
   internet_fallback: "ALLOW_NETWORK=1 + config/external-sources.tsv 逐条登记 + sha256 校验"
   upstream_lock: "config/upstream-repos.tsv"
   gnu_source: "vendor/lfs13.1sd/"
   linx_baseline: "vendor/"
+  firmware_dir: "vendor/firmware/"
   doc: "https://linxisa.github.io/"
   external: "config/external-sources.tsv"
   jobs_default: "auto"
   jobs_override: "JOBS/MAX_JOBS"
   tmp_root: "tmp/"
+  logs_root: "logs/"
+  manual_dev: false
+  zero_prebuilt_blobs: true
   path_neutral_release: true
 
 isa:
@@ -27,6 +39,7 @@ isa:
   source_catalog: "config/isa/linxisa-v0.58.json"
   public_doc_version: "0.58.3"
   bringup_line: "0.58"
+  gas_profiles: "0.58,0.59.2"
 
 baseline:
   superproject_repo: "https://github.com/LinxISA/linx-isa.git"
@@ -38,13 +51,19 @@ baseline:
   glibc_repo: "https://github.com/LinxISA/glibc.git"
   glibc: "34132ac798fb0f1bff7ddee112081bb8d1d9d9bd"
   glibc_note_expected: "0.58.6"
+  seabios: "a6ed6b701f0a57db0569ab98b0661c12a6ec3ff8"
+  opensbi: "bd613dd92113f683052acfb23d9dc8ba60029e0a"
+  edk2: "4dfdca63a93497203f197ec98ba20e2327e4afe4"
 
 gnu:
   binutils: "2.47"
   gcc: "16.2.0"
   glibc_lfs: "2.44"
   glibc_linx_base: "2.43"
+  gdb: "18.1"
+  grub: "2.14"
   linux_lfs: "6.18.8-linx"
+  linux_mainstream: "7.1.8"
 
 lfs:
   version: "13.1-systemd"
@@ -61,7 +80,18 @@ host:
     - make
     - gcc
     - g++
+    - git
+    - curl
     - python3
+    - perl
+    - gawk
+    - bison
+    - flex
+    - makeinfo
+    - m4
+    - bc
+    - cpio
+    - file
     - patch
     - tar
     - xz
@@ -77,11 +107,34 @@ host:
     - mke2fs
     - debugfs
     - e2fsck
+    - fakeroot-tcp
+    - unshare
+    - flock
+    - timeout
     - truncate
+    - sfdisk
+    - mkfs.vfat
+    - mmd
+    - mcopy
+    - nasm
+    - iasl
+    - zic
     - systemd-hwdb
+  optional_tools:
+    - aarch64-linux-gnu-gcc
+    - riscv64-linux-gnu-gcc
+    - loongarch64-linux-gnu-gcc
+    - shellcheck
 
 target:
   triple: "linx64-unknown-linux-gnu"
   lfs_tgt: "linx64-unknown-linux-gnu"
   abi: "lp64"
   float: "soft"
+
+targets:
+  linx64: "linx64-unknown-linux-gnu"
+  x86_64: "x86_64-lfs-linux-gnu"
+  aarch64: "aarch64-unknown-linux-gnu"
+  riscv64: "riscv64-unknown-linux-gnu"
+  loongarch64: "loongarch64-unknown-linux-gnu"

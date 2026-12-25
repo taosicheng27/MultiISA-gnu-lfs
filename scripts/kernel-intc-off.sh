@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 实验：关闭 CONFIG_LINX_INTC，走 do_basic_setup() 正常路径，构建并启动。
 set -euo pipefail
 
@@ -19,18 +20,18 @@ for arg in "$@"; do
   esac
 done
 
-KERNEL_ROOT="${KERNEL_ROOT:-$GNU_LFS/src/linux-6.18.8-linx}"
-# 内核是 13.1 规则的唯一例外：LFS linux-7.1.8 没有 arch/linx，内核工作树位于 src/linux-6.18.8-linx。
-# 约定：基线只读，必须先复制可写副本到 src/ 再打补丁。
+KERNEL_ROOT="${KERNEL_ROOT:-$TARGET_SRC_ROOT/linux-6.18.8-linx}"
+# 内核是 13.1 规则的唯一例外：LFS linux-7.1.8 没有 arch/linx，内核工作树位于 src/targets/linx64/linux-6.18.8-linx。
+# 约定：基线只读，必须先复制可写副本到 src/targets/<target>/ 再打补丁。
 if [[ ! -d "$KERNEL_ROOT" ]]; then
-  die "kernel source not found: $KERNEL_ROOT（内核工作树应位于 src/linux-6.18.8-linx）"
+  die "kernel source not found: $KERNEL_ROOT（内核工作树应位于 src/targets/linx64/linux-6.18.8-linx）"
 fi
 case "$KERNEL_ROOT" in
   "$LINX_ISA"/*|"$BASELINE"/*)
     die "refusing to patch read-only vendor kernel: $KERNEL_ROOT" ;;
 esac
-BASE_CONFIG="${BASE_KERNEL_CONFIG:-$ROOT/config/kernel/config-linx-fixed}"
-OUT="$GNU_LFS/experiments/kernel-intc-off"
+BASE_CONFIG="$KERNEL_BASELINE/config-linx-fixed"
+OUT="$TARGET_BUILD_ROOT/kernel-intc-off"
 LOG="$LOGS_ROOT/kernel-intc-off-build.log"
 BOOT_LOG="$LOGS_ROOT/kernel-intc-off-boot.log"
 
@@ -40,11 +41,18 @@ mkdir -p "$OUT" "$LOGS_ROOT"
 : >"$LOG"
 log "kernel root: $KERNEL_ROOT"
 
-kernel_patches=()
-for kernel_patch in "$ROOT"/patches/kernel/*.patch; do
-  [[ -f "$kernel_patch" ]] && kernel_patches+=("$kernel_patch")
+for kernel_patch in "$TARGET_PATCH_DIR"/kernel/*.patch; do
+  [[ -e "$kernel_patch" ]] || continue
+  if patch -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
+    log "applying $(basename "$kernel_patch")"
+    patch -Np1 -d "$KERNEL_ROOT" <"$kernel_patch" >>"$LOG" 2>&1 ||
+      die "failed to apply $kernel_patch"
+  elif patch -R -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
+    log "already applied: $(basename "$kernel_patch")"
+  else
+    die "kernel patch does not apply: $kernel_patch"
+  fi
 done
-apply_patch_series "linux-6.18.8-linx" "$KERNEL_ROOT" "${kernel_patches[@]}"
 if ((FRESH)); then
   log "removing $OUT"
   rm -rf "$OUT"
@@ -82,6 +90,7 @@ fi
 log "vmlinux: $OUT/vmlinux (CONFIG_LINX_INTC off)"
 
 log "boot test (INTC off, earlycon: $EARLYCON_ARG, timeout: ${BOOT_TIMEOUT}s)"
+qemu_test_lock
 : >"$BOOT_LOG"
 set +e
 env \
@@ -94,7 +103,7 @@ env \
     -kernel "$OUT/vmlinux" \
     -initrd "$PROOF_INITRD" \
     -append "lpj=1000000 loglevel=7 console=ttyS0 $EARLYCON_ARG panic=-1 $KERNEL_APPEND_EXTRA" \
-    -bios none </dev/null \
+    -bios none \
     >"$BOOT_LOG" 2>&1
 boot_rc=$?
 set -e

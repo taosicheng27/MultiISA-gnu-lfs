@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+/* SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors */
 .text
 .globl _start
 _start:

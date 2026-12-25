@@ -1,0 +1,16 @@
+LinxISA Public Architecture Specification Notice
+================================================
+
+This machine-readable architecture specification catalog
+(config/isa/linxisa-v0.58.json) originates from the official public
+LinxISA v0.58 architecture specification release published by the LinxISA
+Project (https://github.com/LinxISA/linx-isa, commit
+c7cb8d93edc7d32de17fa99165ee22ba53976260, release 0.58.6).
+
+Copyright (c) LinxISA Project. All rights reserved by the respective
+specification authors.
+
+Redistribution of this unmodified machine-readable factual ISA encoding
+catalog is provided solely for open-source toolchain, assembler, disassembler,
+compiler, and emulator interoperability with the public LinxISA v0.58
+specification, retaining upstream attribution to the LinxISA Project.

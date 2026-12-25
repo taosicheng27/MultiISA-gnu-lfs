@@ -1,0 +1,184 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] glibc/linx: enable SUPPORT_STATIC_PIE and rcrt1.o self-relocation
+
+Enable static-PIE startup via start-pie.c and avoid pre-relocation GOT builtin calls in dl-reloc-static-pie.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+diff --git a/csu/Makefile b/csu/Makefile
+index 2afb70b..34459c7 100644
+--- a/csu/Makefile
++++ b/csu/Makefile
+@@ -186,7 +186,10 @@ $(objpfx)$(start-installed-name): $(objpfx)start.o $(objpfx)abi-note.o \
+ $(objpfx)$(start-name-2.0): $(objpfx)start.o $(objpfx)abi-note.o \
+ 			    $(objpfx)static-reloc.o
+ 	$(link-relocatable)
+-$(objpfx)r$(start-installed-name): $(objpfx)start.o $(objpfx)abi-note.o \
++ifndef rcrt1-startfile-obj
++rcrt1-startfile-obj = $(objpfx)start.o
++endif
++$(objpfx)r$(start-installed-name): $(rcrt1-startfile-obj) $(objpfx)abi-note.o \
+ 				  $(objpfx)init.o
+ 	$(link-relocatable)
+ $(objpfx)S$(start-installed-name): $(objpfx)start.os $(objpfx)abi-note.o \
+diff --git a/elf/dl-tunables.c b/elf/dl-tunables.c
+index 54d1296..e05cb6e 100644
+--- a/elf/dl-tunables.c
++++ b/elf/dl-tunables.c
+@@ -265,7 +265,15 @@ parse_tunable_print_error (const struct tunable_toset_t *toset)
+ static void
+ parse_tunables (const char *valstring)
+ {
+-  struct tunable_toset_t tunables[tunables_list_size] = {};
++  /* Avoid aggregate zero initialization: Linx GCC lowers it to a memset
++     libcall through the GOT before static-PIE self-relocation.  */
++  struct tunable_toset_t tunables[tunables_list_size];
++  for (int i = 0; i < tunables_list_size; i++)
++    {
++      tunables[i].t = NULL;
++      tunables[i].value = NULL;
++      tunables[i].len = 0;
++    }
+   if (parse_tunables_string (valstring, tunables) == -1)
+     {
+       _dl_error_printf (
+@@ -472,7 +480,16 @@ __tunables_init (char **envp, char **argv)
+     return;
+ 
+   enum { tunable_num_env_alias = array_length (tunable_env_alias_list) };
+-  struct tunable_toset_t tunables_env_alias[tunable_num_env_alias] = {};
++  /* Do not use an aggregate zero initializer here: on Linx GCC lowers it
++     to a memo/ memset libcall through the unrelocated GOT, and this function
++     runs before _dl_relocate_static_pie.  */
++  struct tunable_toset_t tunables_env_alias[tunable_num_env_alias];
++  for (int i = 0; i < tunable_num_env_alias; i++)
++    {
++      tunables_env_alias[i].t = NULL;
++      tunables_env_alias[i].value = NULL;
++      tunables_env_alias[i].len = 0;
++    }
+ 
+   while ((envp = get_next_env (envp, &envname, &envval, &prev_envp)) != NULL)
+     {
+diff --git a/sysdeps/linx/Makefile b/sysdeps/linx/Makefile
+index 2f95acf..f615538 100644
+--- a/sysdeps/linx/Makefile
++++ b/sysdeps/linx/Makefile
+@@ -19,3 +19,24 @@ sysdep-rtld-routines += \
+   linx-rtld-sync \
+   # sysdep-rtld-routines
+ endif
++
++# Static-PIE rcrt1.o must get through __libc_start_main without touching
++# unrelocated GOT entries; use a dedicated startup object with hidden refs.
++ifeq ($(subdir),csu)
++ifeq ($(enable-static-pie),yes)
++extra-objs += start-pie.o
++rcrt1-startfile-obj = $(objpfx)start-pie.o
++endif
++endif
++
++# Early static-PIE code runs before _dl_relocate_static_pie.  GCC turns
++# libcalls such as memset/memcpy into GOT-indirect calls even for hidden
++# builtins, which would dereference unrelocated GOT slots; disable builtin
++# expansion for the three early objects.
++ifeq ($(subdir),elf)
++ifeq ($(enable-static-pie),yes)
++CFLAGS-dl-support.c += -fno-builtin -fno-tree-loop-distribute-patterns
++CFLAGS-dl-tunables.c += -fno-builtin -fno-tree-loop-distribute-patterns
++CFLAGS-dl-reloc-static-pie.c += -fno-builtin -fno-tree-loop-distribute-patterns
++endif
++endif
+diff --git a/sysdeps/linx/configure b/sysdeps/linx/configure
+new file mode 100644
+index 0000000..bcc7889
+--- /dev/null
++++ b/sysdeps/linx/configure
+@@ -0,0 +1,6 @@
++# This file is generated from configure.ac by Autoconf.  DO NOT EDIT!
++ # Local configure fragment for sysdeps/linx.
++
++# The Linx toolchain supports -static-pie and --no-dynamic-linker, and the
++# target backend handles PC-relative startup + R_LINX_RELATIVE self-relocation.
++printf "%s\n" "#define SUPPORT_STATIC_PIE 1" >>confdefs.h
+diff --git a/sysdeps/linx/configure.ac b/sysdeps/linx/configure.ac
+new file mode 100644
+index 0000000..0d616f3
+--- /dev/null
++++ b/sysdeps/linx/configure.ac
+@@ -0,0 +1,7 @@
++dnl SPDX-License-Identifier: LGPL-2.1-or-later
++GLIBC_PROVIDES dnl See aclocal.m4 in the top level source directory.
++# Local configure fragment for sysdeps/linx.
++
++# The Linx toolchain supports -static-pie and --no-dynamic-linker, and the
++# target backend handles PC-relative startup + R_LINX_RELATIVE self-relocation.
++AC_DEFINE(SUPPORT_STATIC_PIE)
+diff --git a/sysdeps/linx/start-pie.c b/sysdeps/linx/start-pie.c
+new file mode 100644
+index 0000000..9f36625
+--- /dev/null
++++ b/sysdeps/linx/start-pie.c
+@@ -0,0 +1,60 @@
++/* Linx static-PIE program startup for glibc.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++/* Static-PIE startup runs before the self-relocation inside
++   __libc_start_main.  Mark the two boot references hidden so GCC emits
++   PC-relative address materialization and a direct call; otherwise -fPIE
++   would route them through .got entries that still contain link-time
++   addresses until _dl_relocate_static_pie runs.  */
++
++extern int main (int, char **, char **) __attribute__ ((visibility ("hidden")));
++extern int __libc_start_main (int (*) (int, char **, char **), int, char **,
++			      void (*) (void), void (*) (void),
++			      void (*) (void), void *)
++  __attribute__ ((visibility ("hidden")));
++
++/* The first piece of initialized data.  */
++int __data_start = 0;
++weak_alias (__data_start, data_start)
++
++void _start_c (void (*rtld_fini) (void), long *sp)
++  __attribute__ ((noreturn, used, visibility ("hidden")));
++
++__attribute__ ((naked, noreturn, used))
++void
++_start (void)
++{
++  __asm__ volatile (
++      "C.BSTART.STD\n"
++      "c.movr\tsp,\t->a1\n"
++      "HL.BSTART.CALL\t_start_c, 1f, ->ra\n"
++      "C.BSTOP\n"
++      "1:\n"
++      "C.BSTART\tDIRECT, 1b\n"
++      "C.BSTOP\n");
++}
++
++void
++_start_c (void (*rtld_fini) (void), long *sp)
++{
++  int argc = (int) sp[0];
++  char **argv = (char **) (sp + 1);
++
++  __libc_start_main (main, argc, argv, 0, 0, rtld_fini, sp);
++  __builtin_unreachable ();
++}

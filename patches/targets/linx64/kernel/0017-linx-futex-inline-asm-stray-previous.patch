@@ -1,0 +1,19 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx/futex: remove stray .previous directive from futex inline assembly
+
+Prevent subsequent instructions and DWARF labels from landing in .fixup when building with DWARF4.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/arch/linx/include/asm/futex.h
++++ b/arch/linx/include/asm/futex.h
+@@ -159,7 +159,6 @@
+ 		"BSTART.std ret\n"
+ 			"subi zero, %[e], -> %[r]	\n"
+ 			"setc.tgt ra\n"
+-		".previous\n"
+ 		"1:\n"
+ 		: [r] "+r" (ret), [v] "=&r" (val), [equ] "+r" (equal)
+ 		: [u] "r" (uaddr), [ov] "r" (oldval),

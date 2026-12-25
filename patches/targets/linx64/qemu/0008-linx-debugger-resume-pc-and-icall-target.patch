@@ -1,0 +1,135 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] target/linx: preserve resume PC and ICALL target across gdbstub traps
+
+Use EBARG_TPC for user-mode breakpoint resume and restore saved SETC.TGT across ICALL header traps.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/target/linx/helper.c
++++ b/target/linx/helper.c
+@@ -100,6 +100,9 @@
+ 
+ static bool linx_is_bstart_at_addr(CPULinxState *env, uint64_t pc);
+ static bool linx_is_icall_bstart_at_addr(CPULinxState *env, uint64_t pc);
++static unsigned linx_insn_len(uint16_t hw);
++static bool linx_read_code_bytes(CPULinxState *env, uint64_t pc,
++                                 uint8_t *buf, size_t len);
+ static inline int linx_env_mmu_index(CPULinxState *env);
+ static bool linx_parse_u64(const char *s, uint64_t *out);
+ static inline bool linx_env_enabled(const char *name);
+@@ -7825,6 +7828,80 @@
+     cpu_loop_exit(cs);
+ }
+ 
++static bool linx_scan_setc_tgt_between(CPULinxState *env, uint64_t start,
++                                       uint64_t end, int *reg_out)
++{
++    uint64_t pc = start;
++    int last = -1;
++
++    if (start >= end) {
++        return false;
++    }
++    while (pc < end) {
++        uint8_t b[8] = { 0 };
++        uint16_t hw;
++        unsigned len;
++        uint64_t word = 0;
++
++        if (!linx_read_code_bytes(env, pc, b, 2)) {
++            return false;
++        }
++        hw = (uint16_t)b[0] | ((uint16_t)b[1] << 8);
++        len = linx_insn_len(hw);
++        if ((uint64_t)len > end - pc) {
++            return false;
++        }
++        if (len > 2 && !linx_read_code_bytes(env, pc, b, len)) {
++            return false;
++        }
++        for (unsigned i = 0; i < len; i++) {
++            word |= ((uint64_t)b[i]) << (8 * i);
++        }
++        if (len == 2 && (word & 0xf83f) == 0x001c) {
++            last = (int)((word >> 6) & 0x1f);
++        } else if (len == 4 && (word & 0xfff07fff) == 0x0000403b) {
++            last = (int)((word >> 15) & 0x1f);
++        }
++        pc += len;
++    }
++    if (pc != end || last < 0) {
++        return false;
++    }
++    *reg_out = last;
++    return true;
++}
++
++/* Recover the ICALL target staged by a retiring SETC.TGT when a trap or
++   context switch cleared env->tgt before returning to the ICALL header. */
++
++static bool linx_recover_icall_target(CPULinxState *env, uint64_t start_pc,
++                                      uint64_t icall_pc, uint64_t *target)
++{
++    int reg = -1;
++
++    if (start_pc != 0 && start_pc < icall_pc &&
++        icall_pc - start_pc <= 128 &&
++        linx_scan_setc_tgt_between(env, start_pc, icall_pc, &reg)) {
++        if (reg >= 0 && reg < LINX_GPR_COUNT && env->gpr[reg] != 0) {
++            *target = env->gpr[reg];
++            return true;
++        }
++        return false;
++    }
++    for (uint64_t delta = 2; delta <= 16; delta += 2) {
++        if (icall_pc < delta) {
++            break;
++        }
++        if (linx_scan_setc_tgt_between(env, icall_pc - delta, icall_pc,
++                                       &reg) &&
++            reg >= 0 && reg < LINX_GPR_COUNT && env->gpr[reg] != 0) {
++            *target = env->gpr[reg];
++            return true;
++        }
++    }
++    return false;
++}
++
+ void HELPER(linx_acr_enter)(CPULinxState *env, uint32_t rra_type)
+ {
+     CPUState *cs = env_cpu(env);
+@@ -7835,9 +7912,15 @@
+     const bool bi = (ecstate & LINX_ECSTATE_BI_BIT) != 0;
+     const uint64_t resume_bpc = env->ssr_acr[mgr][LINX_SSR_EBARG_BPC_CUR];
+     const uint64_t resume_tpc = env->ssr_acr[mgr][LINX_SSR_EBARG_TPC];
++    /*
++     * Normally a trap return restores BPC (or TPC when BI=1).  A debugger
++     * breakpoint leaves BPC at the block header while ptrace updates TPC to
++     * the stopped instruction, so resume from TPC when the user-mode values
++     * differ.  Kernel fixup_exception only updates BPC, so keep BPC there.
++     */
+     const uint64_t resume_pc =
+-        ((trapno & 0x3fu) == LINX_TRAPNUM_BREAKPOINT_EXP) ? resume_bpc :
+-        (bi ? resume_tpc : resume_bpc);
++        (bi || (target == 2 && resume_bpc != resume_tpc)) ?
++            resume_tpc : resume_bpc;
+     linx_acre_trace_maybe_emit(env, "entry", mgr, target, rra_type, bi,
+                                trapno, ecstate, resume_pc, resume_bpc,
+                                resume_tpc);
+@@ -7984,6 +8067,14 @@
+     if (preserve_icall_tgt) {
+         env->tgt = saved_icall_tgt;
+     }
++    if (env->tgt == 0 && linx_is_icall_bstart_at_addr(env, resume_pc)) {
++        uint64_t recovered = 0;
++        if (linx_recover_icall_target(env, resume_bpc, resume_pc,
++                                      &recovered)) {
++            env->tgt = recovered;
++            env->tgt_modified = 1;
++        }
++    }
+     /* v0.2: always restore BPC from EBARG. */
+     env->bpc = resume_bpc;
+ 

@@ -1,0 +1,273 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx/ptrace: align 25-word user_regs_struct with GDB/glibc and add NT_LINX_BLOCKSTATE
+
+Expose canonical GPR order and block execution state (bpc/bpcn/ebarg/cstate) via ptrace regsets.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/arch/linx/include/uapi/asm/ptrace.h
++++ b/arch/linx/include/uapi/asm/ptrace.h
+@@ -11,31 +11,13 @@
+ #include <linux/types.h>
+ 
+ /*
+- * User-mode register state for core dumps, ptrace, sigcontext
++ * User-mode register state for core dumps, ptrace, sigcontext.
+  *
+- * This decouples struct pt_regs from the userspace ABI.
+- * struct user_regs_struct must form a prefix of struct pt_regs.
++ * This decouples the ptrace/ELF-core register layout from struct pt_regs.
++ * The layout matches the Linx64 GDB/DWARF register order (R0..R23, PC) and
++ * the target glibc elf_gregset_t definition (25 unsigned longs).
+  */
+ struct user_regs_struct {
+-	/* temporal pc */
+-	unsigned long tpc;
+-	/* block pc */
+-	unsigned long bpc;
+-	unsigned long bpcn;
+-	/* Local Return Address */
+-	unsigned long lra;
+-	/* flags of carg */
+-	unsigned long flag;
+-	/* LL_GPR */
+-	unsigned long t1;
+-	unsigned long t2;
+-	unsigned long t3;
+-	unsigned long t4;
+-	unsigned long u1;
+-	unsigned long u2;
+-	unsigned long u3;
+-	unsigned long u4;
+-	/* UL_GPR */
+ 	unsigned long zero;
+ 	unsigned long sp;
+ 	unsigned long a0;
+@@ -60,6 +42,7 @@
+ 	unsigned long x1;
+ 	unsigned long x2;
+ 	unsigned long x3;
++	unsigned long pc;
+ };
+ 
+ /*
+--- a/arch/linx/include/uapi/asm/elf.h
++++ b/arch/linx/include/uapi/asm/elf.h
+@@ -20,6 +20,9 @@
+ #define PTO_ISA_IDENTITY_NOTE_NAME	"PTO"
+ #define PTO_ISA_IDENTITY_NOTE_NAMESZ	4
+ 
++/* Linx ptrace block state (bpc, bpcn, ebarg, cstate) for debuggers. */
++#define NT_LINX_BLOCKSTATE		0xb00
++
+ /* ELF register definitions */
+ typedef unsigned long elf_greg_t;
+ typedef struct user_regs_struct elf_gregset_t;
+--- a/arch/linx/include/asm/elf.h
++++ b/arch/linx/include/asm/elf.h
+@@ -86,8 +86,31 @@
+ 
+ #define ELF_CORE_COPY_REGS(dest, regs)			\
+ do {							\
+-	*(struct user_regs_struct *)&(dest) =		\
+-		*(struct user_regs_struct *)regs;	\
++	(dest).zero = 0;				\
++	(dest).sp = (regs)->sp;			\
++	(dest).a0 = (regs)->a0;			\
++	(dest).a1 = (regs)->a1;			\
++	(dest).a2 = (regs)->a2;			\
++	(dest).a3 = (regs)->a3;			\
++	(dest).a4 = (regs)->a4;			\
++	(dest).a5 = (regs)->a5;			\
++	(dest).a6 = (regs)->a6;			\
++	(dest).a7 = (regs)->a7;			\
++	(dest).ra = (regs)->ra;			\
++	(dest).s0 = (regs)->s0;			\
++	(dest).s1 = (regs)->s1;			\
++	(dest).s2 = (regs)->s2;			\
++	(dest).s3 = (regs)->s3;			\
++	(dest).s4 = (regs)->s4;			\
++	(dest).s5 = (regs)->s5;			\
++	(dest).s6 = (regs)->s6;			\
++	(dest).s7 = (regs)->s7;			\
++	(dest).s8 = (regs)->s8;			\
++	(dest).x0 = (regs)->x0;			\
++	(dest).x1 = (regs)->x1;			\
++	(dest).x2 = (regs)->x2;			\
++	(dest).x3 = (regs)->x3;			\
++	(dest).pc = (regs)->tpc;			\
+ } while (0);
+ 
+ #endif /* _ASM_RISCV_ELF_H */
+--- a/arch/linx/kernel/ptrace.c
++++ b/arch/linx/kernel/ptrace.c
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <asm/ptrace.h>
++#include <asm/elf.h>
+ #include <asm/syscall.h>
+ #include <asm/thread_info.h>
+ #include <asm/switch_to.h>
+@@ -23,14 +24,80 @@
+ 
+ enum linx_regset {
+ 	REGSET_X,
++	REGSET_BLOCK,
+ };
+ 
++/*
++ * The ptrace/ELF-core GPR layout is the 25-word Linx64 GDB register order
++ * (R0..R23, PC), not a raw copy of struct pt_regs.
++ */
++static void linx_regs_to_user_regs(const struct pt_regs *regs,
++				   struct user_regs_struct *gpr)
++{
++	gpr->zero = 0;
++	gpr->sp = regs->sp;
++	gpr->a0 = regs->a0;
++	gpr->a1 = regs->a1;
++	gpr->a2 = regs->a2;
++	gpr->a3 = regs->a3;
++	gpr->a4 = regs->a4;
++	gpr->a5 = regs->a5;
++	gpr->a6 = regs->a6;
++	gpr->a7 = regs->a7;
++	gpr->ra = regs->ra;
++	gpr->s0 = regs->s0;
++	gpr->s1 = regs->s1;
++	gpr->s2 = regs->s2;
++	gpr->s3 = regs->s3;
++	gpr->s4 = regs->s4;
++	gpr->s5 = regs->s5;
++	gpr->s6 = regs->s6;
++	gpr->s7 = regs->s7;
++	gpr->s8 = regs->s8;
++	gpr->x0 = regs->x0;
++	gpr->x1 = regs->x1;
++	gpr->x2 = regs->x2;
++	gpr->x3 = regs->x3;
++	gpr->pc = regs->tpc;
++}
++
++static void linx_user_regs_to_regs(const struct user_regs_struct *gpr,
++				   struct pt_regs *regs)
++{
++	regs->sp = gpr->sp;
++	regs->a0 = gpr->a0;
++	regs->a1 = gpr->a1;
++	regs->a2 = gpr->a2;
++	regs->a3 = gpr->a3;
++	regs->a4 = gpr->a4;
++	regs->a5 = gpr->a5;
++	regs->a6 = gpr->a6;
++	regs->a7 = gpr->a7;
++	regs->ra = gpr->ra;
++	regs->s0 = gpr->s0;
++	regs->s1 = gpr->s1;
++	regs->s2 = gpr->s2;
++	regs->s3 = gpr->s3;
++	regs->s4 = gpr->s4;
++	regs->s5 = gpr->s5;
++	regs->s6 = gpr->s6;
++	regs->s7 = gpr->s7;
++	regs->s8 = gpr->s8;
++	regs->x0 = gpr->x0;
++	regs->x1 = gpr->x1;
++	regs->x2 = gpr->x2;
++	regs->x3 = gpr->x3;
++	regs->tpc = gpr->pc;
++}
++
+ static int linx_gpr_get(struct task_struct *target,
+ 			 const struct user_regset *regset,
+ 			 struct membuf to)
+ {
+-	return membuf_write(&to, task_pt_regs(target),
+-			    sizeof(struct user_regs_struct));
++	struct user_regs_struct gpr;
++
++	linx_regs_to_user_regs(task_pt_regs(target), &gpr);
++	return membuf_write(&to, &gpr, sizeof(gpr));
+ }
+ 
+ static int linx_gpr_set(struct task_struct *target,
+@@ -38,12 +105,57 @@
+ 			 unsigned int pos, unsigned int count,
+ 			 const void *kbuf, const void __user *ubuf)
+ {
++	struct pt_regs *regs = task_pt_regs(target);
++	struct user_regs_struct gpr;
++	int ret;
++
++	linx_regs_to_user_regs(regs, &gpr);
++	ret = user_regset_copyin(&pos, &count, &kbuf, &ubuf, &gpr, 0,
++				 sizeof(gpr));
++	if (ret)
++		return ret;
++	linx_user_regs_to_regs(&gpr, regs);
++	return 0;
++}
++
++static int linx_block_get(struct task_struct *target,
++			  const struct user_regset *regset,
++			  struct membuf to)
++{
++	struct pt_regs *regs = task_pt_regs(target);
++	unsigned long state[4] = {
++		regs->bpc,
++		regs->bpcn,
++		regs->ebarg,
++		regs->cstate,
++	};
++
++	return membuf_write(&to, state, sizeof(state));
++}
++
++static int linx_block_set(struct task_struct *target,
++			  const struct user_regset *regset,
++			  unsigned int pos, unsigned int count,
++			  const void *kbuf, const void __user *ubuf)
++{
++	struct pt_regs *regs = task_pt_regs(target);
++	unsigned long state[4] = {
++		regs->bpc,
++		regs->bpcn,
++		regs->ebarg,
++		regs->cstate,
++	};
+ 	int ret;
+-	struct pt_regs *regs;
+ 
+-	regs = task_pt_regs(target);
+-	ret = user_regset_copyin(&pos, &count, &kbuf, &ubuf, regs, 0, -1);
+-	return ret;
++	ret = user_regset_copyin(&pos, &count, &kbuf, &ubuf, state, 0,
++				 sizeof(state));
++	if (ret)
++		return ret;
++	regs->bpc = state[0];
++	regs->bpcn = state[1];
++	regs->ebarg = state[2];
++	regs->cstate = state[3];
++	return 0;
+ }
+ 
+ static const struct user_regset linx_user_regset[] = {
+@@ -55,6 +167,14 @@
+ 		.regset_get = linx_gpr_get,
+ 		.set = linx_gpr_set,
+ 	},
++	[REGSET_BLOCK] = {
++		.core_note_type = NT_LINX_BLOCKSTATE,
++		.n = 4,
++		.size = sizeof(unsigned long),
++		.align = sizeof(unsigned long),
++		.regset_get = linx_block_get,
++		.set = linx_block_set,
++	},
+ };
+ 
+ static const struct user_regset_view linx_user_native_view = {

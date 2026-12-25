@@ -1,0 +1,322 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] target/linx: add gdbstub register XML and TB breakpoint invalidation support
+
+Implement target/linx/gdbstub.c, linx-core.xml, and persistent tgt_modified handling.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/target/linx/meson.build
++++ b/target/linx/meson.build
+@@ -9,6 +9,7 @@
+ linx_ss.add(gen)
+ linx_ss.add(files(
+   'first_use.c',
++  'gdbstub.c',
+   'helper.c',
+   'tile_cube_058.c',
+   'translate.c',
+--- a/target/linx/cpu.h
++++ b/target/linx/cpu.h
+@@ -13,6 +13,7 @@
+ #include "exec/cpu-common.h"
+ #include "exec/cpu-defs.h"
+ #include "exec/cpu-interrupt.h"
++#include "exec/gdbstub.h"
+ #include "exec/mmu-access-type.h"
+ #include "fpu/softfloat.h"
+ #include "hw/core/resettable.h"
+@@ -306,6 +307,7 @@
+ #define LINX_TB_FLAG_DBG_ACTIVE (1u << 2)
+ #define LINX_TB_FLAG_COSIM_PRECHECK (1u << 3)
+ #define LINX_TB_FLAG_FUSED_ICALL (1u << 4)
++#define LINX_TB_FLAG_TGT_MODIFIED (1u << 5)
+ 
+ /*
+  * EBARG preservation stack (bring-up).
+@@ -345,6 +347,7 @@
+     uint64_t tgt;
+     uint32_t cond;
+     uint32_t carg;
++    uint32_t tgt_modified;
+     uint32_t brtype;
+     uint32_t blocktype;
+     uint32_t call_ra_set;
+@@ -422,6 +425,7 @@
+     uint64_t tgt;
+     uint32_t cond;
+     uint32_t carg;
++    uint32_t tgt_modified;
+     uint32_t brtype;
+     uint32_t blocktype;
+     uint32_t call_ra_set;
+@@ -490,6 +494,7 @@
+     uint64_t tgt;
+     uint32_t cond;
+     uint32_t carg;  /* Commit argument flag (set by SETC.COND) */
++    uint32_t tgt_modified;
+     uint32_t brtype;
+     uint32_t blocktype;
+     uint32_t call_ra_set;
+@@ -927,6 +932,7 @@
+     snap->tgt = s->tgt;
+     snap->cond = s->cond;
+     snap->carg = s->carg;
++    snap->tgt_modified = s->tgt_modified;
+     snap->brtype = s->brtype;
+     snap->blocktype = s->blocktype;
+     snap->call_ra_set = s->call_ra_set;
+@@ -968,6 +974,7 @@
+     s->tgt = snap->tgt;
+     s->cond = snap->cond;
+     s->carg = snap->carg;
++    s->tgt_modified = snap->tgt_modified;
+     s->brtype = snap->brtype;
+     s->blocktype = snap->blocktype;
+     s->call_ra_set = snap->call_ra_set;
+@@ -981,6 +988,7 @@
+     env->tgt = snap->tgt;
+     env->cond = snap->cond;
+     env->carg = snap->carg;
++    env->tgt_modified = snap->tgt_modified;
+     env->brtype = snap->brtype;
+     env->blocktype = snap->blocktype;
+     env->call_ra_set = snap->call_ra_set;
+@@ -1059,6 +1067,7 @@
+     s->tgt = env->tgt;
+     s->cond = env->cond;
+     s->carg = env->carg;
++    s->tgt_modified = env->tgt_modified;
+     s->brtype = env->brtype;
+     s->blocktype = env->blocktype;
+     s->call_ra_set = env->call_ra_set;
+@@ -1192,6 +1201,7 @@
+     env->tgt = s->tgt;
+     env->cond = s->cond;
+     env->carg = s->carg;
++    env->tgt_modified = s->tgt_modified;
+     env->brtype = s->brtype;
+     env->blocktype = s->blocktype;
+     env->call_ra_set = s->call_ra_set;
+@@ -1302,6 +1312,9 @@
+     ResettablePhases parent_phases;
+ };
+ 
++int linx_cpu_gdb_read_register(CPUState *cs, GByteArray *buf, int reg);
++int linx_cpu_gdb_write_register(CPUState *cs, uint8_t *buf, int reg);
++const char *linx_gdb_arch_name(CPUState *cs);
+ void linx_translate_init(void);
+ void linx_translate_code(CPUState *cs, TranslationBlock *tb,
+                          int *max_insns, vaddr pc, void *host_pc);
+--- a/target/linx/cpu.c
++++ b/target/linx/cpu.c
+@@ -1794,6 +1794,9 @@
+     if (env->fused_icall_target_valid) {
+         flags |= LINX_TB_FLAG_FUSED_ICALL;
+     }
++    if (env->tgt_modified) {
++        flags |= LINX_TB_FLAG_TGT_MODIFIED;
++    }
+     return (TCGTBCPUState){ .pc = env->pc, .flags = flags };
+ }
+ 
+@@ -4451,7 +4454,7 @@
+ 
+ static const VMStateDescription vmstate_linx_cpu = {
+     .name = "linx_cpu",
+-    .version_id = 23,
++    .version_id = 24,
+     .minimum_version_id = 19,
+     .pre_save = linx_cpu_pre_save,
+     .post_load_errp = linx_cpu_post_load,
+@@ -4461,6 +4464,7 @@
+         VMSTATE_UINT64(env.vec_p, LinxCPU),
+         VMSTATE_UINT64(env.tgt, LinxCPU),
+         VMSTATE_UINT32(env.carg, LinxCPU),
++        VMSTATE_UINT32_V(env.tgt_modified, LinxCPU, 24),
+         VMSTATE_UINT32(env.brtype, LinxCPU),
+         VMSTATE_UINT32(env.blocktype, LinxCPU),
+         VMSTATE_UINT64_V(env.fused_icall_target, LinxCPU, 21),
+@@ -4610,6 +4614,11 @@
+     cc->dump_state = linx_cpu_dump_state;
+     cc->set_pc = linx_cpu_set_pc;
+     cc->get_pc = linx_cpu_get_pc;
++    cc->gdb_read_register = linx_cpu_gdb_read_register;
++    cc->gdb_write_register = linx_cpu_gdb_write_register;
++    cc->gdb_core_xml_file = "linx-core.xml";
++    cc->gdb_arch_name = linx_gdb_arch_name;
++    cc->gdb_stop_before_watchpoint = true;
+     cc->sysemu_ops = &linx_sysemu_ops;
+     cc->tcg_ops = &linx_tcg_ops;
+ }
+--- a/target/linx/cpu_user.c
++++ b/target/linx/cpu_user.c
+@@ -56,6 +56,9 @@
+     if (env->fused_icall_target_valid) {
+         flags |= LINX_TB_FLAG_FUSED_ICALL;
+     }
++    if (env->tgt_modified) {
++        flags |= LINX_TB_FLAG_TGT_MODIFIED;
++    }
+     /* Linux user mode always accesses MMU_USER_IDX (zero). */
+     return (TCGTBCPUState){ .pc = env->pc, .flags = flags };
+ }
+@@ -162,6 +165,11 @@
+     cc->dump_state = linx_user_dump_state;
+     cc->set_pc = linx_user_set_pc;
+     cc->get_pc = linx_user_get_pc;
++    cc->gdb_read_register = linx_cpu_gdb_read_register;
++    cc->gdb_write_register = linx_cpu_gdb_write_register;
++    cc->gdb_core_xml_file = "linx-core.xml";
++    cc->gdb_arch_name = linx_gdb_arch_name;
++    cc->gdb_stop_before_watchpoint = true;
+     cc->tcg_ops = &linx_user_tcg_ops;
+ }
+ 
+--- a/target/linx/translate.c
++++ b/target/linx/translate.c
+@@ -666,6 +666,8 @@
+     }
+     tcg_gen_movi_i32(cpu_cond, 0);
+     tcg_gen_movi_i32(cpu_carg, 0);
++    tcg_gen_st_i32(tcg_constant_i32(brtype == LINX_BR_ICALL), tcg_env,
++                   offsetof(CPULinxState, tgt_modified));
+     tcg_gen_movi_i32(cpu_brtype, brtype);
+     tcg_gen_movi_i32(cpu_blocktype, 0);
+     tcg_gen_movi_i64(cpu_body_tpc, 0);
+@@ -3073,6 +3075,8 @@
+     TCGv_i64 v = linx_get_reg(a->SrcL);
+     tcg_gen_mov_i64(cpu_tgt, v);
+     tcg_gen_movi_i32(cpu_cond, 1);
++    tcg_gen_st_i32(tcg_constant_i32(1), tcg_env,
++                   offsetof(CPULinxState, tgt_modified));
+     ctx->tgt_modified = true;
+     return true;
+ }
+@@ -3089,6 +3093,8 @@
+     TCGv_i64 v = linx_get_reg(a->SrcL);
+     tcg_gen_mov_i64(cpu_tgt, v);
+     tcg_gen_movi_i32(cpu_cond, 1);
++    tcg_gen_st_i32(tcg_constant_i32(1), tcg_env,
++                   offsetof(CPULinxState, tgt_modified));
+     ctx->tgt_modified = true;
+     return true;
+ }
+@@ -8990,7 +8996,8 @@
+     ctx->mem_idx = (ctx->base.tb->flags & LINX_TB_FLAG_USER_MMU) != 0 ? 1 : 0;
+     ctx->decoupled_header = false;
+     ctx->tgt_modified =
+-        (ctx->base.tb->flags & LINX_TB_FLAG_FUSED_ICALL) != 0;
++        (ctx->base.tb->flags & (LINX_TB_FLAG_FUSED_ICALL |
++                                LINX_TB_FLAG_TGT_MODIFIED)) != 0;
+     ctx->ra_set = (env->call_ra_set != 0);
+     ctx->call_ra_target = ctx->ra_set ? env->gpr[LINX_REG_RA] : 0;
+     ctx->block_insn_index = 0;
+--- /dev/null
++++ b/target/linx/gdbstub.c
+@@ -0,0 +1,52 @@
++/*
++ * LinxISA GDB server stub
++ *
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "cpu.h"
++#include "exec/gdbstub.h"
++#include "gdbstub/helpers.h"
++
++#define LINX_GDB_PC_REGNUM 24
++#define LINX_GDB_NUM_REGS  25
++
++const char *linx_gdb_arch_name(CPUState *cs)
++{
++    return "linx64";
++}
++
++int linx_cpu_gdb_read_register(CPUState *cs, GByteArray *mem_buf, int n)
++{
++    CPULinxState *env = cpu_env(cs);
++    uint64_t val;
++
++    if (n >= 0 && n < LINX_GPR_COUNT) {
++        val = (n == LINX_REG_ZERO) ? 0 : env->gpr[n];
++    } else if (n == LINX_GDB_PC_REGNUM) {
++        val = env->pc;
++    } else {
++        return 0;
++    }
++
++    return gdb_get_reg64(mem_buf, val);
++}
++
++int linx_cpu_gdb_write_register(CPUState *cs, uint8_t *mem_buf, int n)
++{
++    CPULinxState *env = cpu_env(cs);
++    uint64_t val;
++
++    if (n < 0 || n >= LINX_GDB_NUM_REGS) {
++        return 0;
++    }
++
++    val = ldq_le_p(mem_buf);
++    if (n > 0 && n < LINX_GPR_COUNT) {
++        env->gpr[n] = val;
++    } else if (n == LINX_GDB_PC_REGNUM) {
++        env->pc = val;
++    }
++    return 8;
++}
+--- /dev/null
++++ b/gdb-xml/linx-core.xml
+@@ -0,0 +1,35 @@
++<?xml version="1.0"?>
++<!-- Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++
++     Copying and distribution of this file, with or without modification,
++     are permitted in any medium without royalty provided the copyright
++     notice and this notice are preserved.  -->
++
++<!DOCTYPE feature SYSTEM "gdb-target.dtd">
++<feature name="org.gnu.gdb.linx.core">
++  <reg name="zero" bitsize="64" type="uint64" group="general"/>
++  <reg name="sp" bitsize="64" type="data_ptr" group="general"/>
++  <reg name="a0" bitsize="64" type="uint64" group="general"/>
++  <reg name="a1" bitsize="64" type="uint64" group="general"/>
++  <reg name="a2" bitsize="64" type="uint64" group="general"/>
++  <reg name="a3" bitsize="64" type="uint64" group="general"/>
++  <reg name="a4" bitsize="64" type="uint64" group="general"/>
++  <reg name="a5" bitsize="64" type="uint64" group="general"/>
++  <reg name="a6" bitsize="64" type="uint64" group="general"/>
++  <reg name="a7" bitsize="64" type="uint64" group="general"/>
++  <reg name="ra" bitsize="64" type="code_ptr" group="general"/>
++  <reg name="s0" bitsize="64" type="uint64" group="general"/>
++  <reg name="s1" bitsize="64" type="uint64" group="general"/>
++  <reg name="s2" bitsize="64" type="uint64" group="general"/>
++  <reg name="s3" bitsize="64" type="uint64" group="general"/>
++  <reg name="s4" bitsize="64" type="uint64" group="general"/>
++  <reg name="s5" bitsize="64" type="uint64" group="general"/>
++  <reg name="s6" bitsize="64" type="uint64" group="general"/>
++  <reg name="s7" bitsize="64" type="uint64" group="general"/>
++  <reg name="s8" bitsize="64" type="uint64" group="general"/>
++  <reg name="x0" bitsize="64" type="uint64" group="general"/>
++  <reg name="x1" bitsize="64" type="uint64" group="general"/>
++  <reg name="x2" bitsize="64" type="uint64" group="general"/>
++  <reg name="x3" bitsize="64" type="uint64" group="general"/>
++  <reg name="pc" bitsize="64" type="code_ptr" group="general"/>
++</feature>
+--- a/configs/targets/linx64-linux-user.mak
++++ b/configs/targets/linx64-linux-user.mak
+@@ -2,3 +2,4 @@
+ TARGET_BASE_ARCH=linx
+ TARGET_ABI_DIR=linx
+ TARGET_LONG_BITS=64
++TARGET_XML_FILES= gdb-xml/linx-core.xml
+--- a/configs/targets/linx64-softmmu.mak
++++ b/configs/targets/linx64-softmmu.mak
+@@ -2,3 +2,4 @@
+ TARGET_BASE_ARCH=linx
+ TARGET_LONG_BITS=64
+ TARGET_NOT_USING_LEGACY_LDST_PHYS_API=y
++TARGET_XML_FILES= gdb-xml/linx-core.xml

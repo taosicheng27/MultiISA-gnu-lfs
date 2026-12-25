@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# R1 联网回退工具：工作区资源不足时从互联网获取资源。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 官方纯源码联网获取与 SHA-256 登记工具：工作区资源不足时从互联网获取资源。
 #
 # 规则（config/versions.env + scripts/check-policy.sh 强制）：
 #   - 默认 ALLOW_NETWORK=0，本脚本会拒绝执行；显式 ALLOW_NETWORK=1 后用；
@@ -11,7 +12,7 @@
 # 用法：
 #   ALLOW_NETWORK=1 bash scripts/fetch-external.sh \
 #       --url https://... --sha256 <64-hex> \
-#       --dest vendor/lfs13.1sd/foo-1.0.tar.xz --purpose "R1 缺失的 GNU 依赖"
+#       --dest vendor/lfs13.1sd/foo-1.0.tar.xz --purpose "LFS 官方上游纯源码包"
 #   --dest 为相对 $WORKSPACE 的路径（或 $WORKSPACE 内绝对路径）。
 set -euo pipefail
 
@@ -29,7 +30,7 @@ NO_REGISTER=0
 usage() {
   cat <<'EOF'
 usage: fetch-external.sh --url URL --sha256 HEX --dest PATH --purpose TEXT [--force] [--no-register]
-  R1 联网回退：下载到 $WORKSPACE/tmp，校验 sha256，移入工作区并登记 external-sources.tsv。
+  官方源码联网获取：下载到 $WORKSPACE/tmp，校验 sha256，移入工作区并登记 external-sources.tsv。
   需要 ALLOW_NETWORK=1（默认 0 拒绝联网）。
 EOF
 }

@@ -1,0 +1,47 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] libstdc++: ignore --with-newlib flag when target triple is *-*-linux*
+
+Prevent target libstdc++-v3 from selecting os/newlib headers after GCC pass1 --with-newlib bootstrap.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+diff --git a/libstdc++-v3/configure b/libstdc++-v3/configure
+index bc9dce5..c4b71d1 100755
+--- a/libstdc++-v3/configure
++++ b/libstdc++-v3/configure
+@@ -27525,6 +27525,14 @@ else
+ 
+   # First, test for "known" system libraries.  We may be using newlib even
+   # on a hosted environment.
++  #
++  # Linx bring-up: GCC pass1 is configured with --with-newlib only so that
++  # --without-headers works before glibc exists.  Target libstdc++ is built
++  # later against glibc, so a *-*-linux* target must not inherit newlib's
++  # os_include_dir (its ctype masks are incompatible with glibc).
++  case "$target" in
++    *-*-linux*) with_newlib=no ;;
++  esac
+   if test "x${with_newlib}" = "xyes"; then
+     os_include_dir="os/newlib"
+     $as_echo "#define HAVE_HYPOT 1" >>confdefs.h
+diff --git a/libstdc++-v3/configure.ac b/libstdc++-v3/configure.ac
+index f81dccd..3cef96c 100644
+--- a/libstdc++-v3/configure.ac
++++ b/libstdc++-v3/configure.ac
+@@ -338,6 +338,14 @@ else
+ 
+   # First, test for "known" system libraries.  We may be using newlib even
+   # on a hosted environment.
++  #
++  # Linx bring-up: GCC pass1 is configured with --with-newlib only so that
++  # --without-headers works before glibc exists.  Target libstdc++ is built
++  # later against glibc, so a *-*-linux* target must not inherit newlib's
++  # os_include_dir (its ctype masks are incompatible with glibc).
++  case "$target" in
++    *-*-linux*) with_newlib=no ;;
++  esac
+   if test "x${with_newlib}" = "xyes"; then
+     os_include_dir="os/newlib"
+     AC_DEFINE(HAVE_HYPOT)

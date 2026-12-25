@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 30：从锁定 LinxISA/linux (6.18.8) 源码树执行 `make ARCH=linx headers` 导出 P01（985 个纯文本 UAPI 头文件）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从锁定 LinxISA/linux (6.18.8) 源码树执行 `make ARCH=linx headers` 导出 UAPI-Headers（985 个纯文本 UAPI 头文件）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,4 +27,4 @@ cp -a "$BUILD/usr/include/." "$DEST/"
 cp -f "$LINUX_SRC/COPYING" "$BASELINE/kernel/COPYING"
 
 count="$(find "$DEST" -type f -name '*.h' | wc -l)"
-log "[30] P01 ready: exported $count pure UAPI .h files into $DEST"
+log "[30] UAPI-Headers ready: exported $count pure UAPI .h files into $DEST"

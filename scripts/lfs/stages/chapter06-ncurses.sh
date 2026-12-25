@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 6.x: ncurses (target libs + host tic for terminfo).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -12,7 +13,7 @@ require_file "$LFS_STAMPS/chapter06-glibc-shared.done"
 
 extract_tarball ncurses-6.6.tar.gz
 SRC="$LFS_SRC/ncurses-6.6"
-lfs_use_linx_config_sub "$SRC"
+lfs_use_config_sub "$SRC"
 BUILD="$LFS_BUILD/ncurses"
 rm -rf "$BUILD"; mkdir -p "$BUILD"; cd "$BUILD"
 
@@ -25,7 +26,7 @@ sv_cv_stack_direction_msg="grows down" \
 "$SRC/configure" \
   --prefix=/usr \
   --host="$LFS_TGT" \
-  --build=x86_64-pc-linux-gnu \
+  --build="$TARGET_BUILD_TRIPLET" \
   --with-build-cc=/usr/bin/gcc \
   --mandir=/usr/share/man \
   --with-manpages \
@@ -43,7 +44,7 @@ sv_cv_stack_direction_msg="grows down" \
 log "build ncurses"
 make -j"$JOBS"
 log "install ncurses into $LFS"
-make -j1 DESTDIR="$LFS" install
+make DESTDIR="$LFS" install
 
 require_file "$LFS/usr/lib/libncursesw.so"
 touch "$STAMP"

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 10.x: bootable ext4 root image for Linx (no GRUB; QEMU -kernel loads
-# build/lfs/boot/vmlinux-6.18.8-linx directly).
+# build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx directly).
 #
 # Inputs:
 #   - $LFS (chapter10-kernel done, systemd base system installed)
 #   - $LFS/boot/vmlinux-6.18.8-linx
-#   - $GNU_LFS_ROOT/build/qemu-system/qemu-system-linx64 (patched QEMU system)
+#   - $TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64 (patched QEMU system)
 #
 # Steps:
 #   1. stage the trimmed rootfs (scripts/lfs/rootfs-stage.sh: prune, rootfs
@@ -23,32 +24,51 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "$ROOT/scripts/lfs/00-env.sh"
 
 STAMP="$LFS_STAMPS/chapter10-image.done"
-if [[ -f "$STAMP" ]]; then
+if [[ -f "$STAMP" && "${CI_FORCE_STAGE:-0}" != "1" ]]; then
   log "already done: $STAMP"
   exit 0
 fi
+if [[ "${CI_FORCE_STAGE:-0}" == "1" ]]; then
+  log "CI_FORCE_STAGE=1: re-running chapter10-image (overwrite root image)"
+fi
 
 require_file "$LFS_STAMPS/chapter10-kernel.done"
-KERNEL="$LFS/boot/vmlinux-6.18.8-linx"
+KERNEL="$LFS/$TARGET_KERNEL_BOOT_IMAGE"
 require_file "$KERNEL"
-require_file "$LFS/lib/libc.so.6"
+require_file "$LFS$TARGET_LIBC_SO_PATH"
 require_file "$LFS/usr/lib/systemd/systemd"
 require_file "$ROOT/scripts/lfs/rootfs-stage.sh"
-require_file "$ROOT/scripts/normalize-pto-note.py"
-
-if [[ -n "${QEMU_SYSTEM_BIN:-}" ]]; then
-  QEMU_BIN="$QEMU_SYSTEM_BIN"
-elif [[ -x "$GNU_LFS_ROOT/build/qemu-system-gtk/qemu-system-linx64" ]] && \
-     "$GNU_LFS_ROOT/build/qemu-system-gtk/qemu-system-linx64" --version >/dev/null 2>&1; then
-  QEMU_BIN="$GNU_LFS_ROOT/build/qemu-system-gtk/qemu-system-linx64"
-elif [[ -x "$GNU_LFS_ROOT/build/qemu-system/qemu-system-linx64" ]] && \
-     "$GNU_LFS_ROOT/build/qemu-system/qemu-system-linx64" --version >/dev/null 2>&1; then
-  QEMU_BIN="$GNU_LFS_ROOT/build/qemu-system/qemu-system-linx64"
-else
-  QEMU_BIN="$QEMU_SYSTEM"
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
+  require_file "$ROOT/scripts/normalize-pto-note.py"
 fi
-if [[ ! -x "$QEMU_BIN" ]] || ! "$QEMU_BIN" --version >/dev/null 2>&1; then
-  die "patched QEMU system binary not found or not runnable: $QEMU_BIN (run: make qemu-system)"
+
+# 目标系统调试工具：原生 gdb + gdbserver（缺失时按需构建）。
+if [[ ! -x "$TARGET_OUT_ROOT/gdb-target/bin/${LFS_TGT}-gdb" && ! -x "$TARGET_OUT_ROOT/gdb-target/bin/gdb" ]]; then
+  log "building target-native gdb for image"
+  bash "$ROOT/scripts/build-gdb-target.sh"
+fi
+if [[ ! -x "$TARGET_OUT_ROOT/gdbserver/bin/gdbserver" ]]; then
+  log "building target gdbserver for image"
+  bash "$ROOT/scripts/build-gdbserver.sh"
+fi
+GDB_SRC="$TARGET_OUT_ROOT/gdb-target/bin/${LFS_TGT}-gdb"
+if [[ ! -x "$GDB_SRC" ]]; then
+  GDB_SRC="$TARGET_OUT_ROOT/gdb-target/bin/gdb"
+fi
+require_exec "$GDB_SRC"
+# 将目标 gdb/gdbserver 同步安装到 $LFS，使手工 chroot 环境与最终镜像一致
+# （rootfs-stage 仍会把它们安装进 staging rootfs）。
+install -m 0755 "$GDB_SRC" "$LFS/usr/bin/gdb"
+ln -sfn gdb "$LFS/usr/bin/${LFS_TGT}-gdb"
+install -m 0755 "$TARGET_OUT_ROOT/gdbserver/bin/gdbserver" "$LFS/usr/bin/gdbserver"
+if [[ -d "$TARGET_OUT_ROOT/gdb-target/share/gdb" ]]; then
+  mkdir -p "$LFS/usr/share/gdb"
+  cp -a "$TARGET_OUT_ROOT/gdb-target/share/gdb/." "$LFS/usr/share/gdb/"
+fi
+
+QEMU_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
+if [[ ! -x "$QEMU_BIN" ]]; then
+  die "patched QEMU system binary not found: $QEMU_BIN (build build/qemu-system/qemu-system-linx64)"
 fi
 for tool in mke2fs debugfs e2fsck tar truncate sha256sum python3; do
   command -v "$tool" >/dev/null || die "host tool not found: $tool"
@@ -56,11 +76,11 @@ done
 
 IMG_DIR="$LFS_BUILD/chapter10-image"
 STAGE_DIR="${STAGE_DIR:-$IMG_DIR/root}"
-IMG="$IMG_DIR/lfs-linx.img"
+IMG="$IMG_DIR/$TARGET_IMAGE_FILE"
 ROOT_TAR="$IMG_DIR/root.tar"
-BOOT_LOG="$LOGS_ROOT/lfs/chapter10-image-boot.log"
+BOOT_LOG="$LFS_LOGS_DIR/chapter10-image-boot.log"
 IMAGE_SIZE_MB="${IMAGE_SIZE_MB:-4096}"
-IMAGE_LABEL="${IMAGE_LABEL:-linx-lfs}"
+IMAGE_LABEL="${IMAGE_LABEL:-$TARGET_OS_ID}"
 # Fixed UUID keeps the label/identity stable across rebuilds.
 IMAGE_UUID="${IMAGE_UUID:-5b1e7a3c-9d42-4f68-a0c1-2e7d8b6f4a10}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-90}"
@@ -77,31 +97,23 @@ require_file "$STAGE_DIR/etc/fstab"
 require_file "$STAGE_DIR/usr/lib/udev/hwdb.bin"
 
 # --- 2. build ext4 image ---------------------------------------------------
-log "packing rootfs.tar (uid/gid 0)"
-rm -f "$ROOT_TAR"
-tar --numeric-owner --owner=0 --group=0 -C "$STAGE_DIR" -cf "$ROOT_TAR" .
-tar_mb=$(( ($(stat -c '%s' "$ROOT_TAR") + 1024 * 1024 - 1) / (1024 * 1024) ))
-log "root.tar: ${tar_mb}M"
-
-rm -f "$IMG"
+rm -f "$IMG" "$ROOT_TAR"
 truncate -s "${IMAGE_SIZE_MB}M" "$IMG"
-log "mke2fs -t ext4 -d root.tar"
-if ! mke2fs -q -F -t ext4 -L "$IMAGE_LABEL" -U "$IMAGE_UUID" -d "$ROOT_TAR" "$IMG" 2>/dev/null; then
-  command -v fakeroot >/dev/null || die "mke2fs does not support -d tarball (e2fsprogs < 1.47.1) and fakeroot is missing"
-  log "mke2fs < 1.47.1 detected; populating ext4 image via fakeroot -d STAGE_DIR"
-  rm -f "$IMG"
-  truncate -s "${IMAGE_SIZE_MB}M" "$IMG"
-  FAKEROOTDONTTRYCHOWN=1 fakeroot -- sh -c '
-    set -e
-    chown -hR 0:0 "$1"
-    chmod 1777 "$1/tmp" "$1/var/tmp"
-    for sb in usr/bin/ping usr/bin/ping6 usr/bin/traceroute; do
-      [ -f "$1/$sb" ] && chmod 4755 "$1/$sb" || true
-    done
-    /usr/sbin/mke2fs -q -F -t ext4 -L "$2" -U "$3" -d "$1" "$4"
-  ' _ "$STAGE_DIR" "$IMAGE_LABEL" "$IMAGE_UUID" "$IMG"
+if command -v fakeroot-tcp >/dev/null 2>&1; then
+  log "fakeroot-tcp mke2fs -t ext4 -E root_owner=0:0 -d $STAGE_DIR"
+  fakeroot-tcp -- mke2fs -q -F -t ext4 -E root_owner=0:0 -L "$IMAGE_LABEL" -U "$IMAGE_UUID" -d "$STAGE_DIR" "$IMG"
+elif unshare -Ur true 2>/dev/null; then
+  log "unshare -Ur mke2fs -t ext4 -E root_owner=0:0 -d $STAGE_DIR"
+  unshare -Ur mke2fs -q -F -t ext4 -E root_owner=0:0 -L "$IMAGE_LABEL" -U "$IMAGE_UUID" -d "$STAGE_DIR" "$IMG"
+else
+  log "packing rootfs.tar (uid/gid 0)"
+  tar --numeric-owner --owner=0 --group=0 -C "$STAGE_DIR" -cf "$ROOT_TAR" .
+  tar_mb=$(( ($(stat -c '%s' "$ROOT_TAR") + 1024 * 1024 - 1) / (1024 * 1024) ))
+  log "root.tar: ${tar_mb}M"
+  log "mke2fs -t ext4 -d root.tar"
+  mke2fs -q -F -t ext4 -L "$IMAGE_LABEL" -U "$IMAGE_UUID" -d "$ROOT_TAR" "$IMG"
+  rm -f "$ROOT_TAR"
 fi
-rm -f "$ROOT_TAR"
 
 img_bytes=$(stat -c '%s' "$IMG")
 img_mb=$(( img_bytes / (1024 * 1024) ))
@@ -115,6 +127,13 @@ e2fsck -fn "$IMG" >/dev/null
 
 dstat() { debugfs -R "stat $1" "$IMG" 2>/dev/null; }
 dcheck() { debugfs -R "$1" "$IMG" 2>/dev/null; }
+dstat_any() {
+  local p
+  for p in "$@"; do
+    dstat "$p" | grep -q 'Type: regular' && return 0
+  done
+  return 1
+}
 
 dstat /sbin/init | grep -q 'Type: symlink' ||
   die "image: /sbin/init is not a symlink"
@@ -137,53 +156,106 @@ dstat /var/tmp | grep -q 'Mode:  01777' ||
 dstat /etc/fstab | grep -q 'Type: regular' || die "image: /etc/fstab missing"
 dstat /etc/machine-id | grep -q 'Type: regular' || die "image: /etc/machine-id missing"
 dstat /usr/lib/udev/hwdb.bin | grep -q 'Type: regular' || die "image: hwdb.bin missing"
-# 目标机 gcc/g++ 开发环境必须在镜像内（回归：曾裁剪掉编译器）。
+# 校验目标机原生 gcc/g++ 开发环境已完整包含在根文件系统镜像内。
 dstat /usr/bin/gcc | grep -q 'Type: regular' || die "image: /usr/bin/gcc missing"
 dstat /usr/bin/cc | grep -q 'Type: symlink' || die "image: /usr/bin/cc symlink missing"
 dstat /usr/bin/g++ | grep -q 'Type: regular' || die "image: /usr/bin/g++ missing"
-dstat /usr/libexec/gcc/linx64-unknown-linux-gnu/16.2.0/cc1 | grep -q 'Type: regular' ||
+dstat /usr/libexec/gcc/$LFS_TGT/16.2.0/cc1 | grep -q 'Type: regular' ||
   die "image: cc1 missing"
-dstat /usr/libexec/gcc/linx64-unknown-linux-gnu/16.2.0/cc1plus | grep -q 'Type: regular' ||
+dstat /usr/libexec/gcc/$LFS_TGT/16.2.0/cc1plus | grep -q 'Type: regular' ||
   die "image: cc1plus missing"
 dstat /usr/include/stdio.h | grep -q 'Type: regular' || die "image: /usr/include/stdio.h missing"
 dstat /usr/include/c++/16.2.0/iostream | grep -q 'Type: regular' ||
   die "image: C++ headers missing"
-dstat /usr/lib/libc.a | grep -q 'Type: regular' || die "image: libc.a missing"
-dstat /usr/lib/libstdc++.a | grep -q 'Type: regular' || die "image: libstdc++.a missing"
-dstat /usr/lib/libstdc++.so.6.0.36 | grep -q 'Type: regular' ||
+dstat_any "$TARGET_LIBDIR/libc.a" || die "image: libc.a missing"
+dstat_any /usr/lib/libstdc++.a /usr/lib64/libstdc++.a || die "image: libstdc++.a missing"
+dstat_any /usr/lib/libstdc++.so.6.0.36 /usr/lib64/libstdc++.so.6.0.36 ||
   die "image: libstdc++.so missing"
-dstat /usr/lib/gcc/linx64-unknown-linux-gnu/16.2.0/libgcc_eh.a | grep -q 'Type: regular' ||
+dstat /usr/lib/gcc/$LFS_TGT/16.2.0/libgcc_eh.a | grep -q 'Type: regular' ||
   die "image: libgcc_eh.a missing"
+if [[ -f "$LFS$TARGET_LIBDIR/rcrt1.o" ]]; then
+  dstat "$TARGET_LIBDIR/rcrt1.o" | grep -q 'Type: regular' ||
+    die "image: rcrt1.o missing"
+fi
+dstat /usr/bin/gdb | grep -q 'Type: regular' || die "image: /usr/bin/gdb missing"
+dstat "/usr/bin/${LFS_TGT}-gdb" | grep -q 'Type: symlink' ||
+  die "image: /usr/bin/${LFS_TGT}-gdb symlink missing"
+dstat /usr/bin/gdbserver | grep -q 'Type: regular' ||
+  die "image: /usr/bin/gdbserver missing"
+# 目标系统 vim / psmisc 功能。
+dstat /usr/bin/vim | grep -q 'Type: regular' || die "image: /usr/bin/vim missing"
+dstat /usr/bin/vi | grep -q 'Type: symlink' || die "image: /usr/bin/vi symlink missing"
+dstat /usr/bin/killall | grep -q 'Type: regular' || die "image: /usr/bin/killall missing"
+dstat /usr/bin/fuser | grep -q 'Type: regular' || die "image: /usr/bin/fuser missing"
+dstat /usr/bin/pstree | grep -q 'Type: regular' || die "image: /usr/bin/pstree missing"
 
-# PTO note canonical check on files extracted from the image.
-CHECK_DIR="$IMG_DIR/.check"
-rm -rf "$CHECK_DIR"
-mkdir -p "$CHECK_DIR"
-for f in /lib/libc.so.6 /lib/ld-linux-linx64.so.1; do
-  base="$(basename "$f")"
-  debugfs -R "dump $f $CHECK_DIR/$base" "$IMG" >/dev/null 2>&1 ||
-    die "image: cannot dump $f"
-  require_file "$CHECK_DIR/$base"
-done
-note_out="$(python3 "$ROOT/scripts/normalize-pto-note.py" --check \
-  "$CHECK_DIR/libc.so.6" "$CHECK_DIR/ld-linux-linx64.so.1" 2>&1)" ||
-  { printf '%s\n' "$note_out" >&2; die "image: PTO note check failed"; }
-log "image PTO note: $(printf '%s\n' "$note_out" | tail -1)"
-rm -rf "$CHECK_DIR"
+# PTO note canonical check on files extracted from the image (linx64 only).
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
+  CHECK_DIR="$IMG_DIR/.check"
+  rm -rf "$CHECK_DIR"
+  mkdir -p "$CHECK_DIR"
+  for f in /lib/libc.so.6 /lib/ld-linux-linx64.so.1; do
+    base="$(basename "$f")"
+    debugfs -R "dump $f $CHECK_DIR/$base" "$IMG" >/dev/null 2>&1 ||
+      die "image: cannot dump $f"
+    require_file "$CHECK_DIR/$base"
+  done
+  note_out="$(python3 "$ROOT/scripts/normalize-pto-note.py" --check \
+    "$CHECK_DIR/libc.so.6" "$CHECK_DIR/ld-linux-linx64.so.1" 2>&1)" ||
+    { printf '%s\n' "$note_out" >&2; die "image: PTO note check failed"; }
+  log "image PTO note: $(printf '%s\n' "$note_out" | tail -1)"
+  rm -rf "$CHECK_DIR"
+fi
 
 # --- 4. boot smoke on the image (bash as init, snapshot overlay) -----------
+qemu_test_lock
 log "QEMU boot smoke (bash init, log=$BOOT_LOG)"
 : >"$BOOT_LOG"
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
+  BOOT_CMD='echo CHAPTER10_IMAGE_BOOT_OK; /usr/bin/gdb --version | head -1; /usr/bin/gdbserver --version | head -1; echo TARGET_GDB_OK; poweroff -f'
+  BOOT_APPEND="lpj=1000000 loglevel=7 console=ttyS0 earlycon panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c \"$BOOT_CMD\""
+  QEMU_ARGS=(-nographic -monitor none -machine virt -m 512M -smp 1
+    -kernel "$KERNEL"
+    -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on
+    -device virtio-blk-device,drive=vd0
+    -append "$BOOT_APPEND" -bios none)
+else
+  BOOT_CMD='echo CHAPTER10_IMAGE_BOOT_OK; /usr/bin/systemctl --version | head -1; poweroff -f'
+  case "$TARGET_KERNEL_ARCH" in
+    x86)
+      BOOT_APPEND="loglevel=7 console=ttyS0 panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c \"$BOOT_CMD\""
+      QEMU_ARGS=(-nographic -monitor none -machine pc -m 512M -smp 1 -no-reboot
+        -kernel "$KERNEL"
+        -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on
+        -device virtio-blk-pci,drive=vd0
+        -append "$BOOT_APPEND") ;;
+    arm64)
+      BOOT_APPEND="loglevel=7 console=ttyAMA0 panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c \"$BOOT_CMD\""
+      QEMU_ARGS=(-nographic -monitor none -machine virt -cpu max -m 512M -smp 1 -no-reboot
+        -kernel "$KERNEL"
+        -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on
+        -device virtio-blk-device,drive=vd0
+        -append "$BOOT_APPEND") ;;
+    riscv)
+      BOOT_APPEND="loglevel=7 console=ttyS0 panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c \"$BOOT_CMD\""
+      QEMU_ARGS=(-nographic -monitor none -machine virt -m 512M -smp 1 -no-reboot
+        -bios default
+        -kernel "$KERNEL"
+        -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on
+        -device virtio-blk-device,drive=vd0
+        -append "$BOOT_APPEND") ;;
+    loongarch)
+      BOOT_APPEND="loglevel=7 console=ttyS0 panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c \"$BOOT_CMD\""
+      QEMU_ARGS=(-nographic -monitor none -machine virt -m 512M -smp 1 -no-reboot
+        -kernel "$KERNEL"
+        -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on
+        -device virtio-blk-pci,drive=vd0
+        -append "$BOOT_APPEND") ;;
+  esac
+fi
 set +e
 timeout --signal=TERM --kill-after=5s "$BOOT_TIMEOUT" \
-  "$QEMU_BIN" \
-    -nographic -monitor none -machine virt -m 512M -smp 1 \
-    -kernel "$KERNEL" \
-    -drive if=none,id=vd0,file="$IMG",format=raw,snapshot=on \
-    -device virtio-blk-device,drive=vd0 \
-    -append 'lpj=1000000 loglevel=7 console=ttyS0 earlycon panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c "echo CHAPTER10_IMAGE_BOOT_OK; poweroff -f"' \
-    -bios none </dev/null \
-    >"$BOOT_LOG" 2>&1
+  "$QEMU_BIN" "${QEMU_ARGS[@]}" >"$BOOT_LOG" 2>&1
 boot_rc=$?
 set -e
 log "qemu exit=$boot_rc"
@@ -192,6 +264,14 @@ grep -aq 'EXT4-fs (vda): mounted filesystem' "$BOOT_LOG" ||
   { tail -n 30 "$BOOT_LOG" >&2; die "image boot: ext4 root not mounted"; }
 grep -aq 'CHAPTER10_IMAGE_BOOT_OK' "$BOOT_LOG" ||
   { tail -n 30 "$BOOT_LOG" >&2; die "image boot: bash init did not run"; }
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
+  grep -aq 'TARGET_GDB_OK' "$BOOT_LOG" ||
+    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdb/gdbserver did not run"; }
+  grep -aq 'GNU gdb' "$BOOT_LOG" ||
+    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdb --version failed"; }
+  grep -aq 'GNU gdbserver' "$BOOT_LOG" ||
+    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdbserver --version failed"; }
+fi
 grep -aq 'reboot: Power down' "$BOOT_LOG" ||
   { tail -n 30 "$BOOT_LOG" >&2; die "image boot: poweroff did not complete"; }
 if grep -aEq 'Oops|Kernel panic|Unable to handle kernel|user fault' "$BOOT_LOG"; then
@@ -203,10 +283,11 @@ if (( boot_rc != 0 )); then
 fi
 
 # --- 5. publish image link and stamp --------------------------------------
-mkdir -p "$GNU_LFS_ROOT/images"
-ln -sfn "../build/lfs-build/chapter10-image/lfs-linx.img" \
-  "$GNU_LFS_ROOT/images/lfs-linx.img"
+# 规范位置：images/targets/<target>/<image>（按五指令集目标命名空间独立存放）。
+mkdir -p "$TARGET_IMAGES_ROOT"
+ln -sfn "../../../build/targets/$LFS_TARGET_NAME/lfs-build/chapter10-image/$TARGET_IMAGE_FILE" \
+  "$TARGET_IMAGES_ROOT/$TARGET_IMAGE_FILE"
 img_sha="$(sha256sum "$IMG" | awk '{print $1}')"
 log "image sha256: $img_sha"
 touch "$STAMP"
-log "chapter10-image done: $IMG -> $GNU_LFS_ROOT/images/lfs-linx.img"
+log "chapter10-image done: $IMG -> $TARGET_IMAGES_ROOT/$TARGET_IMAGE_FILE"

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 * text=auto
 *.patch text eol=lf
 *.diff text eol=lf
@@ -16,6 +18,8 @@
 *.h text eol=lf
 *.S text eol=lf
 *.md text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
 LICENSE text eol=lf
 NOTICE text eol=lf
 VERSION text eol=lf

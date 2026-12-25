@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 00：从官方公开 GitHub/GitLab 仓库检出并校验锁定 Commit 的上游源码
-#          （LinxISA llvm-project / linux / musl / qemu、QEMU 子工程），并按
-#          config/external-sources.tsv 下载校验全部 39 个 LFS 13.1 官方源码包，
-#          同步准备干净内核树 src/linux-6.18.8-linx 与无异构二进制（零 P09）的 src/qemu-linx。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从官方公开仓库检出并校验锁定 40 位 Commit 的上游源码（LLVM / Linux / musl / QEMU /
+#          SeaBIOS / OpenSBI / EDK2），按 config/external-sources.tsv 下载校验全部 61 个官方纯源码包，
+#          并准备可写源码树 src/targets/linx64/{linux-6.18.8-linx,qemu-linx} 与 src/firmware/{seabios,opensbi,edk2}。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,7 +22,7 @@ for arg in "$@"; do
 done
 
 log "== [00] Checking host prerequisites =="
-for cmd in git cmake ninja python3 cc c++ make pkg-config bison flex bc cpio tar patch zstd curl sha256sum md5sum; do
+for cmd in git cmake ninja python3 cc c++ make pkg-config bison flex bc cpio tar patch zstd bzip2 xz gzip curl sha256sum md5sum nasm iasl; do
   command -v "$cmd" >/dev/null 2>&1 || die "missing host tool: $cmd"
 done
 for pkg in glib-2.0 gmodule-no-export-2.0 pixman-1; do
@@ -32,12 +32,14 @@ if ! printf '#include <zlib.h>\nint main(void){return zlibVersion()==0;}\n' | cc
   die "missing usable zlib development headers/library (-lz)"
 fi
 
-log "== [00] Verifying / fetching 39 official GNU/LFS tarballs ($LFS_PACKAGES) =="
+log "== [00] Verifying / fetching 61 official GNU/LFS source tarballs ($LFS_PACKAGES) =="
 mkdir -p "$LFS_PACKAGES"
 require_file "$EXTERNAL_SOURCES"
 
+pkg_count=0
 while IFS=$'\t' read -r bver url sha rel purpose; do
   [[ -z "${bver//[[:space:]]/}" || "$bver" == "baseline" || "$bver" == "date" || "$bver" == \#* ]] && continue
+  pkg_count=$((pkg_count + 1))
   if [[ ! -f "$WORKSPACE/$rel" ]]; then
     ALLOW_NETWORK=1 bash "$ROOT/scripts/fetch-external.sh" \
       --url "$url" --sha256 "$sha" --dest "$rel" --purpose "$purpose" --no-register
@@ -47,12 +49,8 @@ while IFS=$'\t' read -r bver url sha rel purpose; do
   fi
 done <"$EXTERNAL_SOURCES"
 
-# 在全新克隆环境下自动派生 wget-list、md5sums 与 check.sh，并与 manifest/lfs-packages.tsv 交叉核对
-if [[ ! -f "$LFS_PACKAGES/wget-list" ]]; then
-  awk -F'\t' '!/^(#|baseline|date|[[:space:]]*$)/ {print $2}' "$EXTERNAL_SOURCES" >"$LFS_PACKAGES/wget-list"
-fi
-if [[ ! -f "$LFS_PACKAGES/check.sh" ]]; then
-  cat >"$LFS_PACKAGES/check.sh" <<'EOF'
+awk -F'\t' '!/^(#|baseline|date|[[:space:]]*$)/ {print $2}' "$EXTERNAL_SOURCES" >"$LFS_PACKAGES/wget-list"
+cat >"$LFS_PACKAGES/check.sh" <<'EOF'
 #!/usr/bin/env bash
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
@@ -62,16 +60,13 @@ while IFS= read -r line; do
   fi
 done < "wget-list"
 EOF
-  chmod +x "$LFS_PACKAGES/check.sh"
-fi
-if [[ ! -f "$LFS_PACKAGES/md5sums" ]]; then
-  (
-    cd "$LFS_PACKAGES"
-    md5sum ./*.tar.* | sed 's|  \./|  |' | LC_ALL=C sort -k2 >md5sums
-  )
-fi
-(cd "$LFS_PACKAGES" && md5sum -c --quiet md5sums) || die "LFS package pool md5sums check failed"
-log "LFS package pool SHA-256 & MD5 verified (39 official archives)"
+chmod +x "$LFS_PACKAGES/check.sh"
+(
+  cd "$LFS_PACKAGES"
+  md5sum ./*.tar.* | sed 's|  \./|  |' | LC_ALL=C sort -k2 >md5sums
+  md5sum -c --quiet md5sums
+) || die "LFS package pool md5sums check failed"
+log "LFS package pool SHA-256 & MD5 verified ($pkg_count official source archives)"
 
 if (( FORCE )) && [[ -d "$BOOT_REPO" ]]; then
   log "removing existing $BOOT_REPO (--force)"
@@ -106,7 +101,7 @@ fetch_pinned_repo() {
     git -C "$dest" checkout --detach FETCH_HEAD
   else
     git -C "$dest" checkout -- .
-    if [[ "$comp_id" != "qemu" ]]; then
+    if [[ "$comp_id" != "qemu" && "$comp_id" != "edk2" ]]; then
       git -C "$dest" clean -fdx
     fi
   fi
@@ -116,7 +111,7 @@ fetch_pinned_repo() {
   log "verified $comp_id @ $actual"
 }
 
-for cid in llvm-project linux musl qemu; do
+for cid in llvm-project linux musl qemu seabios opensbi edk2; do
   fetch_pinned_repo "$cid"
 done
 
@@ -126,22 +121,45 @@ for sp_id in keycodemapdb dtc; do
   fetch_pinned_repo "$sp_id"
 done
 
+log "== [00] Fetching EDK2 required build submodules locked by tree commit =="
+EDK2_SUBMODULES=(
+  BaseTools/Source/C/BrotliCompress/brotli
+  MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
+  MdeModulePkg/Universal/RegularExpressionDxe/oniguruma
+  CryptoPkg/Library/OpensslLib/openssl
+  CryptoPkg/Library/MbedTlsLib/mbedtls
+  ArmPkg/Library/ArmSoftFloatLib/berkeley-softfloat-3
+  MdePkg/Library/MipiSysTLib/mipisyst
+  SecurityPkg/DeviceSecurity/SpdmLib/libspdm
+  MdePkg/Library/BaseFdtLib/libfdt
+)
+git_retry 6 "init edk2 submodules" -- \
+  git -C "$BOOT_REPO/firmware/edk2" submodule update --init --depth=1 -- "${EDK2_SUBMODULES[@]}"
+
 log "== [00] Preparing clean writable source trees in src/ =="
-mkdir -p "$GNU_LFS/src"
+mkdir -p "$(dirname "$KERNEL_SRC")" "$FIRMWARE_SRC_ROOT"
 
 rm -rf "$KERNEL_SRC"
 mkdir -p "$KERNEL_SRC"
 tar -C "$BOOT_REPO/kernel/linux" --exclude='.git' -cf - . | tar -C "$KERNEL_SRC" -xf -
-log "staged clean kernel source tree: $KERNEL_SRC"
+log "staged clean Linx kernel source tree: $KERNEL_SRC"
 
-QEMU_DST="$GNU_LFS/src/qemu-linx"
+QEMU_DST="$GNU_LFS/src/targets/linx64/qemu-linx"
 rm -rf "$QEMU_DST"
 mkdir -p "$QEMU_DST"
 tar -C "$BOOT_REPO/emulator/qemu" --exclude='.git' -cf - . | tar -C "$QEMU_DST" -xf -
 purge_qemu_foreign_blobs "$QEMU_DST"
 qemu_patches=()
-for qp in "$ROOT"/patches/qemu/*.patch; do
+for qp in "$ROOT"/patches/targets/linx64/qemu/*.patch; do
   [[ -f "$qp" ]] && qemu_patches+=("$qp")
 done
 apply_patch_series "qemu-linx" "$QEMU_DST" "${qemu_patches[@]}"
-log "staged blob-free QEMU source tree: $QEMU_DST"
+touch "$QEMU_DST/.linx-qemu-patches-applied"
+log "staged blob-free patched QEMU source tree: $QEMU_DST"
+
+for fw in seabios opensbi edk2; do
+  rm -rf "$FIRMWARE_SRC_ROOT/$fw"
+  mkdir -p "$FIRMWARE_SRC_ROOT/$fw"
+  tar -C "$BOOT_REPO/firmware/$fw" --exclude='.git' -cf - . | tar -C "$FIRMWARE_SRC_ROOT/$fw" -xf -
+  log "staged pure-source firmware tree: $FIRMWARE_SRC_ROOT/$fw"
+done

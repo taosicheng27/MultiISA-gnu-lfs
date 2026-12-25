@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 6.x: MPFR for the target compiler (static, uses target GMP).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -12,10 +13,10 @@ require_file "$LFS_STAMPS/chapter06-gmp.done"
 
 extract_tarball mpfr-4.2.2.tar.xz
 SRC="$LFS_SRC/mpfr-4.2.2"
-lfs_use_linx_config_sub "$SRC"
+lfs_use_config_sub "$SRC"
 BUILD="$LFS_BUILD/mpfr-4.2.2"
 rm -rf "$BUILD"; mkdir -p "$BUILD"; cd "$BUILD"
-triplet="x86_64-pc-linux-gnu"
+triplet="$TARGET_BUILD_TRIPLET"
 
 log "configure mpfr (host=$LFS_TGT)"
 CC="$LFS_TGT-gcc" CXX="$LFS_TGT-g++" \
@@ -31,7 +32,7 @@ CFLAGS="-O2 -fPIE" \
 log "build mpfr"
 make -j"$JOBS"
 log "install mpfr into $LFS"
-make -j1 DESTDIR="$LFS" install
+make DESTDIR="$LFS" install
 
 require_file "$LFS/usr/lib/libmpfr.a"
 require_file "$LFS/usr/include/mpfr.h"

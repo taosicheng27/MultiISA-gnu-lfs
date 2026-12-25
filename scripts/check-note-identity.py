@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 """check-note-identity.py
 
 校验 LinxISA 的 .note.pto.isa 身份在以下来源中一致：
   1. clang 生成的目标文件（真实 note）
   2. 内核 fs/binfmt_elf.c 或已构建 vmlinux 中的 linx_pto_isa_identity
-  3. glibc sysdeps/linx/dl-prop.h（优先已解压 glibc-2.44 工作树，否则解析 patches/glibc/0001-linx-overlay.patch）
+  3. glibc sysdeps/linx/dl-prop.h（优先已解压 glibc-2.44 工作树，否则解析 patches/targets/linx64/glibc/0001-linx-overlay.patch）
 
 退出码：0 一致；1 不一致；2 输入缺失/解析失败。
 """
@@ -28,18 +29,18 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE = Path(os.environ.get("WORKSPACE") or ROOT)
 DEFAULT_CLANG = ROOT / "vendor/llvm/bin/clang"
 KERNEL_CANDIDATES = (
-    ROOT / "build/lfs/boot/vmlinux-6.18.8-linx",
+    ROOT / "build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx",
     ROOT / "vendor/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx",
-    ROOT / "out/kernel/vmlinux",
+    ROOT / "out/targets/linx64/kernel/vmlinux",
     ROOT / "vendor/kernel/vmlinux",
-    ROOT / "src/linux-6.18.8-linx/fs/binfmt_elf.c",
-    ROOT / "patches/kernel/0000-linx-pto-isa-0.58.6.patch",
+    ROOT / "src/targets/linx64/linux-6.18.8-linx/fs/binfmt_elf.c",
+    ROOT / "patches/targets/linx64/kernel/0000-linx-pto-isa-0.58.6.patch",
 )
 DEFAULT_KERNEL = next((p for p in KERNEL_CANDIDATES if p.exists()), KERNEL_CANDIDATES[0])
 GLIBC_CANDIDATES = (
-    ROOT / "src/glibc-2.44/sysdeps/linx/dl-prop.h",
-    ROOT / "build/src/glibc-2.44/sysdeps/linx/dl-prop.h",
-    ROOT / "patches/glibc/0001-linx-overlay.patch",
+    ROOT / "src/targets/linx64/glibc-2.44/sysdeps/linx/dl-prop.h",
+    ROOT / "build/targets/linx64/src/glibc-2.44/sysdeps/linx/dl-prop.h",
+    ROOT / "patches/targets/linx64/glibc/0001-linx-overlay.patch",
 )
 DEFAULT_GLIBC = next((p for p in GLIBC_CANDIDATES if p.exists()), GLIBC_CANDIDATES[0])
 

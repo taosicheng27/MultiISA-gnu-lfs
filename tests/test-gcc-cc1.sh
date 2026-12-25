@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # GCC cc1 端到端：cc1 编译 -> gas 汇编 -> ld 链接 -> qemu 运行。
 # 依赖 build/gcc-linx/gcc/cc1 与 out/binutils/bin 里的 as/ld。
 set -euo pipefail
@@ -8,8 +9,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../scripts/00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-CC1="$GNU_LFS/build/gcc-linx/gcc/cc1"
-TOOLS="$GNU_LFS/out/binutils/bin"
+CC1="$TARGET_HOST_BUILD_ROOT/gcc-linx/gcc/cc1"
+TOOLS="$TARGET_OUT_ROOT/binutils/bin"
 AS="$TOOLS/linx64-unknown-linux-gnu-as"
 LD="$TOOLS/linx64-unknown-linux-gnu-ld"
 # Optional Linx clang (baseline LLVM build), used for the ABI interop
@@ -142,6 +143,42 @@ echo "== cc1: switch =="
 compile_run switch -O1 'int sw(int x) { switch (x) {
   case 1: return 10; case 2: return 20; case 3: return 30; default: return 40; } }
 int main(void) { return sw(2) + 22; }' 42
+
+echo "== cc1: jump table (32 dense cases) =="
+compile_run jumptable -O2 'volatile int jsink;
+int jt(int x) {
+  switch (x) {
+    case 0: jsink = 1; break; case 1: jsink = 2; break;
+    case 2: jsink = 3; break; case 3: jsink = 4; break;
+    case 4: jsink = 5; break; case 5: jsink = 6; break;
+    case 6: jsink = 7; break; case 7: jsink = 8; break;
+    case 8: jsink = 9; break; case 9: jsink = 10; break;
+    case 10: jsink = 11; break; case 11: jsink = 12; break;
+    case 12: jsink = 13; break; case 13: jsink = 14; break;
+    case 14: jsink = 15; break; case 15: jsink = 16; break;
+    case 16: jsink = 17; break; case 17: jsink = 18; break;
+    case 18: jsink = 19; break; case 19: jsink = 20; break;
+    case 20: jsink = 21; break; case 21: jsink = 22; break;
+    case 22: jsink = 23; break; case 23: jsink = 24; break;
+    case 24: jsink = 25; break; case 25: jsink = 26; break;
+    case 26: jsink = 27; break; case 27: jsink = 28; break;
+    case 28: jsink = 29; break; case 29: jsink = 30; break;
+    case 30: jsink = 31; break; case 31: jsink = 32; break;
+    default: return 99;
+  }
+  return jsink;
+}
+int main(void) {
+  int sum = 0;
+  for (int i = 0; i < 32; i++) sum += jt(i);
+  if (jt(40) != 99) return 1;
+  return (sum == 528) ? 42 : 2;
+}' 42
+if [[ -f "$WORK/jumptable.s" ]] && grep -Eq '\.dword[[:space:]]+\.L[0-9]+-\.L[0-9]+' "$WORK/jumptable.s"; then
+  ok "jumptable emits PC-relative .text entries"
+else
+  bad "jumptable did not emit PC-relative .text entries"
+fi
 
 echo "== cc1: struct locals =="
 compile_run struct -O0 'struct P { int x; int y; };

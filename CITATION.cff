@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this project in research or educational work, please cite it as below."
-title: "LinxISA GNU Toolchain"
-version: "V0.7.0"
-date-released: "2026-12-22"
+title: "MultiISA-gnu-lfs: Five-ISA GNU Toolchain and LFS 13.1-systemd System Build Framework"
+version: "V1.0.0"
+date-released: "2026-12-25"
 type: software
 license: "BSD-3-Clause"
 authors:
@@ -10,11 +10,17 @@ authors:
     given-names: "Sicheng"
     email: "taosicheng2001@gmail.com"
 keywords:
+  - multi-isa
   - linxisa
+  - risc-v
+  - loongarch
+  - aarch64
+  - x86-64
   - gnu-toolchain
   - binutils
   - gcc
   - glibc
+  - gdb
   - linux-from-scratch
   - qemu
-repository-code: "https://github.com/taosicheng27/LinxISA-gnu-toolchain"
+repository-code: "https://github.com/taosicheng27/MultiISA-gnu-lfs"

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# LFS chapter 6: shared glibc + dynamic loader for the Linx target.
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# LFS Chapter 6: shared glibc + dynamic loader verification.
 #
-# The chapter05 stage builds a static-only libc for the pass-1 sysroot.
-# LFS chapter 6 needs the standard dynamic setup, so rebuild the same
-# 13.1 glibc-2.44 tree with --enable-shared and install libc.so/ld.so
-# and Scrt1.o into $LFS.
+# Mainstream targets build the shared libc in chapter05 (verified here and
+# skipped when already installed).  linx64's chapter05 is static-only, so it
+# rebuilds the same 13.1 glibc-2.44 tree with --enable-shared and installs
+# libc.so/ld.so and Scrt1.o into $LFS.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -18,25 +19,27 @@ if [[ -f "$STAMP" ]]; then
   exit 0
 fi
 
+# Mainstream targets already build the shared glibc in chapter05 (LFS book
+# flow); only linx64 rebuilds it here (its chapter05 is static-only).
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" != 1 ]] &&
+   [[ -f "$LFS$TARGET_DYNAMIC_LOADER_PATH" && -f "$LFS$TARGET_LIBC_SO_PATH" ]]; then
+  log "shared glibc already installed by chapter05 ($LFS_TARGET_NAME); skipping rebuild"
+  touch "$STAMP"
+  exit 0
+fi
+
 require_file "$LFS_STAMPS/chapter05-glibc.done"
 require_file "$LFS_STAMPS/chapter05-gcc-pass1.done"
+# Sources may have been pruned after chapter05; re-extract on demand.
+extract_tarball glibc-2.44.tar.xz
 SRC="$LFS_SRC/glibc-2.44"
 require_dir "$SRC"
-require_dir "$SRC/sysdeps/linx"
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
+  require_dir "$SRC/sysdeps/linx"
+fi
 require_file "$LFS/usr/include/asm/unistd.h"
 
-for glibc_patch in "$ROOT"/patches/glibc/*.patch; do
-  [[ -e "$glibc_patch" ]] || continue
-  [[ "$(basename "$glibc_patch")" == "0001-linx-overlay.patch" ]] && continue
-  if patch -Np1 --dry-run -d "$SRC" <"$glibc_patch" >/dev/null 2>&1; then
-    log "applying $(basename "$glibc_patch")"
-    patch -Np1 -d "$SRC" <"$glibc_patch"
-  elif patch -R -Np1 --dry-run -d "$SRC" <"$glibc_patch" >/dev/null 2>&1; then
-    log "already applied: $(basename "$glibc_patch")"
-  else
-    die "glibc patch does not apply: $glibc_patch"
-  fi
-done
+lfs_apply_patches glibc "$SRC" 0001-linx-overlay.patch
 
 BUILD="$LFS_BUILD/glibc-shared"
 rm -rf "$BUILD"
@@ -44,18 +47,25 @@ mkdir -p "$BUILD"
 cd "$BUILD"
 
 log "configure glibc (shared, host $LFS_TGT)"
+glibc_extra=()
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" != 1 ]]; then
+  # Keep libc.a/crt*.o/linker scripts in /usr/lib so GCC's standard
+  # startfile prefix finds them (x86_64 glibc otherwise picks /usr/lib64).
+  glibc_extra+=(--libdir="${TARGET_GLIBC_LIBDIR:-/usr/lib}")
+fi
 CC="$LFS_TGT-gcc" \
 "$SRC/configure" \
   --host="$LFS_TGT" \
   --build="$(cd "$SRC" && ./scripts/config.guess)" \
   --prefix=/usr \
-  --enable-kernel=5.4 \
+  --enable-kernel="${TARGET_MIN_KERNEL:-5.4}" \
   --with-headers="$LFS/usr/include" \
   --disable-nls \
   --disable-werror \
   --disable-nscd \
   --disable-timezone-tools \
-  --enable-shared
+  --enable-shared \
+  "${glibc_extra[@]}"
 
 log "build shared glibc"
 make -j1 CXX=
@@ -68,8 +78,8 @@ make -j1 CXX= "$BUILD/manual/pkgvers.texi"
 log "install shared glibc into $LFS"
 make -j1 DESTDIR="$LFS" install CXX=
 
-require_file "$LFS/lib/ld-linux-linx64.so.1"
-require_file "$LFS/usr/lib/Scrt1.o"
-require_file "$LFS/lib/libc.so.6"
+require_file "$LFS$TARGET_DYNAMIC_LOADER_PATH"
+require_file "$LFS$TARGET_LIBDIR/Scrt1.o"
+require_file "$LFS$TARGET_LIBC_SO_PATH"
 
 touch "$STAMP"

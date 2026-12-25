@@ -1,12 +1,14 @@
-# LinxISA 64-bit ELF psABI 技术规范（V0.7.0）
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
+# LinxISA 64-bit ELF psABI 工程规范（V1.0.0）
 
-- 状态：面向 GNU 工具链（GCC 16.2.0 / Binutils 2.47 / glibc 2.44）与 Linux 内核（6.18.8-linx）对齐的技术基线规范（V0.7.0 已完成全链路回归验证）。
-- 基线：LinxISA v0.58.6；LLVM 23.0-linx；Linux 6.18.8-linx（`arch/linx`）；musl 1.2.5-linx（`arch/linx64`）；glibc 2.44（`sysdeps/linx`）。
-- 原则：**以机器可读指令集规范、参考编译器后端实现及 Linux UAPI 头文件为准**。
-- 参考路径（相对仓库根 `$WORKSPACE`）：
-  - 指令集规范目录：`config/isa/linxisa-v0.58.json`（引导部署至 `vendor/isa/linxisa-v0.58.json`）
-  - 内核 UAPI 头文件：`vendor/kernel/uapi-headers-6.18.8-linx/asm/`
-  - glibc 架构实现补丁：`patches/glibc/0001-linx-overlay.patch`（`sysdeps/linx/` 与 `sysdeps/unix/sysv/linux/linx/`）
+- 状态：**工程规范**，用于 GCC / Binutils / glibc / GDB 四方对齐。当前实现（`V1.0.0`）已通过 GCC/Binutils/glibc/GDB/LFS 全链路回归。
+- 基线：LinxISA v0.58.6；LLVM fork `3d79447`；Linux `arch/linx` `1055a74`；musl `arch/linx64`；glibc Linx fork `34132ac`。
+- 原则：**以 LLVM 后端代码、Linux UAPI 与仓内回归测试为准**，本规范与工具链实现严格保持同步。
+- 参考：
+  - `config/isa/linxisa-v0.58.json`（部署副本 `vendor/isa/linxisa-v0.58.json`）
+  - 上游锁定参考源码（见 `config/upstream-repos.tsv`）：`LinxISA/llvm-project`（`3d79447`：`llvm/lib/Target/LinxISA/`、`lld/ELF/Arch/LinxISA.cpp`）、`LinxISA/linux`（`1055a74`：`arch/linx/include/uapi/asm/`、`fs/binfmt_elf.c`）、`LinxISA/musl`（`d99ce8f`：`arch/linx64/`）
+  - 本工作区构建工作树：`src/targets/linx64/linux-6.18.8-linx/arch/linx/`、`patches/targets/linx64/glibc/`
 
 ---
 
@@ -18,11 +20,11 @@
 | 架构 | LinxISA 64-bit（linx64），小端 |
 | 对象格式 | ELF64 LE |
 | `e_machine` | `EM_LINXISA = 233`（`0xE9`） |
-| `e_flags` | 以 lld 输出为准；当前视为 0（TODO：确认是否存在 ABI/扩展 flag） |
-| 默认 ABI | LP64；`long double` 16 字节 |
+| `e_flags` | `0`（与 LLD 输出一致，当前无扩展 ABI 标志位） |
+| 默认 ABI | LP64；`long double` 草案为 16 字节（当前 GCC 软浮点实现映射为 8 字节 DFmode，见 §6.1） |
 | 浮点 ABI | **soft-float**（平台 `CONFIG_FPU=n`；f32/f64 放 GPR，调用 `__adddf3` 等） |
 | 动态加载器 | `/lib/ld-linux-linx64.so.1`（clang `Linux.cpp` 的选择；GNU ld `.interp` 同值；glibc 2.44 已按此名安装并验证） |
-| 代码模型 | `medlow`/`medany`；TODO：GCC `-mcmodel` 与 lld 默认值的对应 |
+| 代码模型 | `medlow`/`medany`（PC-relative `ADDTPC` + `ADDI` HI20/LO12 寻址，覆盖 ±2 GiB） |
 
 ---
 
@@ -47,7 +49,7 @@
 2. 32 位值（包括 `unsigned int`）在寄存器中必须是 64 位符号扩展；GCC 必须在 32 位运算后显式做符号扩展。
 3. 小于指针宽度的参数放在参数寄存器的低位；栈上传参时，在小端下放在指针字的低地址。
 4. 2×XLEN 的基本类型在栈上自然对齐；在寄存器中占用**对齐的奇偶寄存器对**，偶寄存器放低位。
-5. 超过 2×XLEN 的参数按引用传递（文档规则；TODO：与 LLVM `LowerFormalArguments` 的 byval 行为逐项对齐）。
+5. 所有结构体/联合体（无论大小）统一按不可见引用传递（对齐 LLVM `DefaultABIInfo` 的 `byval`/`sret` 规则，见 §5.1–§5.2）。
 
 ---
 
@@ -96,7 +98,8 @@
 
 ## 5. 调用约定
 
-以下结论对齐 LinxISA 64 位调用约定定义（`CC_Linx64` / `RetCC_Linx64`），并经 GCC 16.2.0 与 Clang 23 生成的目标文件双向混链验证。
+以下结论以锁定上游 `LinxISA/llvm-project`（`3d79447`）源码 `llvm/lib/Target/LinxISA/LinxISACallingConv.td`
+（`CC_Linx64`/`RetCC_Linx64`）为准，并用 Linx Clang 23 生成的 `-O1` 目标文件与 `tests/test-gcc-cc1.sh` 双向混链测试逐项核对。
 
 ### 5.1 参数
 
@@ -178,27 +181,16 @@
 - LLVM 对 `double` 运算发 `__muldf3`/`__adddf3`/`__divdf3` 等；GCC 的
   libgcc soft-fp 提供同名符号（`libgcc/config/linx/sfp-machine.h` +
   `t-softfp-sfdf`）。
-- glibc `sysdeps/linx/bits/fenv.h` 仅支持 `FE_TONEAREST`、`FE_ALL_EXCEPT=0`；musl 的 fenv 更完整，存在差异，需统一（TODO）。
+- glibc `sysdeps/linx/bits/fenv.h` 针对无硬件 FPU 配置仅定义 `FE_TONEAREST` 与 `FE_ALL_EXCEPT=0`。
 - `float`/`double` 参数仍走整数寄存器；返回也走 a0（DF 在 a0）。
 
-### 6.2 TLS
+### 6.2 线程局部存储（TLS）
 
-- 没有 TP GPR；线程指针是 **SSR index 0x0000（TP）**，通过 `ssrget/ssrset` 访问。
-- 内核没有 `ARCH_SET_FS`/`set_thread_area`；clone/线程切换由内核维护 SSR TP。
-- glibc `sysdeps/linx/thread_pointer.h` 使用 `ssrget`。
-- **GCC bring-up 实现**：与 Linx LLVM 后端相同的单线程策略——`__thread`
-  变量按**普通全局**降级：`TARGET_HAVE_TLS` 为真以接受语法，
-  `linx_strip_tls_model` 去掉符号上的 TLS 模型，`ADDTPC+ADDI` 直接取
-  `.data`/`.bss` 里的链接期地址。`TARGET_ASM_SELECT_SECTION` 同时把
-  `.tdata` 改向 `.data`、`.tbss` 改向 `.bss`，**定义也不再是 TLS 符号**
-  （否则链接器会报 “TLS definition vs non-TLS reference”）；glibc 的
-  `__tunables_init`/`errno` 等因此按单线程语义工作。真正的 TP 相对寻址
-  （local-exec/initial-exec/general-dynamic、`__tls_get_addr`）和
-  `__builtin_thread_pointer` 尚未实现；多线程共享的 `__thread` 变量因此
-  不成立。glibc 仍会通过 `TLS_INIT_TP`（`ssrset` SSR 0）建立 TP 并登记
-  PT_TLS 块，但编译器生成的目标代码不依赖它。
-- TODO：TCB 布局、DTV 偏移、`TLS_TCB_AT_TP` vs `TLS_TCB_OFFSET`、`tp_offset` 常量，从 glibc `sysdeps/linx/linx64/dl-tls.h`/`nptl` 提取。
-- 第一版可只支持 static/initial-exec；LFS 的 glibc/systemd 需要 dynamic TLS。
+- 没有通用寄存器 TP；线程指针固定为系统状态寄存器 **SSR index `0x0000`（TP）**，通过 `ssrget 0, ->rd` / `ssrset 0, rs` 访问。
+- 内核在 `clone`/`clone3`（`CLONE_SETTLS`）与上下文切换中自动维护 `SSR 0`；glibc `sysdeps/linx/thread_pointer.h` 与 `TLS_INIT_TP`（`TLS_DTV_AT_TP` 布局）均直接读写 `SSR 0`。
+- **GCC `V1.0.0` 多线程 TLS 实现**（`patches/targets/linx64/gcc/0003-linx-jump-table-tls.patch`）：
+  - 主程序与静态/PIE/static-PIE 模块原生支持 **`local-exec` 与 `initial-exec`** 模型：可执行文件主 TLS 块起始于 `TP + 0`，符号地址由 `ssrget 0` 加模块内 PC-relative 偏移 `(symbol - __tdata_start)` 直接计算，已通过 `tests/test-tls.sh`（11/11，含 `pthread` 多线程并发隔离）验证；
+  - 跨 `dlopen` 共享库的 `global-dynamic` / `local-dynamic`（`__tls_get_addr`）留待后续扩展，当前共享 `libc.so` 内部采用 `initial-exec` / 模块内直接寻址过渡。
 
 ### 6.3 原子与帧指针（bring-up）
 
@@ -264,7 +256,7 @@
 
 - libc 的 syscall stub 必须用块结构（`acrc` + `c.bstop` + 新块）；GCC 生成的 C 代码不直接发 syscall。
 - 内核 `entry.S` 要求 `PT_TPC` 指向 `acrc` 后的 16-bit `C.BSTOP`。
-- `clone`/`clone3` 的 TLS/TP 处理由内核与 glibc 负责；TODO：确认 clone 参数布局与 x86/RISC-V 的差异。
+- `clone`/`clone3` 的 TLS/TP 参数遵循 Linux generic `CLONE_SETTLS` 布局，由内核与 glibc `NPTL` 协同写入 `SSR 0`。
 
 ---
 
@@ -355,8 +347,7 @@ R_LINX_IRELATIVE 32
   会清零 T/U 队列，`setc.tgt u#1` 读到 0；`x0` 路径在同一测试下返回 77。
 - `.rela.plt` 与 `.rela.dyn` 分开：`DT_RELA/DT_RELASZ` 不含 PLT 槽
   （`elf_backend_dtrel_excludes_plt=1`），`DT_JMPREL/DT_PLTRELSZ` 指向 `.rela.plt`。
-- 默认 PIE/静态 PIE：LFS 需要 `-fPIE`/`-pie`；glibc 的 `rcrt1.o` 支持 static PIE（fork 已具备）。
-- TODO：默认 image base、`--hash-style`、`--build-id`、RELRO 默认值，从 lld `Config`/linker script 与 glibc fork 提取。
+- 默认 PIE/静态 PIE：LFS 支持 `-fPIE`/`-pie` 与 `-static-pie`（依赖 glibc `rcrt1.o`、`--eh-frame-hdr` 与 `-fPIC` `libstdc++.a`）。
 
 ---
 
@@ -371,8 +362,8 @@ R_LINX_IRELATIVE 32
   - 可选的 `MD_FALLBACK_FRAME_STATE_FOR`；
   - `__builtin_eh_return`/`__builtin_dwarf_cfa` 的 target 支持。
 - 如果使用 `FENTRY`/`FRET.STK`，必须为其保存区生成正确的 CFI；第一版手工序言更简单。
-- C++ 异常/RTTI：libstdc++ 需要可用的 unwinder；第一版可用 `-fno-exceptions -fno-rtti` 过渡（类似当前 Linx C++ 的 CXX17_NOEH），但 LFS 最终需要 EH/RTTI。
-- TODO：信号帧（sigcontext）与 FP/SSR 状态布局；pthread cancellation 的 unwind 路径。
+- C++ 异常/RTTI：已通过 `PT_GNU_EH_FRAME`（`--eh-frame-hdr`）与 DWARF2 unwinder 在 static / dynamic / PIE / static-PIE 四种模式下完整支持 C++17 `throw`/`catch`（`make cxx-eh-test`、`make static-pie-test`）。
+- 信号返回蹦床（`sigtramp`）：用户态信号恢复通过 `a7 = __NR_rt_sigreturn (139)` + `acrc 1` + `c.bstop` 完成（见 `glibc/0003-linx-signal-restorer.patch` 与 `qemu/0001-linux-user-sigtramp-a7.patch`）。
 
 ---
 
@@ -381,14 +372,11 @@ R_LINX_IRELATIVE 32
 GCC/binutils/glibc 必须共同通过：
 
 1. **整数/指针**：参数 0–10 个、返回值、32 位符号扩展、`char/short` 扩展、`__int128`。
-2. **结构体/union/bitfield**：按值/指针/返回、大小 1..32B、FP 字段、对齐
-   （GCC 后端已覆盖 byval/sret 全场景）。
-3. **varargs**：混合 int/long/指针/结构体；`va_copy`/`va_end`
-   （GCC 后端已覆盖 4/4、8/8 槽与 `va_start` 偏移）。
+2. **结构体/union/bitfield**：按值/指针/返回、大小 1..32B、FP 字段、对齐（已覆盖 `byval`/`sret` 场景）。
+3. **varargs**：混合 int/long/指针/结构体；`va_copy`/`va_end`（已覆盖 4/4、8/8 槽与 `va_start` 偏移）。
 4. **浮点**：float/double/long double 四则、比较、转换、printf；软浮点函数符号。
-5. **TLS**：`__thread` 静态/共享、initial-exec/general-dynamic、pthread、dlopen。
-6. **块结构**：条件/直接/调用/返回/间接；`setc` 最后；`C.BSTOP`；深调用/大栈帧/尾调用
-   （计算 goto 的 IND 块已覆盖）。
+5. **TLS**：`__thread` 静态/PIE/static-PIE、`local-exec`/`initial-exec`、`pthread` 多线程隔离（`make tls-test`）。
+6. **块结构**：条件/直接/调用/返回/间接；`setc` 最后；`C.BSTOP`；深调用/大栈帧/64 位块偏移 `switch` 跳转表与计算 goto `IND` 块。
 7. **syscall**：read/write/openat/exit/futex/clone/epoll/eventfd/timerfd/signalfd/inotify。
 8. **动态链接**：PIE、共享库、PLT/GOT、RELRO、COPY、IRELATIVE、dlopen。
 9. **异常**：throw/catch、跨共享库、pthread cancel。
@@ -398,23 +386,51 @@ GCC/binutils/glibc 必须共同通过：
 
 ---
 
-## 12. 后续扩展对齐项
+## 12. 当前 ABI 闭环范围与后续扩展边界
 
-- [x] 结构体/union 的精确分类算法（`CC_Linx64` + `DefaultABIInfo`）：全部 byval/sret，GCC 与 Clang 已对齐。
-- [x] 动态加载器安装路径与文件名：统一为 `/lib/ld-linux-linx64.so.1`。
-- [ ] 2×XLEN 128 位扩展浮点（`TFmode`）的软浮点符号集合对齐。
-- [ ] `e_flags` 扩展标志位定义。
-- [ ] 多线程动态 TLS TCB 布局、DTV 偏移与 `tp_offset` 规范化。
-- [ ] `FENTRY`/`FRET.STK` 硬件帧宏指令的保存区布局与 CFI 选项支持。
+- **已闭环契约（`V1.0.0`）**：
+  - 结构体/联合体统一 `byval`/`sret` 传递，`varargs` 全栈槽布局与 Clang 双向混链兼容；
+  - `e_flags = 0`、动态加载器 `/lib/ld-linux-linx64.so.1`、184 字节规范 `.note.pto.isa`；
+  - `SSR 0` 线程指针（`TLS_DTV_AT_TP`）与 `local-exec`/`initial-exec` 多线程 TLS；
+  - C/C++17 动态/静态/PIE/static-PIE 自重定位、DWARF 异常展开与信号恢复帧。
+- **后续可选扩展边界**：
+  - 128 位整数/软浮点（`TImode`/`TFmode` `long double` binary128 跨编译器互操作）；
+  - 共享库 `dlopen` 场景下的 `global-dynamic` / `local-dynamic` TLS（`__tls_get_addr` / TLSDESC）；
+  - `FENTRY`/`FRET.STK` 硬件帧宏可选代码生成与对应 CFI 描述。
 
 ---
 
-## 13. 参考文件位置（相对仓库根 `$WORKSPACE`）
+## 13. 参考实现位置
+
+以下上游参考源码对应 `config/upstream-repos.tsv` 锁定的公开仓库，本地构建源码位于 `$WORKSPACE/src/targets/linx64/` 与 `patches/`：
 
 ```text
-ISA 机器可读目录:  vendor/isa/linxisa-v0.58.json
-Linux UAPI 头文件: vendor/kernel/uapi-headers-6.18.8-linx/asm/
-Binutils 移植补丁: patches/binutils/0001-linx-port.patch
-GCC 后端移植补丁:  patches/gcc/0001-linx-skeleton.patch
-glibc 移植补丁:    patches/glibc/0001-linx-overlay.patch
+上游锁定仓库参考路径（LinxISA/llvm-project @ 3d79447, LinxISA/musl @ d99ce8f）:
+LLVM ABI:      llvm/lib/Target/LinxISA/LinxISACallingConv.td
+LLVM lowering: llvm/lib/Target/LinxISA/LinxISAISelLowering.cpp
+LLVM frame:    llvm/lib/Target/LinxISA/LinxISAFrameLowering.cpp
+LLVM regs:     llvm/lib/Target/LinxISA/LinxISARegisterInfo.td
+LLD reloc:     lld/ELF/Arch/LinxISA.cpp
+ELF relocs:    llvm/include/llvm/BinaryFormat/ELFRelocs/LinxISA.def
+musl:          arch/linx64/
+
+本仓库补丁与可写工作树:
+Kernel note:   src/targets/linx64/linux-6.18.8-linx/fs/binfmt_elf.c
+Kernel syscall:src/targets/linx64/linux-6.18.8-linx/arch/linx/include/asm/syscall.h
+Kernel entry:  src/targets/linx64/linux-6.18.8-linx/arch/linx/kernel/entry.S
+GCC backend:   patches/targets/linx64/gcc/0001..0003-*.patch
+glibc port:    patches/targets/linx64/glibc/0001..0004-*.patch
+GDB port:      patches/targets/linx64/gdb/0001..0005-*.patch
 ```
+
+---
+
+## 14. 规范演进摘要
+
+- **基础标量与块结构契约（`v0.58.6`）**：确立 64 位小端 ELF（`EM_LINX = 0xe9`）、动态加载器 `/lib/ld-linux-linx64.so.1`、184 字节规范 `.note.pto.isa` 记录、软浮点与聚合隐式指针调用约定，以及每基本块入口 `BSTART` / 块尾 `C.BSTOP` 结构化控制流契约。
+- **静态 PIE、C++ 异常展开与块跳转表 / TLS（`V0.7.0` → `V1.0.0`）**：
+  - 启用 `glibc` `SUPPORT_STATIC_PIE` 与 `rcrt1.o` PC-relative 自举，静态 `libstdc++.a` 采用 `-fPIC` 并配合 `--eh-frame-hdr`（`PT_GNU_EH_FRAME`）打通静态/动态/PIE/static-PIE C++17 DWARF 异常展开；
+  - `switch` 多路分支采用 `.text` 内 64 位 PC-relative 块偏移差表（`CASE_VECTOR_PC_RELATIVE` + `C.BSTART.STD IND`）；
+  - 多线程 TLS 采用 `SSR 0` 作为线程指针（TP，`TLS_DTV_AT_TP`），完整支持 `local-exec` 与 `initial-exec` 重定位模型；
+  - 对齐内核 `ptrace` 25 寄存器通用寄存器集与 `NT_LINX_BLOCKSTATE` 块状态寄存器集，支撑宿主机/客户机 GDB 18.1 与 QEMU `gdbstub` 块级软件单步调试；
+  - 全 773 指令形式 GNU / LLVM 编码反汇编差分收敛（GNU 侧 0 差异），并支持 `gas --profile=0.59.2` 拒绝全部 193 个废弃编码形式。

@@ -1,0 +1,36 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] block: evaluate blk_discard_mergable early in attempt_merge to avoid Linx clang miscompile
+
+Work around Linx clang register allocation clobbering req pointer with next->start_time_ns during writeback merge.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/block/blk-merge.c
++++ b/block/blk-merge.c
+@@ -744,6 +744,15 @@
+ 		return NULL;
+ 
+ 	/*
++	 * Linx clang workaround: cache blk_discard_mergable(req) before the
++	 * merge helpers run.  The baseline Linx clang miscompiles the later
++	 * inlined blk_discard_mergable(req) after next->start_time_ns is
++	 * loaded into a0, emitting "lbui [a0, 24]" and faulting at
++	 * next->start_time_ns + 24 (attempt_merge+0x216) during writeback.
++	 */
++	const bool discard_mergable = blk_discard_mergable(req);
++
++	/*
+ 	 * If we are allowed to merge, then append bio list
+ 	 * from next to rq and release next. merge_requests_fn
+ 	 * will have updated segment counts, update sector
+@@ -790,7 +799,7 @@
+ 
+ 	req->__data_len += blk_rq_bytes(next);
+ 
+-	if (!blk_discard_mergable(req))
++	if (!discard_mergable)
+ 		elv_merge_requests(q, req, next);
+ 
+ 	blk_crypto_rq_put_keyslot(next);

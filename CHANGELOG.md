@@ -1,6 +1,37 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # 更新日志（Changelog）
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+
+## [V1.0.0] - 2026-12-25
+
+### Added
+
+- **五指令集统一目录治理与 L0–L4 独立磁盘引导全矩阵（`x86_64` / `aarch64` / `riscv64` / `loongarch64` / `linx64`）**：
+  - 引入对称多目标配置与构建布局 `config/targets/<t>/`、`patches/{bootstrap,common,targets/<t>}/`、`build|src|out|logs|images/targets/<t>/`（默认 `TARGET=linx64`）；
+  - 五目标均完成 31 个 LFS 13.1-systemd 阶段闭环（新增第 31 阶段 `chapter11-diskboot` / `chapter11-diskboot-uefi`），全部达成 **L4 独立根盘启动**（主流四架构采用纯源码构建的 EDK2/OpenSBI UEFI 固件 + 纯源码 GNU GRUB 2.14 GPT 磁盘引导 Linux 7.1.8；`linx64` 采用 `patches/targets/linx64/qemu/0009-linx-disk-boot.patch` 内置 MBR 分区 1 裸 ELF 内核磁盘引导 ROM）。
+- **100% 零预编译二进制双模式引导升级（`./bootstrap.sh --from-source | --from-release`）**：
+  - `--from-source` 扩展至 9 个锁定 40 位 Commit 的上游仓库（新增 SeaBIOS `rel-1.16.3`、OpenSBI `v1.6`、TianoCore EDK2 `edk2-stable202408.01`）与 61 个 SHA-256 校验的官方纯源码包（零 `.deb`/`.rpm` 二进制包）；
+  - 新增 `patches/bootstrap/llvm/0002-linx-mc-asm-info-dwarf-debug.patch` 原生开启 `LinxISAMCAsmInfo` DWARF4 调试段输出，并以 5 后端 Clang/LLD 从汇编源码 `vdso.S` 构建四架构 `vdso.so` 及全部 10 个 QEMU 模拟器（5×`softmmu` + 5×`linux-user`）；
+  - 新增 `scripts/build-grub-efi.sh` 与 `scripts/build-edk2-firmware.sh` 实现主流四架构 GRUB 2.14 与 EDK2 UEFI 固件全源码构建；`make release-deps` 升级为 5 个模块化路径中性 `.tar.zst` 依赖归档包。
+- **`linx64` 工具链核心能力收口（Binutils / GCC / glibc）**：
+  - Binutils `gas` 汇编模板扩充至 764 条，落地全 773 指令形式 GNU/LLVM 逐条差分回归（`make isa-forms-test`，GNU 侧 0 差异）及 `--profile=0.58|0.59.2` 193 个废弃形式拒绝门禁（`make isa-profile-test` **9/9**）；
+  - 新增 `patches/targets/linx64/gcc/0003-linx-jump-table-tls.patch` 实现 `.text` 64 位 PC-relative `switch` 块跳转表与 SSR 0 原生 `local-exec`/`initial-exec` TLS（`make tls-test` **11/11**）；
+  - 新增 `patches/targets/linx64/glibc/0004-linx-static-pie.patch` 与 `-fPIC` 静态 `libstdc++.a`，打通 C/C++ `-static-pie` 自重定位与异常展开（`make static-pie-test` **5/5**）。
+- **GNU GDB 18.1 全栈调试链路与 LFS 13.1-systemd 生态扩展**：
+  - 新增 `patches/targets/linx64/gdb/0001..0005-*.patch` 与 QEMU `gdbstub`（`0006..0008`），支持宿主机 `gdb-multiarch`、目标机 `gdbserver`、客户机原生 `gdb` 块结构 ISA 软件单步调试（五架构 `make gdbserver-test` **13/13**）；
+  - 启用共享 OpenSSL 与 `systemd-resolved` DNS，新增 `vim 9.2` 及 15 个官方 LFS 生态包（`bc`、`bison`、`bzip2`、`e2fsprogs`、`flex`、`gdbm`、`iana-etc`、`less`、`lz4`、`mpdecimal`、`pkgconf`、`readline`、`sqlite`、`tzdata`、`zstd`），有效包完整度达 **76.4%**（55/72，`make lfs-ecosystem-test` **26/26**）。
+
+### Changed
+
+- 全面贯彻 **FSFE REUSE v3.2** 机器可读版权与分层许可证治理（`REUSE.toml` + 11 套 `LICENSES/*.txt` 标准文本 + 独立测试夹具 `tests/fixtures/myrelf/` 隔离包装），并完善宿主机前置依赖清单与离线可复现测试门禁。
+
+### Fixed
+
+- 新增 Linux 6.18.8-linx 内核补丁 `0015..0019`：静默早期调试打印、对齐 25 寄存器 `ptrace` + `NT_LINX_BLOCKSTATE`、修复 `futex` 游离 `.previous`、修正系统调用块头重启，并定位修复 Clang 寄存器分配缺陷导致的块层 `attempt_merge` 写回内核 Oops（`make attempt-merge-test` **4/4**）；引入工作区级 `flock` QEMU 串行锁与失败自动重试机制。
+
+[V1.0.0]: https://github.com/taosicheng27/MultiISA-gnu-lfs/releases/tag/V1.0.0
 
 ## [V0.7.0] - 2026-12-22
 
@@ -25,4 +56,4 @@
 - **开源合规与静态门禁基础设施**：
   - 完整的 `BSD-3-Clause` 主许可证、`LICENSES/` 8 套标准许可证全文、`NOTICE` 第三方归属声明、`CITATION.cff`、`SECURITY.md`、`CONTRIBUTING.md`、`.editorconfig`、`.github/` 社区模板与 GitHub Actions 离线 `make static-check` CI，以及 [`examples/`](examples/README.md) 最小 C/C++ 示例与归档路径中性泄漏审计。
 
-[V0.7.0]: https://github.com/taosicheng27/LinxISA-gnu-toolchain/releases/tag/V0.7.0
+[V0.7.0]: https://github.com/taosicheng27/MultiISA-gnu-lfs/releases/tag/V0.7.0

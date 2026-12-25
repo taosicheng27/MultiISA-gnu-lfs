@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # PTO note 规范化小样验证（B3）：
 #   - gas/ld -r 产生的重复 .note.pto.isa 记录（n × 184B）用 objcopy 折叠为单条 184B
 #   - 折叠后记录必须等于 components.lock 派生的规范记录；其余 section 内容不变
@@ -12,14 +13,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/00-env.sh"
 
 TOOLS="${PTO_NOTE_TOOLS:-$LFS/tools/bin}"
-if [[ ! -x "$TOOLS/$LFS_TGT-as" && -x "$GNU_LFS/out/binutils/bin/$LFS_TGT-as" ]]; then
-  TOOLS="$GNU_LFS/out/binutils/bin"
-fi
 AS="$TOOLS/$LFS_TGT-as"
 LD="$TOOLS/$LFS_TGT-ld"
 OBJCOPY="$TOOLS/$LFS_TGT-objcopy"
 NORMALIZE="$ROOT/scripts/normalize-pto-note.py"
-QEMU="$GNU_LFS/build/qemu-static/qemu-linx64"
+QEMU="$TARGET_HOST_BUILD_ROOT/qemu-static/qemu-linx64"
 if [[ ! -x "$QEMU" && -x "$QEMU_USER" ]]; then
   QEMU="$QEMU_USER"
 fi

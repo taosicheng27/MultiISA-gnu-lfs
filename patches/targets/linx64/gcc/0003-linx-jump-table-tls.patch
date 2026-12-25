@@ -1,0 +1,358 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] gcc/linx: implement PC-relative switch jump tables and local/initial-exec TLS
+
+Emit 64-bit PC-relative .text switch jump tables with C.BSTART.STD IND and SSR-0 TP local/initial-exec TLS.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+diff --git a/gcc/config/linx/linx-blockify.cc b/gcc/config/linx/linx-blockify.cc
+--- a/gcc/config/linx/linx-blockify.cc
++++ b/gcc/config/linx/linx-blockify.cc
+@@ -212,7 +212,17 @@
+     {
+       if (LABEL_P (insn))
+ 	{
+-	  /* A label is a jump target and therefore a block start.  */
++	  /* A label is a jump target and therefore a block start -- except
++	     a switch table's label, which is followed by raw jump-table
++	     data and must stay immediately before it (no header bytes may
++	     be inserted between the label and the table entries).  */
++	  {
++	    rtx_insn *next = NEXT_INSN (insn);
++	    while (next && NOTE_P (next))
++	      next = NEXT_INSN (next);
++	    if (next && JUMP_TABLE_DATA_P (next))
++	      continue;
++	  }
+ 	  emit_insn_after (gen_linx_block_fall (), insn);
+ 	  insn = NEXT_INSN (insn);
+ 	  continue;
+@@ -240,6 +250,11 @@
+       {
+ 	if (!NONDEBUG_INSN_P (insn))
+ 	  continue;
++	if (JUMP_TABLE_DATA_P (insn))
++	  {
++	    run = 0;
++	    continue;
++	  }
+ 	if (linx_block_header_p (insn))
+ 	  {
+ 	    run = 0;
+diff --git a/gcc/config/linx/linx.cc b/gcc/config/linx/linx.cc
+--- a/gcc/config/linx/linx.cc
++++ b/gcc/config/linx/linx.cc
+@@ -576,6 +576,82 @@
+   return true;
+ }
+ 
++/* Real TLS is implemented for the executable's local-exec and
++   initial-exec models: the thread pointer is SSR 0 and the executable's
++   TLS block starts at TP + 0, so the address is
++     TP + (symbol - __tdata_start).
++   Both symbols resolve to PC-relative addresses inside the module; the
++   subtraction and TP read are ordinary instructions and need no dynamic
++   relocations.  Global/local-dynamic models keep the bring-up literal
++   lowering used by shared glibc until their GOT/__tls_get_addr path is
++   wired.  */
++static bool
++linx_tls_model_supported_p (enum tls_model model)
++{
++  /* Shared objects keep the bring-up literal lowering until the dynamic
++     TLSDESC/GOT paths are implemented; local/initial-exec code assumes the
++     executable's fixed TP offset (l_tls_offset == 0).  */
++  if (flag_shlib)
++    return false;
++  return model == TLS_MODEL_LOCAL_EXEC || model == TLS_MODEL_INITIAL_EXEC;
++}
++
++bool
++linx_tls_address_p (rtx x)
++{
++  rtx sym;
++  HOST_WIDE_INT off;
++
++  if (!linx_symbol_and_offset (x, &sym, &off))
++    return false;
++  return linx_tls_model_supported_p (SYMBOL_REF_TLS_MODEL (sym));
++}
++
++/* Emit the address of a TLS symbol into a fresh Pmode register.  X may be
++   CONST (PLUS symbol offset); the offset is added after TP + delta.  */
++static rtx
++linx_emit_tls_address (rtx x)
++{
++  rtx sym;
++  HOST_WIDE_INT off;
++  rtx base, bsym, taddr, plain, delta, tp, addr;
++
++  gcc_assert (linx_symbol_and_offset (x, &sym, &off));
++  gcc_assert (linx_tls_model_supported_p (SYMBOL_REF_TLS_MODEL (sym)));
++
++  /* __tdata_start is the hidden linker symbol at the start of the output
++     TLS block; the linker resolves both symbol addresses intra-module.  */
++  base = gen_reg_rtx (Pmode);
++  bsym = gen_rtx_SYMBOL_REF (Pmode, "__tdata_start");
++  SYMBOL_REF_FLAGS (bsym) |= SYMBOL_FLAG_LOCAL;
++  emit_insn (gen_linx_movdi_sym (base, bsym));
++
++  plain = linx_strip_tls_model (sym);
++  emit_insn (gen_linx_tls_declare (plain));
++  taddr = gen_reg_rtx (Pmode);
++  emit_insn (gen_linx_movdi_sym (taddr, plain));
++
++  delta = gen_reg_rtx (Pmode);
++  emit_insn (gen_subdi_reg (delta, taddr, base));
++
++  tp = gen_reg_rtx (Pmode);
++  emit_insn (gen_linx_tls_get_tp (tp));
++
++  addr = gen_reg_rtx (Pmode);
++  emit_insn (gen_adddi_reg (addr, tp, delta));
++  if (off)
++    linx_emit_add_const (addr, off);
++  return addr;
++}
++
++bool
++linx_tls_real_decl_p (tree decl)
++{
++  if (!decl || !VAR_P (decl) || !DECL_THREAD_LOCAL_P (decl))
++    return false;
++  return linx_tls_model_supported_p (decl_tls_model (decl));
++}
++
+ /* Add a constant byte offset to a register, using the shortest form.  */
+ void
+ linx_emit_add_const (rtx reg, HOST_WIDE_INT offset)
+@@ -668,6 +744,18 @@
+ 	emit_insn (gen_rtx_SET (dest, gen_lowpart (mode, tmp)));
+       return true;
+     }
++  /* Thread-local addresses under the executable TLS models: compute
++     TP + (symbol - __tdata_start).  */
++  if (linx_tls_address_p (src))
++    {
++      rtx tmp = linx_emit_tls_address (src);
++
++      if (mode == DImode)
++	emit_insn (gen_rtx_SET (dest, tmp));
++      else
++	emit_insn (gen_rtx_SET (dest, gen_lowpart (mode, tmp)));
++      return true;
++    }
+   /* The address of a symbol or label is materialised with ADDTPC + ADDI
+      directly; routing it through the constant pool would make the pool
+      load itself need the pool.  A CONST `symbol + offset' (e.g. the end of
+@@ -700,12 +788,22 @@
+     }
+   /* A memory reference through a symbol (constant pool, globals) needs
+      the address materialised first: ldi only takes [reg, disp].  */
+-  if (MEM_P (src) && linx_symbolic_address_p (XEXP (src, 0)))
++  if (MEM_P (src)
++      && (linx_symbolic_address_p (XEXP (src, 0))
++	  || linx_tls_address_p (XEXP (src, 0))))
+     {
+-      rtx addr = gen_reg_rtx (Pmode);
++      rtx addr;
+       rtx sym;
+       HOST_WIDE_INT off;
+ 
++      if (linx_tls_address_p (XEXP (src, 0)))
++	{
++	  addr = linx_emit_tls_address (XEXP (src, 0));
++	  src = replace_equiv_address (src, addr);
++	  emit_insn (gen_rtx_SET (dest, src));
++	  return true;
++	}
++      addr = gen_reg_rtx (Pmode);
+       if (linx_symbol_and_offset (XEXP (src, 0), &sym, &off)
+ 	  && linx_pic_got_symbol_p (sym))
+ 	{
+@@ -722,12 +820,22 @@
+       emit_insn (gen_rtx_SET (dest, src));
+       return true;
+     }
+-  if (MEM_P (dest) && linx_symbolic_address_p (XEXP (dest, 0)))
++  if (MEM_P (dest)
++      && (linx_symbolic_address_p (XEXP (dest, 0))
++	  || linx_tls_address_p (XEXP (dest, 0))))
+     {
+-      rtx addr = gen_reg_rtx (Pmode);
++      rtx addr;
+       rtx sym;
+       HOST_WIDE_INT off;
+ 
++      if (linx_tls_address_p (XEXP (dest, 0)))
++	{
++	  addr = linx_emit_tls_address (XEXP (dest, 0));
++	  dest = replace_equiv_address (dest, addr);
++	  emit_insn (gen_rtx_SET (dest, src));
++	  return true;
++	}
++      addr = gen_reg_rtx (Pmode);
+       if (linx_symbol_and_offset (XEXP (dest, 0), &sym, &off)
+ 	  && linx_pic_got_symbol_p (sym))
+ 	{
+@@ -1237,7 +1345,8 @@
+      selection must see a non-TLS decl as well, otherwise the named
+      section keeps SHF_TLS and the assembler rejects mixing it with
+      ordinary .data/.bss objects (seen in shared glibc).  */
+-  bool tls = VAR_P (decl) && DECL_THREAD_LOCAL_P (decl);
++  bool tls = VAR_P (decl) && DECL_THREAD_LOCAL_P (decl)
++	     && !linx_tls_real_decl_p (decl);
+   enum tls_model model = TLS_MODEL_NONE;
+   section *sect;
+ 
+@@ -1259,7 +1368,8 @@
+ static void
+ linx_unique_section (tree decl, int reloc)
+ {
+-  bool tls = VAR_P (decl) && DECL_THREAD_LOCAL_P (decl);
++  bool tls = VAR_P (decl) && DECL_THREAD_LOCAL_P (decl)
++	     && !linx_tls_real_decl_p (decl);
+   enum tls_model model = TLS_MODEL_NONE;
+ 
+   if (tls)
+@@ -1277,7 +1387,8 @@
+ static unsigned int
+ linx_section_type_flags (tree decl, const char *name, int reloc)
+ {
+-  bool tls = decl && VAR_P (decl) && DECL_THREAD_LOCAL_P (decl);
++  bool tls = decl && VAR_P (decl) && DECL_THREAD_LOCAL_P (decl)
++	     && !linx_tls_real_decl_p (decl);
+   enum tls_model model = TLS_MODEL_NONE;
+   unsigned int flags;
+ 
+diff --git a/gcc/config/linx/linx.h b/gcc/config/linx/linx.h
+--- a/gcc/config/linx/linx.h
++++ b/gcc/config/linx/linx.h
+@@ -51,10 +51,12 @@
+ #define LIB_SPEC \
+   "%{pthread:-lpthread} %{shared:-lc} %{!shared:%{profile:-lc_p}%{!profile:-lc}}"
+ 
+-/* Jump tables would need a PC-relative table layout the backend does not
+-   implement yet; keep switch lowering on compares.  */
++/* Switch jump tables use PC-relative entries in the function's text
++   section: the table holds 64-bit label differences (`.dword .Lcase-.Ltab`),
++   which gas resolves intra-section without dynamic relocations, and the
++   tablejump expander adds the table label address before jumping.  */
+ #undef CC1_SPEC
+-#define CC1_SPEC "%{!fno-jump-tables:-fno-jump-tables}"
++#define CC1_SPEC ""
+ #define ASM_SPEC ""
+ 
+ /* Machine-specific predefines.  The OS layer (linux.h) overrides
+@@ -293,6 +295,20 @@
+ #define MOVE_RATIO(speed) (speed ? 32 : 8)
+ 
+ #define CASE_VECTOR_MODE DImode
++#define CASE_VECTOR_PC_RELATIVE 1
++#define JUMP_TABLES_IN_TEXT_SECTION 1
++#define ASM_OUTPUT_ADDR_VEC_ELT(STREAM, VALUE)				\
++  fprintf ((STREAM), "\t.dword\t%s%d\n", LOCAL_LABEL_PREFIX, (VALUE))
++#define ASM_OUTPUT_ADDR_DIFF_ELT(STREAM, BODY, VALUE, REL)		\
++  fprintf ((STREAM), "\t.dword\t%s%d-%s%d\n",			\
++	   LOCAL_LABEL_PREFIX, (VALUE), LOCAL_LABEL_PREFIX, (REL))
++#define ASM_OUTPUT_CASE_LABEL(STREAM, PREFIX, NUM, TABLE)		\
++  do									\
++    {									\
++      fputs ("\t.balign\t8\n", (STREAM));				\
++      (*targetm.asm_out.internal_label) ((STREAM), (PREFIX), (NUM));	\
++    }									\
++  while (0)
+ 
+ /* gas keeps `#` as a queue-register character (`t#1`), so it only treats
+    `#` as a comment at the start of a line.  `//` is safe mid-line and is
+@@ -359,3 +375,5 @@
+   linx_print_operand (STREAM, X, CODE)
+ #define PRINT_OPERAND_ADDRESS(STREAM, X) \
+   linx_print_operand_address (STREAM, Pmode, X)
++
++#endif /* GCC_LINX_H */
+diff --git a/gcc/config/linx/linx.md b/gcc/config/linx/linx.md
+--- a/gcc/config/linx/linx.md
++++ b/gcc/config/linx/linx.md
+@@ -38,7 +38,9 @@
+    (UNSPEC_GOT		10)
+    (UNSPECV_EH_RETURN	11)
+    (UNSPECV_CAS		12)
+-   (UNSPECV_BLOCK_STOP	13)])
++   (UNSPECV_BLOCK_STOP	13)
++   (UNSPEC_TLS_TP	14)
++   (UNSPEC_TLS_DECL	15)])
+ 
+ ;; -------------------------------------------------------------------------
+ ;; Attributes.  `size` drives the rough length in bytes; real branch
+@@ -154,6 +156,25 @@
+ ;; Moves
+ ;; -------------------------------------------------------------------------
+ 
++;; Read the thread pointer from SSR 0.  The platform has no TP GPR; local
++;; and initial exec TLS expanders add the symbol's TP-relative offset to
++;; this value.
++(define_insn "linx_tls_get_tp"
++  [(set (match_operand:DI 0 "register_operand" "=r")
++	(unspec:DI [(const_int 0)] UNSPEC_TLS_TP))]
++  ""
++  "ssrget\t0, ->%0")
++
++;; An undefined TLS symbol referenced from this object must carry STT_TLS
++;; in the symbol table; the assembler leaves it NOTYPE until a .type
++;; directive or a TLS relocation names it, and the linker then rejects the
++;; definition/reference type mismatch.
++(define_insn "linx_tls_declare"
++  [(unspec_volatile [(match_operand:DI 0 "linx_symbol_operand" "i")]
++		    UNSPEC_TLS_DECL)]
++  ""
++  ".type\t%Y0, @tls_object")
++
+ (define_expand "movdi"
+   [(set (match_operand:DI 0 "nonimmediate_operand")
+ 	(match_operand:DI 1 "general_operand"))]
+@@ -1227,6 +1248,31 @@
+   ""
+   "setc.tgt\t%0\n\tc.bstop")
+ 
++;; Switch dispatch through a PC-relative table emitted in the text section.
++;; The table entries are label differences, so the computed target is
++;; table_label + entry; adding the label reference here keeps all PIE and
++;; static-PIE variants free of dynamic relocations in the table.  Blockify
++;; prepends `C.BSTART.STD IND' because the final SET jumps via a register.
++(define_expand "tablejump"
++  [(parallel
++     [(set (pc) (match_operand:DI 0 "register_operand" ""))
++      (use (label_ref (match_operand 1 "" "")))])]
++  ""
++{
++  if (CASE_VECTOR_PC_RELATIVE)
++    operands[0] = expand_simple_binop (DImode, PLUS, operands[0],
++				       gen_rtx_LABEL_REF (DImode, operands[1]),
++				       NULL_RTX, 0, OPTAB_DIRECT);
++  emit_jump_insn (gen_linx_tablejump (operands[0], operands[1]));
++  DONE;
++})
++
++(define_insn "linx_tablejump"
++  [(set (pc) (match_operand:DI 0 "register_operand" "r"))
++   (use (label_ref (match_operand 1 "" "")))]
++  ""
++  "setc.tgt\t%0\n\tc.bstop")
++
+ (define_expand "call"
+   [(call (match_operand 0 "memory_operand")
+ 	 (match_operand 1 "" ""))]
+diff --git a/gcc/config/linx/linx-protos.h b/gcc/config/linx/linx-protos.h
+--- a/gcc/config/linx/linx-protos.h
++++ b/gcc/config/linx/linx-protos.h
+@@ -31,6 +31,8 @@
+ extern bool linx_lui_immediate_p (HOST_WIDE_INT);
+ extern bool linx_li_immediate_p (HOST_WIDE_INT);
+ extern bool linx_symbolic_address_p (rtx);
++extern bool linx_tls_address_p (rtx);
++extern bool linx_tls_real_decl_p (tree);
+ extern bool linx_pic_got_symbol_p (rtx);
+ extern bool linx_symbol_and_offset (rtx, rtx *, HOST_WIDE_INT *);
+ extern void linx_emit_add_const (rtx, HOST_WIDE_INT);

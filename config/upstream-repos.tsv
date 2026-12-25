@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# LinxISA 上游官方公开源码仓库与锁定 Commit 清单（V0.7.0）
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# MultiISA-gnu-lfs 上游官方公开源码仓库与锁定 Commit 清单（V1.0.0）
 # 说明：
-#   1. 本清单记录从源码全量编译 P01~P09 所需的全部官方公开 Git 仓库（HTTPS）与精确 40 位 Commit SHA；
-#      （注：P10 linxisa-v0.58.json 系纯文本 JSON 规范表，源自上游超仓 c7cb8d93edc7d32de17fa99165ee22ba53976260，
+#   1. 本清单记录从源码全量编译五指令集宿主工具链、QEMU 模拟器、Linx 基线内核/sysroot 及主流四架构
+#      虚拟固件（SeaBIOS / OpenSBI / EDK2）所需的全部官方公开 Git 仓库（HTTPS）与精确 40 位 Commit SHA；
+#      （注：linxisa-v0.58.json 系纯文本 JSON 规范表，源自上游超仓 c7cb8d93edc7d32de17fa99165ee22ba53976260，
 #       作为纯文本配置纳入 config/isa/linxisa-v0.58.json 管理并由 10-build-isa-json.sh 核验投影哈希）。
 #   2. `./bootstrap.sh --from-source` 严格依据本表浅克隆（GIT_TERMINAL_PROMPT=0）并逐项核验 `git rev-parse HEAD`。
 # 字段（TAB 分隔，7 列）：
 #   id          组件标识
-#   role        角色分类（core-repo / qemu-subproject）
+#   role        角色分类（core-repo / qemu-subproject / firmware-repo）
 #   repo_url    官方公开 Git 仓库地址（HTTPS，支持匿名无鉴权拉取）
 #   commit_sha  锁定的 40 位 Git Commit SHA
 #   rel_path    在引导构建工作树（tmp/linx-bootstrap/linx-isa）内的相对检出路径
 #   license     上游开源许可证 SPDX 标识
-#   produces    产出的本地依赖编号与目标相对路径
+#   produces    产出的本地依赖组件与目标相对路径
 id	role	repo_url	commit_sha	rel_path	license	produces
-llvm-project	core-repo	https://github.com/LinxISA/llvm-project.git	3d79447f635b00feb68f5a6acaa2dae31dc43b7a	compiler/llvm	Apache-2.0 WITH LLVM-exception	P03:vendor/llvm
-linux	core-repo	https://github.com/LinxISA/linux.git	1055a743f16eaebfc371e0aabec8c861ab44858f	kernel/linux	GPL-2.0-only	P01:uapi-headers,P02:lfs-6.18.8-linx,P04:vmlinux,P05:initramfs-*.cpio
-musl	core-repo	https://github.com/LinxISA/musl.git	d99ce8f4a333ce2bbb009062ee16b858c824298d	lib/musl	MIT	P06:vendor/musl,P07:vendor/hello/hello-linx64.elf
-qemu	core-repo	https://github.com/LinxISA/qemu.git	bfd46ef40864cd3c0536c54722359e667babd8a1	emulator/qemu	GPL-2.0-or-later	P08:vendor/qemu/bin,src:src/qemu-linx(no-P09-blobs)
-keycodemapdb	qemu-subproject	https://gitlab.com/qemu-project/keycodemapdb.git	f5772a62ec52591ff6870b7e8ef32482371f22c6	emulator/qemu/subprojects/keycodemapdb	GPL-2.0-or-later	P08-build-dep:qemu-keycodemapdb
-dtc	qemu-subproject	https://gitlab.com/qemu-project/dtc.git	b6910bec11614980a21e46fbccc35934b671bd81	emulator/qemu/subprojects/dtc	GPL-2.0-or-later OR BSD-2-Clause	P08-build-dep:qemu-libfdt
+llvm-project	core-repo	https://github.com/LinxISA/llvm-project.git	3d79447f635b00feb68f5a6acaa2dae31dc43b7a	compiler/llvm	Apache-2.0 WITH LLVM-exception	llvm-toolchain:vendor/llvm(5-ISA+DWARF4)
+linux	core-repo	https://github.com/LinxISA/linux.git	1055a743f16eaebfc371e0aabec8c861ab44858f	kernel/linux	GPL-2.0-only	uapi-headers,lfs-6.18.8-linx,baseline-vmlinux,initramfs-*.cpio
+musl	core-repo	https://github.com/LinxISA/musl.git	d99ce8f4a333ce2bbb009062ee16b858c824298d	lib/musl	MIT	musl-sysroot:vendor/musl,smoke-elf:vendor/hello/hello-linx64.elf
+qemu	core-repo	https://github.com/LinxISA/qemu.git	bfd46ef40864cd3c0536c54722359e667babd8a1	emulator/qemu	GPL-2.0-or-later	qemu-multiisa:vendor/qemu/bin(5x-softmmu+5x-linux-user),src:src/targets/linx64/qemu-linx(zero-foreign-blobs)
+keycodemapdb	qemu-subproject	https://gitlab.com/qemu-project/keycodemapdb.git	f5772a62ec52591ff6870b7e8ef32482371f22c6	emulator/qemu/subprojects/keycodemapdb	GPL-2.0-or-later	qemu-build-dep:qemu-keycodemapdb
+dtc	qemu-subproject	https://gitlab.com/qemu-project/dtc.git	b6910bec11614980a21e46fbccc35934b671bd81	emulator/qemu/subprojects/dtc	GPL-2.0-or-later OR BSD-2-Clause	qemu-build-dep:qemu-libfdt
+seabios	firmware-repo	https://gitlab.com/qemu-project/seabios.git	a6ed6b701f0a57db0569ab98b0661c12a6ec3ff8	firmware/seabios	LGPL-3.0-only	seabios:vendor/firmware/bios-256k.bin,vgabios-stdvga.bin(rel-1.16.3)
+opensbi	firmware-repo	https://github.com/riscv-software-src/opensbi.git	bd613dd92113f683052acfb23d9dc8ba60029e0a	firmware/opensbi	BSD-2-Clause	opensbi:vendor/firmware/opensbi-riscv64-generic-fw_dynamic.bin(v1.6)
+edk2	firmware-repo	https://github.com/tianocore/edk2.git	4dfdca63a93497203f197ec98ba20e2327e4afe4	firmware/edk2	BSD-2-Clause-Patent	edk2:vendor/firmware/edk2-{x86_64,i386,aarch64,arm,riscv,loongarch64}-{code,vars}.fd(edk2-stable202408.01)

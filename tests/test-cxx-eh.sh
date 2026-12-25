@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # C++ 异常回归：landing pad sp/CFA、本地变量、嵌套 handler、析构清理、
 # 跨帧 throw 与 rethrow。依赖 LFS pass1 g++ 与静态 libstdc++/libgcc。
 set -euo pipefail

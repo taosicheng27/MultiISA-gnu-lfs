@@ -1,3 +1,4 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# R1 工作区外部路径隔离附加禁止词列表（每行一个标识符，# 开头为注释）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 工作区外部路径隔离附加禁止词列表（每行一个标识符，# 开头为注释）。
 # scripts/check-policy.sh 会扫描全部脚本、配置与工具，确保不引用本列表中的外部目录标识。

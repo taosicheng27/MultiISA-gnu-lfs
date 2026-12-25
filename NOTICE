@@ -1,19 +1,20 @@
-LinxISA GNU Toolchain — Third-Party Notices and Attributions
-===========================================================
+MultiISA-gnu-lfs — Third-Party Notices and Attributions
+=======================================================
 
 This repository builds and adapts the following independent upstream projects.
 All trademarks and copyrights remain with their respective owners. Standard
-verbatim license texts are included under LICENSES/.
+verbatim license texts for all repository-tracked files are included under
+LICENSES/.
 
 1. GNU Binutils 2.47
    - Source: https://www.gnu.org/software/binutils/ (GNU upstream release)
-   - Used by: patches/binutils/0001-linx-port.patch
+   - Used by: patches/targets/linx64/binutils/0001-linx-port.patch
    - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt)
 
 2. GNU Compiler Collection (GCC) 16.2.0
    - Source: https://gcc.gnu.org/ (GNU upstream release)
-   - Used by: patches/gcc/0001-linx-skeleton.patch and
-     patches/gcc/0002-linx-lib-spec-shared-lc.patch
+   - Used by: patches/common/gcc/0001-*.patch and
+     patches/targets/linx64/gcc/0001..0003-*.patch
    - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt);
      runtime library components (libgcc, libstdc++) are additionally covered
      by the GCC Runtime Library Exception 3.1 (LICENSES/GCC-exception-3.1.txt)
@@ -22,19 +23,18 @@ verbatim license texts are included under LICENSES/.
    - Source: https://www.gnu.org/software/libc/ and
      https://github.com/LinxISA/glibc
    - Pinned reference commit: 34132ac798fb0f1bff7ddee112081bb8d1d9d9bd
-   - Used by: patches/glibc/0001-linx-overlay.patch,
-     patches/glibc/0002-linx-prctl-fixed-arity.patch,
-     patches/glibc/0003-linx-signal-restorer.patch, and
+   - Used by: patches/common/glibc/0001-*.patch,
+     patches/targets/linx64/glibc/0001..0004-*.patch, and
      tests/fixtures/glibc-root/sysdeps/linx/dl-prop.h
    - License: LGPL-2.1-or-later (LICENSES/LGPL-2.1-or-later.txt)
-   - Note: patches/glibc/0001-linx-overlay.patch is a rebase and adaptation
-     of the sysdeps/linx overlay from LinxISA/glibc onto upstream glibc 2.44;
-     original upstream copyright headers are preserved.
+   - Note: patches/targets/linx64/glibc/0001-linx-overlay.patch is a rebase and
+     adaptation of the sysdeps/linx overlay from LinxISA/glibc onto upstream
+     glibc 2.44; original upstream copyright headers are preserved.
 
-4. Linux Kernel 6.18.8 (LinxISA/linux)
-   - Source: https://github.com/LinxISA/linux
-   - Pinned commit: 1055a743f16eaebfc371e0aabec8c861ab44858f
-   - Used by: patches/kernel/0000..0014-*.patch and
+4. Linux Kernel 6.18.8 (LinxISA/linux) and Linux Kernel 7.1.8 (Mainstream)
+   - Source: https://github.com/LinxISA/linux and https://www.kernel.org/
+   - Pinned commit: 1055a743f16eaebfc371e0aabec8c861ab44858f (6.18.8-linx)
+   - Used by: patches/targets/linx64/kernel/0000..0019-*.patch and
      config/kernel/config-linx-fixed
    - License: GPL-2.0-only (LICENSES/GPL-2.0-only.txt)
 
@@ -46,28 +46,28 @@ verbatim license texts are included under LICENSES/.
      - LinxISA/qemu: bfd46ef40864cd3c0536c54722359e667babd8a1
      - keycodemapdb: f5772a62ec52591ff6870b7e8ef32482371f22c6
      - dtc: b6910bec11614980a21e46fbccc35934b671bd81
-   - Used by: patches/qemu/0000-linx-usermode-support.patch and
-     patches/qemu/0001..0005-*.patch
-   - License: GPL-2.0-or-later (LICENSES/GPL-2.0-or-later.txt); dtc is
-     dual-licensed under GPL-2.0-or-later OR BSD-2-Clause
-   - Note: patches/qemu/0000-linx-usermode-support.patch originates from the
-     official LinxISA v0.58.6 bring-up baseline (adapted for offline blob-free
-     builds) and is included as a baseline prerequisite patch.
+   - Used by: patches/targets/linx64/qemu/0000..0009-*.patch
+   - License: GPL-2.0-or-later (LICENSES/GPL-2.0-or-later.txt), with GDB target
+     XML descriptor gdb-xml/linx-core.xml in 0006-linx-gdbstub.patch under the
+     FSF All-Permissive License (FSFAP, LICENSES/FSFAP.txt); upstream dtc is
+     dual-licensed under GPL-2.0-or-later OR BSD-2-Clause.
+   - Note: patches/targets/linx64/qemu/0000-linx-usermode-support.patch
+     originates from the official LinxISA v0.58.6 bring-up baseline (adapted
+     for offline blob-free builds) and is included as a baseline patch.
 
 6. LLVM Project (LinxISA/llvm-project)
    - Source: https://github.com/LinxISA/llvm-project
    - Pinned commit: 3d79447f635b00feb68f5a6acaa2dae31dc43b7a
-   - Used by: patches/llvm/0001-lld-linx-reloc-fixes.patch
+   - Used by: patches/bootstrap/llvm/0001..0002-*.patch
    - License: Apache-2.0 WITH LLVM-exception
-     (LICENSES/Apache-2.0-WITH-LLVM-exception.txt)
-   - Note: patches/llvm/0001-lld-linx-reloc-fixes.patch originates from the
-     official LinxISA v0.58.6 bring-up baseline and is included as a baseline
-     prerequisite patch.
+     (LICENSES/Apache-2.0.txt, LICENSES/LLVM-exception.txt)
+   - Note: patches/bootstrap/llvm/0001-lld-linx-reloc-fixes.patch originates
+     from the official LinxISA v0.58.6 bring-up baseline.
 
 7. musl libc 1.2.5 (LinxISA/musl)
    - Source: https://musl.libc.org/ and https://github.com/LinxISA/musl
    - Pinned commit: d99ce8f4a333ce2bbb009062ee16b858c824298d
-   - Used by: patches/musl/0001-linx-musl-pto-0.58.6.patch (baseline
+   - Used by: patches/bootstrap/musl/0001-linx-musl-pto-0.58.6.patch (baseline
      verification sysroot built during bootstrap)
    - License: MIT (LICENSES/MIT.txt)
 
@@ -77,52 +77,73 @@ verbatim license texts are included under LICENSES/.
      isa/v0.58/linxisa-v0.58.json, release 0.58.6)
    - Pinned commit: c7cb8d93edc7d32de17fa99165ee22ba53976260
    - Used by: config/isa/linxisa-v0.58.json
-   - License: Upstream public architecture specification artifact published by
-     the LinxISA project (retains upstream copyright and public specification
-     terms; no separate SPDX license file is present in the upstream
-     superproject root at the pinned commit).
-   - Attribution: LinxISA project; distributed unmodified as a pure-text
+   - License: LicenseRef-LinxISA-Specification
+     (LICENSES/LicenseRef-LinxISA-Specification.txt)
+   - Attribution: LinxISA Project; distributed unmodified as a pure-text
      machine-readable factual ISA encoding input needed to generate the
      binutils and GCC tables.
 
 9. Linux From Scratch (LFS) 13.1-systemd
    - Source: https://www.linuxfromscratch.org/lfs/
    - Used by: LFS build stages (scripts/lfs/stages/) and
-     manifest/lfs-packages.tsv
+     config/lfs13.1-systemd-packages.tsv
    - Attribution: The LFS project for its build procedure and package
      selection. This repository follows the official LFS book and does not
      include LFS book text under a conflicting license.
 
 10. libcap 2.78
     - Source: https://sites.google.com/site/fullycapable/ (upstream release)
-    - Used by: patches/libcap/0001-linx-psx-signal-arch.patch
+    - Used by: patches/targets/linx64/libcap/0001-linx-psx-signal-arch.patch
     - License: BSD-3-Clause OR GPL-2.0-only
       (LICENSES/BSD-3-Clause.txt, LICENSES/GPL-2.0-only.txt)
 
 11. systemd 261.2
     - Source: https://systemd.io/ and https://github.com/systemd/systemd
-    - Used by: patches/systemd/0001-linx-architecture.patch and
-      patches/systemd/0002-linx-build-path-dynstr.patch
+    - Used by: patches/common/systemd/0001-meson-skip-unused-symbols-test.patch
+      and patches/targets/linx64/systemd/0001..0002-*.patch
     - License: LGPL-2.1-or-later (LICENSES/LGPL-2.1-or-later.txt)
 
-12. Upstream Source Tarballs in vendor/lfs13.1sd/ (gitignored, built unmodified
-    except where noted above)
-    - Chapter 5/6/8 & networking/login packages: gmp 6.3.0, mpfr 4.2.2,
-      mpc 1.4.1, m4 1.4.21, ncurses 6.6, bash 5.3, coreutils 9.11,
-      diffutils 3.12, file 5.48, findutils 4.11.0, gawk 5.4.1, grep 3.12,
-      gzip 1.14, make 4.4.1, patch 2.8, sed 4.10, tar 1.35, xz 5.8.3,
-      zlib 1.3.2, gperf 3.3, expat 2.8.3, pcre2 10.47, libxcrypt 4.5.2,
-      util-linux 2.42.2, kmod 34.2, dbus 1.16.2, openssl 4.0.1, attr 2.6.0,
-      acl 2.4.0, procps-ng 4.0.7, psmisc 23.7, shadow 4.20.2, iproute2 7.1.0,
-      inetutils 2.8.
-    - Source: official upstream release tarballs verified by SHA-256 in
-      config/external-sources.tsv (not tracked in Git).
-    - License: each package retains its upstream license as shipped inside its
-      corresponding official source tarball.
+12. GNU GDB 18.1 and GNU GRUB 2.14
+    - Source: https://www.gnu.org/software/gdb/ and
+      https://www.gnu.org/software/grub/
+    - Used by: patches/targets/linx64/gdb/0001..0005-*.patch and
+      scripts/build-grub-efi.sh
+    - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt)
+
+13. Standalone ELF64 / DWARF Regression Test Fixture (myrelf)
+    - Used by: tests/fixtures/myrelf/myrelf.c (invoked exclusively as an
+      isolated standalone test workload by tests/test-myrelf.sh)
+    - Incorporates DWARF LEB128 and ELF note structure excerpts derived from
+      GNU Binutils (GPL-3.0-or-later) / GNU C Library (LGPL-2.1-or-later) and
+      ULEB128/SLEB128 decoding logic derived from Android AOSP Dalvik
+      libdex/Leb128.h (Apache-2.0, Copyright 2008 The Android Open Source
+      Project), combined under GPL-3.0-or-later compatibility.
+    - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt,
+      LICENSES/Apache-2.0.txt)
+
+14. Pure-Source Virtual Firmware (SeaBIOS rel-1.16.3, OpenSBI v1.6, TianoCore EDK2 202408.01)
+    - Source: https://gitlab.com/qemu-project/seabios (a6ed6b70...),
+      https://github.com/riscv-software-src/opensbi (bd613dd9...), and
+      https://github.com/tianocore/edk2 (4dfdca63...)
+    - Used by: scripts/bootstrap/65-build-firmware.sh and
+      scripts/build-edk2-firmware.sh (fetched and compiled from upstream source
+      during bootstrap; no firmware source or binaries are stored in Git)
+    - Upstream licenses: LGPL-3.0-only (SeaBIOS), BSD-2-Clause (OpenSBI), and
+      BSD-2-Clause-Patent (EDK2), preserved within each cloned upstream tree
+      and copied into vendor/LICENSES/ when packaging bootstrap archives.
+
+15. Upstream Source Tarballs in vendor/lfs13.1sd/ (61 archives, gitignored)
+    - Official source tarballs verified by SHA-256 in
+      config/external-sources.tsv (including vim 9.2.1025, bc 7.0.3,
+      bison 3.8.2, bzip2 1.0.8, e2fsprogs 1.47.4, flex 2.6.4, gdbm 1.26,
+      iana-etc 20260805, less 704, lz4 1.10.0, mpdecimal 4.0.1, pkgconf 3.0.5,
+      readline 8.3, sqlite 3.53.4, tzdata 2026c, zstd 1.5.7).
+    - License: each package retains its upstream license inside its official
+      source archive.
 
 Disclaimer
 ----------
-The LinxISA GNU Toolchain project is an independent open-source porting and
-system-building research effort. It is not affiliated with, endorsed by, or an
-official product of Huawei, the LinxISA project, the Free Software Foundation,
-or the Linux From Scratch project.
+MultiISA-gnu-lfs is an independent open-source porting and system-building
+research effort. It is not affiliated with, endorsed by, or an official product
+of Huawei, the LinxISA project, the Free Software Foundation, TianoCore, or the
+Linux From Scratch project.

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# LFS 7.x: chroot environment preparation and validation.
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# LFS 7.x: chroot environment preparation and validation (multi-target).
 #
 # Prepares the minimal chroot skeleton in $LFS (standard top-level dirs,
 # /bin -> usr/bin, minimal /etc files, removes stale gcc specs) and validates
-# it inside a private user/mount/pid namespace (or sudo) with binfmt_misc
-# registered to the static qemu-linx64:
+# it inside a private user/mount/pid namespace (or sudo):
 #   - bash inside the chroot
-#   - compile (gcc --sysroot=/) and run a dynamic linx64 hello
+#   - compile (gcc --sysroot=/) and run a dynamic hello
 #   - ldd on the dynamic binary
+# Non-native targets register binfmt_misc (TARGET_ELF_MACHINE magic) to the
+# static qemu-user binary; x86_64 runs its target binaries natively.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -21,20 +23,32 @@ if [[ -f "$STAMP" ]]; then
   exit 0
 fi
 
-QEMU_STATIC="${QEMU_STATIC_BIN:-$GNU_LFS/build/qemu-static/qemu-linx64}"
+QEMU_STATIC="${QEMU_STATIC_BIN:-$TARGET_QEMU_USER_STATIC}"
+if [[ "$QEMU_STATIC" != */* ]]; then
+  q_resolved="$(command -v "$QEMU_STATIC" 2>/dev/null || true)"
+  [[ -n "$q_resolved" ]] && QEMU_STATIC="$q_resolved"
+fi
 if [[ ! -x "$QEMU_STATIC" && -x "$QEMU_USER" ]]; then
   QEMU_STATIC="$QEMU_USER"
 fi
 BINFMT_DIR=/proc/sys/fs/binfmt_misc
-NAME=linx64
+NAME="$TARGET_NAME"
+NATIVE=0
+if [[ "$TARGET_ARCH_LABEL" == "$(uname -m)" ]]; then
+  NATIVE=1
+fi
+HOSTNAME_SHORT="${TARGET_OS_ID%-lfs}"
+HOSTNAME_SHORT="${HOSTNAME_SHORT//_/-}"
 
 require_file "$LFS_STAMPS/chapter06-gcc-pass2.done"
 require_file "$LFS_STAMPS/chapter06-bash.done"
-require_exec "$QEMU_STATIC"
+if (( NATIVE == 0 )); then
+  require_exec "$QEMU_STATIC"
+fi
 require_exec "$LFS/usr/bin/bash"
 require_exec "$LFS/usr/bin/ldd"
-require_file "$LFS/lib/ld-linux-linx64.so.1"
-require_file "$LFS/lib/libc.so.6"
+require_file "$LFS$TARGET_DYNAMIC_LOADER_PATH"
+require_file "$LFS$TARGET_LIBC_SO_PATH"
 
 # --- 1. rootfs skeleton (idempotent) -------------------------------------
 log "preparing chroot skeleton in $LFS"
@@ -65,31 +79,33 @@ EOF
 write_if_missing "$LFS/etc/group" <<'EOF'
 root:x:0:
 EOF
-write_if_missing "$LFS/etc/hostname" <<'EOF'
-linx
+write_if_missing "$LFS/etc/hostname" <<EOF
+$HOSTNAME_SHORT
 EOF
-write_if_missing "$LFS/etc/hosts" <<'EOF'
-127.0.0.1 localhost linx
+write_if_missing "$LFS/etc/hosts" <<EOF
+127.0.0.1 localhost $HOSTNAME_SHORT
 ::1       localhost
 EOF
-write_if_missing "$LFS/etc/os-release" <<'EOF'
-NAME="Linx LFS"
-ID=linx-lfs
+write_if_missing "$LFS/etc/os-release" <<EOF
+NAME="$TARGET_OS_NAME"
+ID=$TARGET_OS_ID
 VERSION_ID="13.1-systemd"
-PRETTY_NAME="Linx LFS 13.1-systemd (linx64)"
+PRETTY_NAME="$TARGET_OS_NAME 13.1-systemd ($TARGET_ARCH_LABEL)"
 EOF
 
 # Leftover hand-made specs files (e.g. a self_spec + --sysroot=/ experiment
 # that drops -lgcc_eh) break static linking; remove them, but keep the managed
 # specs written by chapter08-system (recognisable by its *libgcc section).
-for specs in "$LFS"/usr/lib/gcc/"$LFS_TGT"/*/specs; do
-  [[ -e "$specs" ]] || continue
-  if grep -q '^\*libgcc:' "$specs"; then
-    log "keeping managed specs: $specs"
-    continue
-  fi
-  rm -f "$specs"
-  log "removed stale specs: $specs"
+for gccdir in "$LFS"/usr/lib/gcc "$LFS"/usr/lib64/gcc; do
+  for specs in "$gccdir/$LFS_TGT"/*/specs; do
+    [[ -e "$specs" ]] || continue
+    if grep -q '^\*libgcc:' "$specs"; then
+      log "keeping managed specs: $specs"
+      continue
+    fi
+    rm -f "$specs"
+    log "removed stale specs: $specs"
+  done
 done
 
 # --- 2. validate inside a private user/mount/pid namespace ---------------
@@ -117,25 +133,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Register linx64 -> static qemu-linx64 in a private binfmt_misc instance
-# (user namespace) or the system one (root/sudo).  The kernel decodes the
-# \xNN escapes itself, so the entry must be written verbatim (%s, not %b).
-MAGIC='\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xe9\x00'
-MASK='\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\xfe\xff\xff\xff'
-if [[ "${CHAPTER07_IN_USERNS:-0}" == 1 ]]; then
-  mkdir -p "$BINFMT_DIR"
-  mount -t binfmt_misc binfmt_misc "$BINFMT_DIR" ||
-    die "failed to mount private binfmt_misc"
+# Register the target ELF machine -> qemu-user in a private binfmt_misc
+# instance (user namespace) or the system one (root/sudo).  The kernel decodes
+# the \xNN escapes itself, so the entry must be written verbatim (%s, not %b).
+# Native targets (x86_64) execute their binaries directly, so skip binfmt.
+if (( NATIVE == 0 )); then
+  elf_m="$((TARGET_ELF_MACHINE))"
+  m_lo="$(printf '%02x' $((elf_m & 0xff)))"
+  m_hi="$(printf '%02x' $(((elf_m >> 8) & 0xff)))"
+  MAGIC="\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x${m_lo}\\x${m_hi}"
+  MASK='\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\xfe\xff\xff\xff'
+  if [[ "${CHAPTER07_IN_USERNS:-0}" == 1 ]]; then
+    mkdir -p "$BINFMT_DIR"
+    mount -t binfmt_misc binfmt_misc "$BINFMT_DIR" ||
+      die "failed to mount private binfmt_misc"
+  fi
+  require_dir "$BINFMT_DIR"
+  if [[ -e "$BINFMT_DIR/$NAME" ]]; then
+    echo -1 >"$BINFMT_DIR/$NAME" 2>/dev/null || true
+  fi
+  printf '%s\n' ":${NAME}:M::${MAGIC}:${MASK}:${QEMU_STATIC}:F" \
+    >"$BINFMT_DIR/register"
+  REGISTERED=1
+  require_file "$BINFMT_DIR/$NAME"
+  log "registered binfmt_misc $NAME (machine=$TARGET_ELF_MACHINE) in private namespace"
+else
+  log "native target $TARGET_ARCH_LABEL: skipping binfmt_misc registration"
 fi
-require_dir "$BINFMT_DIR"
-if [[ -e "$BINFMT_DIR/$NAME" ]]; then
-  echo -1 >"$BINFMT_DIR/$NAME" 2>/dev/null || true
-fi
-printf '%s\n' ":${NAME}:M::${MAGIC}:${MASK}:${QEMU_STATIC}:F" \
-  >"$BINFMT_DIR/register"
-REGISTERED=1
-require_file "$BINFMT_DIR/$NAME"
-log "registered binfmt_misc $NAME in private namespace"
 
 # Mount proc/dev for the chroot; mounts live only in this namespace.
 mount --rbind /dev "$LFS/dev" 2>/dev/null || true
@@ -197,11 +221,11 @@ if [[ -x "$LFS/tmp/ch07-hello" ]]; then
     bad "chroot dynamic hello: rc=$LAST_RC out='$LAST_OUT'"
   fi
 
-  # 4. ldd against the chroot's /lib/ld-linux-linx64.so.1
+  # 4. ldd against the chroot's dynamic loader
   run_chroot /usr/bin/ldd /tmp/ch07-hello
   if (( LAST_RC == 0 )) &&
-     [[ "$LAST_OUT" == *"libc.so.6 => /lib/libc.so.6"* ]]; then
-    ok "chroot ldd (libc.so.6 => /lib/libc.so.6)"
+     [[ "$LAST_OUT" == *"libc.so.6 => $TARGET_LIBC_SO_PATH"* ]]; then
+    ok "chroot ldd (libc.so.6 => $TARGET_LIBC_SO_PATH)"
   else
     bad "chroot ldd: rc=$LAST_RC out='$LAST_OUT'"
   fi

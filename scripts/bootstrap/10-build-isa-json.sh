@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 10：从仓内纯文本权威规范表 config/isa/linxisa-v0.58.json 核验 schema/投影哈希并部署 P10（vendor/isa/linxisa-v0.58.json）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从仓内纯文本权威规范表 config/isa/linxisa-v0.58.json 核验 schema/投影哈希并部署 ISA-Catalog（vendor/isa/linxisa-v0.58.json）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,4 +25,4 @@ assert data.get("instruction_count") == 773 and len(data.get("instructions", [])
 PY
 
 python3 "$ROOT/tools/gen_linx_isa.py" --isa "$ISA_JSON" --out "$GNU_LFS/out" >/dev/null
-log "[10] P10 ready and verified (pure-text JSON, 773 forms, v$ISA_RELEASE): $ISA_JSON"
+log "[10] ISA-Catalog ready and verified (pure-text JSON, 773 forms, v$ISA_RELEASE): $ISA_JSON"

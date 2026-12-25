@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 异地工作区自动重定位工具（幂等）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 异地工作区自动重定位工具（五指令集多目标感知，幂等）。
 #
-# 解决预构建交叉工具链（build/lfs/tools）与目标 sysroot（build/lfs）在异地目录
-# 运行时的编译期硬编码前缀问题：
-#   1. 自动探测旧工作区前缀（来自交叉 gcc 编译期 --print-sysroot、ldscripts 与上次记录）；
-#   2. 为交叉编译器（build/lfs/tools/lib/gcc/$LFS_TGT/*/specs）写入 *self_spec 默认
-#      --sysroot=$LFS（调用方显式传 --sysroot=* 时仍可覆盖）；目标机原生 gcc 的
-#      build/lfs/usr/lib/gcc/.../specs 保持 --sysroot=/ 不变；
-#   3. 替换 ldscripts、libtool .la、mkheaders、gdb python 钩子及插件头文件中的旧工作区前缀；
-#   4. 修正目标 sysroot 中 dbus session.conf 误带入的主机 TMPDIR 为标准 /tmp；
-#   5. 记录当前 $WORKSPACE 到 build/.relocated-workspace，移动目录后下次运行任意脚本自动重定位。
+# 解决预构建交叉工具链（build/targets/<t>/lfs/tools）与目标 sysroot（build/targets/<t>/lfs）
+# 在异地目录运行时的编译期硬编码前缀问题。
 set -euo pipefail
 
 GNU_LFS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,64 +31,68 @@ done
 info() { (( QUIET )) || printf '[%s] [relocate] %s\n' "$(date '+%F %T')" "$*"; }
 
 STAMP="$GNU_LFS_ROOT/build/.relocated-workspace"
-if [[ ! -d "$LFS" ]]; then
+if [[ ! -d "$GNU_LFS_ROOT/build/targets" ]]; then
   exit 0
 fi
-TARGET_WS="$WORKSPACE"
-TARGET_LFS="$LFS"
 if (( FORCE == 0 )) && [[ -f "$STAMP" ]] && [[ "$(cat "$STAMP" 2>/dev/null || true)" == "$WORKSPACE" ]]; then
   exit 0
 fi
 
-# 1. 收集所有可能残留的旧工作区根路径（无任何硬编码或虚拟路径字面量）
-declare -A OLD_PREFIXES=()
-if [[ -f "$STAMP" ]]; then
-  prev_ws="$(cat "$STAMP" 2>/dev/null || true)"
-  [[ -n "$prev_ws" && "$prev_ws" != "$TARGET_WS" ]] && OLD_PREFIXES["$prev_ws"]=1
-fi
+TARGET_WS="$WORKSPACE"
 
-CROSS_GCC="$LFS/tools/bin/$LFS_TGT-gcc"
-if [[ -x "$CROSS_GCC" ]]; then
-  raw_sysroot="$("$CROSS_GCC" -print-sysroot 2>/dev/null || true)"
-  if [[ "$raw_sysroot" == */build/lfs ]]; then
-    cand="${raw_sysroot%/build/lfs}"
-    [[ -n "$cand" && "$cand" != "$TARGET_WS" ]] && OLD_PREFIXES["$cand"]=1
+for tenv in "$GNU_LFS_ROOT"/config/targets/*/target.env; do
+  [[ -f "$tenv" ]] || continue
+  tname="$(basename "$(dirname "$tenv")")"
+  TARGET_LFS="$GNU_LFS_ROOT/build/targets/$tname/lfs"
+  [[ -d "$TARGET_LFS" ]] || continue
+
+  triplet="$(awk -F= '/^TARGET_TRIPLET=/{print $2; exit}' "$tenv")"
+  slibdir="$(awk -F= '/^TARGET_SLIBDIR=/{print $2; exit}' "$tenv")"
+  libdir="$(awk -F= '/^TARGET_LIBDIR=/{print $2; exit}' "$tenv")"
+  [[ -n "$triplet" ]] || continue
+
+  declare -A OLD_PREFIXES=()
+  if [[ -f "$STAMP" ]]; then
+    prev_ws="$(cat "$STAMP" 2>/dev/null || true)"
+    [[ -n "$prev_ws" && "$prev_ws" != "$TARGET_WS" ]] && OLD_PREFIXES["$prev_ws"]=1
   fi
-fi
 
-LDSCRIPT_MAIN="$LFS/tools/$LFS_TGT/lib/ldscripts/elf64linx.x"
-if [[ -f "$LDSCRIPT_MAIN" ]]; then
-  while IFS= read -r cand; do
-    [[ -n "$cand" && "$cand" != "$TARGET_WS" ]] && OLD_PREFIXES["$cand"]=1
-  done < <(sed -n 's|.*SEARCH_DIR("=\([^"]*\)/build/lfs/tools/.*|\1|p' "$LDSCRIPT_MAIN")
-fi
+  CROSS_GCC="$TARGET_LFS/tools/bin/$triplet-gcc"
+  if [[ -x "$CROSS_GCC" ]]; then
+    raw_sysroot="$("$CROSS_GCC" -print-sysroot 2>/dev/null || true)"
+    suffix="/build/targets/$tname/lfs"
+    if [[ "$raw_sysroot" == *"$suffix" ]]; then
+      cand="${raw_sysroot%"$suffix"}"
+      [[ -n "$cand" && "$cand" != "$TARGET_WS" ]] && OLD_PREFIXES["$cand"]=1
+    fi
+  fi
 
-for la_probe in "$LFS/tools/$LFS_TGT/lib/libstdc++.la" "$LFS/usr/lib/libmpfr.la" "$LFS/tools/lib/gcc/$LFS_TGT"/*/plugin/include/configargs.h; do
-  [[ -f "$la_probe" ]] || continue
-  while IFS= read -r cand; do
-    [[ -n "$cand" && "$cand" != "$TARGET_WS" ]] && OLD_PREFIXES["$cand"]=1
-  done < <(grep -oE "/[^[:space:]'\"]+/build/lfs" "$la_probe" 2>/dev/null \
-             | sed 's|/build/lfs$||' | sort -u || true)
-done
+  for la_probe in "$TARGET_LFS/tools/$triplet/lib/libstdc++.la" "$TARGET_LFS/usr/lib/libmpfr.la" "$TARGET_LFS/tools/lib/gcc/$triplet"/*/plugin/include/configargs.h; do
+    [[ -f "$la_probe" ]] || continue
+    while IFS= read -r cand; do
+      [[ -n "$cand" && "$cand" != "$TARGET_WS" ]] && OLD_PREFIXES["$cand"]=1
+    done < <(grep -oE "/[^[:space:]'\"]+/build/targets/$tname/lfs" "$la_probe" 2>/dev/null \
+               | sed "s|/build/targets/$tname/lfs\$||" | sort -u || true)
+  done
 
-# 2. 更新宿主机交叉 GCC specs：注入默认 --sysroot 与 startfile 搜索路径 -B（保留 *lib 段）
-for gccdir in "$LFS/tools/lib/gcc/$LFS_TGT"/*; do
-  [[ -d "$gccdir" ]] || continue
-  cat >"$gccdir/specs" <<SPECS
+  for gccdir in "$TARGET_LFS/tools/lib/gcc/$triplet"/*; do
+    [[ -d "$gccdir" ]] || continue
+    cat >"$gccdir/specs" <<SPECS
 *lib:
 %{pthread:-lpthread} %{shared:-lc} %{!shared:%{profile:-lc_p}%{!profile:-lc}}
 
-*self_spec:
-%{!--sysroot=*:--sysroot=$TARGET_LFS -B$TARGET_LFS/usr/lib/ -B$TARGET_LFS/lib/}
-SPECS
-  info "updated cross-gcc specs: $gccdir/specs (default --sysroot=$TARGET_LFS)"
-done
+*link:
+--eh-frame-hdr %(link_target)
 
-# 3. 批量重写文本配置/元数据文件中的旧工作区前缀
-if (( ${#OLD_PREFIXES[@]} > 0 )); then
-  RELOCATE_QUIET="$QUIET" python3 - "$TARGET_WS" "$LFS" "${!OLD_PREFIXES[@]}" <<'PY'
-import os
-import sys
+*self_spec:
+%{!--sysroot=*:--sysroot=$TARGET_LFS -B$TARGET_LFS${libdir:-/usr/lib}/ -B$TARGET_LFS${slibdir:-/lib}/}
+SPECS
+    info "updated [$tname] cross-gcc specs: $gccdir/specs"
+  done
+
+  if (( ${#OLD_PREFIXES[@]} > 0 )); then
+    RELOCATE_QUIET="$QUIET" python3 - "$TARGET_WS" "$TARGET_LFS" "${!OLD_PREFIXES[@]}" <<'PY'
+import os, sys
 from pathlib import Path
 
 new_ws = sys.argv[1]
@@ -112,6 +110,7 @@ for pattern in (
     "tools/lib/gcc/*/*/plugin/include/*.h",
     "tools/lib/gcc/*/*/plugin/gtype.state",
     "usr/lib/*.la",
+    "usr/lib64/*.la",
     "usr/lib/gcc/*/*/install-tools/mkheaders.conf",
     "usr/lib/gcc/*/*/plugin/include/*.h",
     "usr/lib/gcc/*/*/plugin/gtype.state",
@@ -140,20 +139,35 @@ for path in candidates:
 if updated and os.environ.get("RELOCATE_QUIET") != "1":
     print(f"[relocate] updated {updated} metadata/script file(s) under {lfs}")
 PY
-fi
+  fi
 
-# 4. 修正目标 sysroot 中 dbus session.conf 的 tmpdir（目标系统内应为 /tmp）
-DBUS_SESSION="$LFS/usr/share/dbus-1/session.conf"
-if [[ -f "$DBUS_SESSION" ]] && grep -q 'unix:tmpdir=.*/tmp' "$DBUS_SESSION"; then
-  sed -i -E 's|<listen>unix:tmpdir=[^<]+</listen>|<listen>unix:tmpdir=/tmp</listen>|g' "$DBUS_SESSION"
-  info "normalized target dbus session.conf tmpdir -> /tmp"
-fi
+  DBUS_SESSION="$TARGET_LFS/usr/share/dbus-1/session.conf"
+  if [[ -f "$DBUS_SESSION" ]] && grep -q 'unix:tmpdir=.*/tmp' "$DBUS_SESSION"; then
+    sed -i -E 's|<listen>unix:tmpdir=[^<]+</listen>|<listen>unix:tmpdir=/tmp</listen>|g' "$DBUS_SESSION"
+    info "normalized [$tname] dbus session.conf tmpdir -> /tmp"
+  fi
 
-# 5. 确保 out/qemu-linx64-static 相对软链有效
-if [[ -x "$GNU_LFS_ROOT/build/qemu-static/qemu-linx64" ]]; then
-  mkdir -p "$GNU_LFS_ROOT/out"
-  ln -sfn "../build/qemu-static/qemu-linx64" "$GNU_LFS_ROOT/out/qemu-linx64-static"
-fi
+  L4_DONE="$GNU_LFS_ROOT/build/targets/$tname/L4.done"
+  if [[ -f "$L4_DONE" ]]; then
+    python3 - "$L4_DONE" "$TARGET_WS" "${!OLD_PREFIXES[@]}" <<'PY'
+import os, re, sys
+from pathlib import Path
+
+l4 = Path(sys.argv[1])
+prefixes = [p.rstrip("/") + "/" for p in sys.argv[2:] if p]
+st = l4.stat()
+txt = l4.read_text(encoding="utf-8", errors="replace")
+orig = txt
+for pref in prefixes:
+    txt = txt.replace(pref, "")
+txt = re.sub(r"(/[^ \t\n]+)/(?=build/targets/|logs/targets/|vendor/firmware/)", "", txt)
+if txt != orig:
+    l4.write_text(txt, encoding="utf-8")
+    os.utime(l4, ns=(st.st_atime_ns, st.st_mtime_ns))
+PY
+  fi
+  unset OLD_PREFIXES
+done
 
 mkdir -p "$(dirname "$STAMP")"
 printf '%s\n' "$WORKSPACE" >"$STAMP"

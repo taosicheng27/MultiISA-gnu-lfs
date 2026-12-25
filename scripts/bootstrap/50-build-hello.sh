@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 50：使用 P03 Clang/LLD 与 P06 musl 从纯文本源码编译 P07（vendor/hello/hello-linx64.elf）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：使用 LLVM-Toolchain Clang/LLD 与 musl-Sysroot musl 从纯文本源码编译 Smoke-ELF（vendor/hello/hello-linx64.elf）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +30,7 @@ int main(void)
 }
 EOF
 
-log "[50] compiling P07 hello-linx64.elf (-static -Wl,-pie --image-base=0x40000000)"
+log "[50] compiling Smoke-ELF hello-linx64.elf (-static -Wl,-pie --image-base=0x40000000)"
 "$LLVM_BIN/clang" -target linx64-unknown-linux-musl \
   --sysroot "$MUSL_SYSROOT" -fPIE \
   -ffile-prefix-map="$HELLO_WORK=." \
@@ -59,4 +60,4 @@ for i in range(phnum):
     assert p_type != 3, "unexpected PT_INTERP in static-pie ELF"
 PY
 
-log "[50] P07 ready: $HELLO_OUT"
+log "[50] Smoke-ELF ready: $HELLO_OUT"

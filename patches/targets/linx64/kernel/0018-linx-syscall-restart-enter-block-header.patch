@@ -1,0 +1,26 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx/signal: restart interrupted syscalls from orig_bpc block header
+
+Ensure set_restart_syscall resets both bpc and tpc to orig_bpc so ACRC re-enters cleanly.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/arch/linx/kernel/signal.c
++++ b/arch/linx/kernel/signal.c
+@@ -216,8 +216,13 @@
+ 
+ static void set_restart_syscall(struct pt_regs *regs)
+ {
++	/*
++	 * Re-enter the syscall block from its header so the ACRC instruction is
++	 * executed again.  orig_tpc points at the C.BSTOP after ACRC, which would
++	 * otherwise fall through into the post-syscall block without restarting.
++	 */
+ 	regs->bpc = regs->orig_bpc;
+-	regs->tpc = regs->orig_tpc;
++	regs->tpc = regs->orig_bpc;
+ }
+ 
+ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)

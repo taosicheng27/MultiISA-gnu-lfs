@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 6.x: bash (target).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -13,7 +14,7 @@ require_file "$LFS_STAMPS/chapter06-ncurses.done"
 
 extract_tarball bash-5.3.tar.gz
 SRC="$LFS_SRC/bash-5.3"
-lfs_use_linx_config_sub "$SRC"
+lfs_use_config_sub "$SRC"
 BUILD="$LFS_BUILD/bash"
 rm -rf "$BUILD"; mkdir -p "$BUILD"; cd "$BUILD"
 
@@ -27,14 +28,14 @@ bash_cv_job_control_missing=present \
 "$SRC/configure" \
   --prefix=/usr \
   --host="$LFS_TGT" \
-  --build=x86_64-pc-linux-gnu \
+  --build="$TARGET_BUILD_TRIPLET" \
   --without-bash-malloc \
   --disable-nls
 
 log "build bash"
 make -j"$JOBS"
 log "install bash into $LFS"
-make -j1 DESTDIR="$LFS" install
+make DESTDIR="$LFS" install
 ln -sf bash "$LFS/usr/bin/sh"
 
 require_file "$LFS/usr/bin/bash"

@@ -1,0 +1,898 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] gdbserver: add LinxISA Linux target backend with block-aware single-step
+
+Implement gdbserver/linux-linx-low.cc supporting NT_PRSTATUS, NT_LINX_BLOCKSTATE, and block-ISA get_next_pcs.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/gdbserver/configure.srv
++++ b/gdbserver/configure.srv
+@@ -146,6 +146,12 @@
+ 			srv_tgtobj="$srv_linux_obj linux-ia64-low.o"
+ 			srv_linux_usrregs=yes
+ 			;;
++  linx*-*-linux*)	srv_tgtobj="linux-linx-low.o"
++			srv_tgtobj="${srv_tgtobj} ${srv_linux_obj}"
++			srv_linux_regsets=yes
++			# Linx glibc has no DB_THREAD_SELF / _thread_db_register64
++			# yet; use ptrace LWP/clone tracking instead of libthread_db.
++			;;
+   loongarch*-*-linux*)	srv_tgtobj="arch/loongarch.o linux-loongarch-low.o"
+ 			srv_tgtobj="${srv_tgtobj} ${srv_linux_obj}"
+ 			srv_tgtobj="$srv_tgtobj nat/loongarch-hw-point.o"
+--- a/gdbserver/Makefile.in
++++ b/gdbserver/Makefile.in
+@@ -191,6 +191,7 @@
+ 	$(srcdir)/linux-arm-low.cc \
+ 	$(srcdir)/linux-csky-low.cc \
+ 	$(srcdir)/linux-ia64-low.cc \
++	$(srcdir)/linux-linx-low.cc \
+ 	$(srcdir)/linux-loongarch-low.cc \
+ 	$(srcdir)/linux-low.cc \
+ 	$(srcdir)/linux-m68k-low.cc \
+--- a/gdbserver/linux-low.cc
++++ b/gdbserver/linux-low.cc
+@@ -518,7 +518,7 @@
+       int ret, status;
+ 
+       /* Get the pid of the new lwp.  */
+-      ptrace (PTRACE_GETEVENTMSG, event_thr->id.lwp (), (PTRACE_TYPE_ARG3) 0,
++      ptrace (PTRACE_GETEVENTMSG, (pid_t) event_thr->id.lwp (), (PTRACE_TYPE_ARG3) 0,
+ 	      &new_pid);
+ 
+       /* If we haven't already seen the new PID stop, wait for it now.  */
+@@ -754,7 +754,7 @@
+ 	 If a SIGSTOP is pending (in the kernel) on the leader when a non-leader
+ 	 execs, then that SIGSTOP disappears with the thread.  */
+       unsigned long execing_tid;
+-      if (ptrace (PTRACE_GETEVENTMSG, event_ptid.lwp (), (PTRACE_TYPE_ARG3) 0,
++      if (ptrace (PTRACE_GETEVENTMSG, (pid_t) event_ptid.lwp (), (PTRACE_TYPE_ARG3) 0,
+ 		  &execing_tid) != 0)
+ 	{
+ 	  /* If ptrace fails, fall back to using the leader.  */
+@@ -878,7 +878,7 @@
+   scoped_restore_current_thread restore_thread;
+   switch_to_thread (lwp->thread);
+ 
+-  if (ptrace (PTRACE_GETSIGINFO, current_thread->id.lwp (),
++  if (ptrace (PTRACE_GETSIGINFO, (pid_t) current_thread->id.lwp (),
+ 	      (PTRACE_TYPE_ARG3) 0, &siginfo) == 0)
+     {
+       if (siginfo.si_signo == SIGTRAP)
+@@ -2095,14 +2095,14 @@
+ 		   || WSTOPSIG (*wstat) == SIGFPE
+ 		   || WSTOPSIG (*wstat) == SIGBUS
+ 		   || WSTOPSIG (*wstat) == SIGSEGV)
+-		  && ptrace (PTRACE_GETSIGINFO, current_thread->id.lwp (),
++		  && ptrace (PTRACE_GETSIGINFO, (pid_t) current_thread->id.lwp (),
+ 			     (PTRACE_TYPE_ARG3) 0, &info) == 0
+ 		  /* Final check just to make sure we don't clobber
+ 		     the siginfo of non-kernel-sent signals.  */
+ 		  && (uintptr_t) info.si_addr == lwp->stop_pc)
+ 		{
+ 		  info.si_addr = (void *) (uintptr_t) status.tpoint_addr;
+-		  ptrace (PTRACE_SETSIGINFO, current_thread->id.lwp (),
++		  ptrace (PTRACE_SETSIGINFO, (pid_t) current_thread->id.lwp (),
+ 			  (PTRACE_TYPE_ARG3) 0, &info);
+ 		}
+ 
+@@ -2178,7 +2178,7 @@
+ 
+   lwp->pending_signals_to_report.emplace_back (WSTOPSIG (*wstat));
+ 
+-  ptrace (PTRACE_GETSIGINFO, thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
++  ptrace (PTRACE_GETSIGINFO, (pid_t) thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
+ 	  &lwp->pending_signals_to_report.back ().info);
+ }
+ 
+@@ -2196,7 +2196,7 @@
+ 
+       *wstat = W_STOPCODE (p_sig.signal);
+       if (p_sig.info.si_signo != 0)
+-	ptrace (PTRACE_SETSIGINFO, thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
++	ptrace (PTRACE_SETSIGINFO, (pid_t) thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
+ 		&p_sig.info);
+ 
+       lwp->pending_signals_to_report.pop_front ();
+@@ -3319,7 +3319,7 @@
+       threads_debug_printf ("Ignored signal %d for LWP %ld.",
+ 			    WSTOPSIG (w), current_thread->id.lwp ());
+ 
+-      if (ptrace (PTRACE_GETSIGINFO, current_thread->id.lwp (),
++      if (ptrace (PTRACE_GETSIGINFO, (pid_t) current_thread->id.lwp (),
+ 		  (PTRACE_TYPE_ARG3) 0, &info) == 0)
+ 	info_p = &info;
+       else
+@@ -4179,7 +4179,7 @@
+ 
+       signal = p_sig.signal;
+       if (p_sig.info.si_signo != 0)
+-	ptrace (PTRACE_SETSIGINFO, thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
++	ptrace (PTRACE_SETSIGINFO, (pid_t) thread->id.lwp (), (PTRACE_TYPE_ARG3) 0,
+ 		&p_sig.info);
+ 
+       lwp->pending_signals.pop_front ();
+@@ -4201,7 +4201,7 @@
+   else
+     ptrace_request = PTRACE_CONT;
+   ptrace (ptrace_request,
+-	  thread->id.lwp (),
++	  (pid_t) thread->id.lwp (),
+ 	  (PTRACE_TYPE_ARG3) 0,
+ 	  /* Coerce to a uintptr_t first to avoid potential gcc warning
+ 	     of coercing an 8 byte integer to a 4 byte pointer.  */
+@@ -4729,7 +4729,7 @@
+ 	 make sure to queue its siginfo.  */
+       if (WIFSTOPPED (lwp->last_status)
+ 	  && WSTOPSIG (lwp->last_status) == lwp->resume->sig
+-	  && ptrace (PTRACE_GETSIGINFO, thread->id.lwp (),
++	  && ptrace (PTRACE_GETSIGINFO, (pid_t) thread->id.lwp (),
+ 		     (PTRACE_TYPE_ARG3) 0, &info) == 0)
+ 	info_p = &info;
+       else
+--- a/gdb/configure.host
++++ b/gdb/configure.host
+@@ -151,6 +151,7 @@
+ powerpc*-*-linux*)	gdb_host=linux ;;
+ 
+ riscv*-*-freebsd*)	gdb_host=fbsd ;;
++linx*-*-linux*)		gdb_host=linux ;;
+ riscv*-*-linux*)	gdb_host=linux ;;
+ 
+ s390*-*-linux*)		gdb_host=linux ;;
+--- /dev/null
++++ b/gdbserver/linux-linx-low.cc
+@@ -0,0 +1,751 @@
++/* GNU/Linux/Linx64 specific low level interface, for the remote server
++   for GDB.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++
++   This file is part of GDB.
++
++   This program is free software; you can redistribute it and/or modify
++   it under the terms of the GNU General Public License as published by
++   the Free Software Foundation; either version 3 of the License, or
++   (at your option) any later version.
++
++   This program is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++   GNU General Public License for more details.
++
++   You should have received a copy of the GNU General Public License
++   along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
++
++#include "linux-low.h"
++#include "tdesc.h"
++#include "elf/common.h"
++
++#include <sys/ptrace.h>
++#include <sys/procfs.h>
++#include <sys/uio.h>
++#include <elf.h>
++#include <vector>
++
++/* Linx64 GDB register numbers (must match gdb/linx-tdep.c).  */
++enum
++{
++  LINX_ZERO_REGNUM = 0,
++  LINX_SP_REGNUM = 1,
++  LINX_A0_REGNUM = 2,
++  LINX_RA_REGNUM = 10,
++  LINX_PC_REGNUM = 24,
++  LINX_NUM_REGS = 25
++};
++
++/* Kernel block-state regset (arch/linx/include/uapi/asm/elf.h).  */
++#ifndef NT_LINX_BLOCKSTATE
++#define NT_LINX_BLOCKSTATE 0xb00
++#endif
++
++/* Block branch types, matching QEMU's target/linx/translate.c.  */
++enum
++{
++  LINX_BR_NONE = 0,
++  LINX_BR_FALL = 1,
++  LINX_BR_DIRECT = 2,
++  LINX_BR_COND = 3,
++  LINX_BR_CALL = 4,
++  LINX_BR_IND = 5,
++  LINX_BR_ICALL = 6,
++  LINX_BR_RET = 7
++};
++
++/* Linux target op definitions for the Linx64 architecture.  */
++
++class linx_target : public linux_process_target
++{
++public:
++
++  const regs_info *get_regs_info () override;
++
++  int breakpoint_kind_from_pc (CORE_ADDR *pcptr) override;
++
++  const gdb_byte *sw_breakpoint_from_kind (int kind, int *size) override;
++
++  bool supports_software_single_step () override;
++
++  bool supports_hardware_single_step () override;
++
++protected:
++
++  void low_arch_setup () override;
++
++  bool low_cannot_fetch_register (int regno) override;
++
++  bool low_cannot_store_register (int regno) override;
++
++  bool low_fetch_register (regcache *regcache, int regno) override;
++
++  bool low_supports_breakpoints () override;
++
++  CORE_ADDR low_get_pc (regcache *regcache) override;
++
++  void low_set_pc (regcache *regcache, CORE_ADDR newpc) override;
++
++  std::vector<CORE_ADDR> low_get_next_pcs (regcache *regcache) override;
++
++  bool low_breakpoint_at (CORE_ADDR pc) override;
++
++  void low_prepare_to_resume (lwp_info *lwp) override;
++};
++
++/* The singleton target ops object.  */
++
++static linx_target the_linx_target;
++
++static const char *const linx_register_names[LINX_NUM_REGS] = {
++  "zero", "sp",
++  "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
++  "ra",
++  "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8",
++  "x0", "x1", "x2", "x3",
++  "pc"
++};
++
++static const char *const linx_register_types[LINX_NUM_REGS] = {
++  "uint64", "data_ptr",
++  "uint64", "uint64", "uint64", "uint64",
++  "uint64", "uint64", "uint64", "uint64",
++  "code_ptr",
++  "uint64", "uint64", "uint64", "uint64", "uint64",
++  "uint64", "uint64", "uint64", "uint64",
++  "uint64", "uint64", "uint64", "uint64",
++  "code_ptr"
++};
++
++bool
++linx_target::low_cannot_fetch_register (int regno)
++{
++  gdb_assert_not_reached ("linux target op low_cannot_fetch_register "
++			  "is not implemented by the target");
++}
++
++bool
++linx_target::low_cannot_store_register (int regno)
++{
++  gdb_assert_not_reached ("linux target op low_cannot_store_register "
++			  "is not implemented by the target");
++}
++
++void
++linx_target::low_arch_setup ()
++{
++  static const char *expedite_regs[] = { "sp", "pc", NULL };
++
++  target_desc_up tdesc = allocate_target_description ();
++  set_tdesc_architecture (tdesc.get (), "linx64");
++
++  struct tdesc_feature *feature
++    = tdesc_create_feature (tdesc.get (), "org.gnu.gdb.linx.core");
++  for (int i = 0; i < LINX_NUM_REGS; i++)
++    tdesc_create_reg (feature, linx_register_names[i], i, 1, "general",
++		      64, linx_register_types[i]);
++
++  if (tdesc->expedite_regs.empty ())
++    {
++      init_target_desc (tdesc.get (), expedite_regs, GDB_OSABI_LINUX);
++      gdb_assert (!tdesc->expedite_regs.empty ());
++    }
++
++  current_process ()->tdesc = tdesc.release ();
++}
++
++/* Collect GPRs from REGCACHE into BUF.  */
++
++static void
++linx_fill_gregset (struct regcache *regcache, void *buf)
++{
++  elf_greg_t *regset = (elf_greg_t *) buf;
++
++  regset[LINX_ZERO_REGNUM] = 0;
++  for (int i = LINX_SP_REGNUM; i < LINX_NUM_REGS; i++)
++    collect_register (regcache, i, regset + i);
++}
++
++/* Supply GPRs from BUF into REGCACHE.  */
++
++static void
++linx_store_gregset (struct regcache *regcache, const void *buf)
++{
++  const elf_greg_t *regset = (const elf_greg_t *) buf;
++
++  supply_register_zeroed (regcache, LINX_ZERO_REGNUM);
++  for (int i = LINX_SP_REGNUM; i < LINX_NUM_REGS; i++)
++    supply_register (regcache, i, regset + i);
++}
++
++static struct regset_info linx_regsets[] = {
++  { PTRACE_GETREGSET, PTRACE_SETREGSET, NT_PRSTATUS,
++    sizeof (elf_gregset_t), GENERAL_REGS,
++    linx_fill_gregset, linx_store_gregset },
++  NULL_REGSET
++};
++
++static struct regsets_info linx_regsets_info =
++  {
++    linx_regsets, /* regsets */
++    0, /* num_regsets */
++    NULL, /* disabled_regsets */
++  };
++
++static struct regs_info linx_regs =
++  {
++    NULL, /* regset_bitmap */
++    NULL, /* usrregs */
++    &linx_regsets_info,
++  };
++
++const regs_info *
++linx_target::get_regs_info ()
++{
++  return &linx_regs;
++}
++
++bool
++linx_target::low_fetch_register (regcache *regcache, int regno)
++{
++  if (regno != LINX_ZERO_REGNUM)
++    return false;
++  supply_register_zeroed (regcache, regno);
++  return true;
++}
++
++bool
++linx_target::low_supports_breakpoints ()
++{
++  return true;
++}
++
++CORE_ADDR
++linx_target::low_get_pc (regcache *regcache)
++{
++  return linux_get_pc_64bit (regcache);
++}
++
++void
++linx_target::low_set_pc (regcache *regcache, CORE_ADDR newpc)
++{
++  linux_set_pc_64bit (regcache, newpc);
++}
++
++/* Linx software breakpoints: 16-bit c.ebreak for 16-bit instructions,
++   32-bit ebreak for wider instructions.  */
++
++static const gdb_byte linx_c_ebreak[] = { 0x2c, 0xc0 };
++static const gdb_byte linx_ebreak[] = { 0x2b, 0x10, 0x10, 0x00 };
++
++/* Return the instruction length in bytes from its first halfword.  */
++
++static int
++linx_insn_length (unsigned int hw)
++{
++  if ((hw & 0x1) == 0)
++    return ((hw & 0xf) == 0xe) ? 6 : 2;
++  return ((hw & 0xf) == 0xf) ? 8 : 4;
++}
++
++int
++linx_target::breakpoint_kind_from_pc (CORE_ADDR *pcptr)
++{
++  gdb_byte buf[2];
++
++  if (target_read_memory (*pcptr, buf, sizeof (buf)) == 0)
++    {
++      unsigned int hw = buf[0] | ((unsigned int) buf[1] << 8);
++      return linx_insn_length (hw) == 2 ? 2 : 4;
++    }
++  return 4;
++}
++
++const gdb_byte *
++linx_target::sw_breakpoint_from_kind (int kind, int *size)
++{
++  if (kind == 2)
++    {
++      *size = sizeof (linx_c_ebreak);
++      return linx_c_ebreak;
++    }
++  *size = sizeof (linx_ebreak);
++  return linx_ebreak;
++}
++
++bool
++linx_target::low_breakpoint_at (CORE_ADDR pc)
++{
++  gdb_byte buf[4];
++
++  if (target_read_memory (pc, buf, 2) == 0
++      && buf[0] == linx_c_ebreak[0] && buf[1] == linx_c_ebreak[1])
++    return true;
++  if (target_read_memory (pc, buf, 4) == 0
++      && memcmp (buf, linx_ebreak, sizeof (linx_ebreak)) == 0)
++    return true;
++  return false;
++}
++
++/* Software single-step support.  The Linx kernel does not implement
++   PTRACE_SINGLESTEP; gdbserver plants internal breakpoints at the possible
++   next PCs instead.  */
++
++bool
++linx_target::supports_software_single_step ()
++{
++  return true;
++}
++
++bool
++linx_target::supports_hardware_single_step ()
++{
++  return false;
++}
++
++/* Little-endian instruction fetch.  */
++
++static bool
++linx_read_insn (CORE_ADDR pc, uint64_t *word, int *len)
++{
++  gdb_byte buf[8] = { 0 };
++  gdb_byte hbuf[2];
++
++  if (target_read_memory (pc, hbuf, sizeof (hbuf)) != 0)
++    return false;
++
++  unsigned int hw = hbuf[0] | ((unsigned int) hbuf[1] << 8);
++  int n = linx_insn_length (hw);
++
++  if (target_read_memory (pc, buf, n) != 0)
++    return false;
++
++  uint64_t v = 0;
++  for (int i = 0; i < n; i++)
++    v |= ((uint64_t) buf[i]) << (8 * i);
++
++  *word = v;
++  *len = n;
++  return true;
++}
++
++static int64_t
++linx_sign_extend (uint64_t v, int bits)
++{
++  uint64_t sign = UINT64_C (1) << (bits - 1);
++  return (int64_t) ((v ^ sign) - sign);
++}
++
++static CORE_ADDR
++linx_pcrel_target (CORE_ADDR pc, int64_t simm_hw)
++{
++  return (CORE_ADDR) ((int64_t) pc + (simm_hw << 1));
++}
++
++/* Decode a block header instruction.  Returns true and fills BR_TYPE and
++   TARGET if WORD is a block-start marker.  */
++
++static bool
++linx_decode_header (uint64_t word, int len, CORE_ADDR pc, int *br_type,
++		    CORE_ADDR *target)
++{
++  *br_type = LINX_BR_NONE;
++  *target = 0;
++
++  if (len == 2)
++    {
++      uint16_t hw = (uint16_t) word;
++
++      if ((hw & 0x000f) == 0x0002 || (hw & 0x000f) == 0x0004)
++	{
++	  int64_t simm = linx_sign_extend ((hw >> 4) & 0xfff, 12);
++	  *br_type = ((hw & 0x000f) == 0x0002)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((hw & 0xc7ff) == 0x0000)
++	{
++	  int br = (hw >> 11) & 0x7;
++	  if (br != 0)
++	    {
++	      *br_type = br;
++	      return true;
++	    }
++	  /* 0x0000 is c.bstop, handled separately.  */
++	  return false;
++	}
++      if ((hw & 0xc7ff) == 0x0080)
++	{
++	  int br = (hw >> 11) & 0x7;
++	  if (br != 0)
++	    {
++	      *br_type = br;
++	      return true;
++	    }
++	}
++      if (hw == 0x0840) /* c.bstart.sys fall */
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  if (len == 4)
++    {
++      uint32_t insn = (uint32_t) word;
++
++      if ((insn & 0x7f) == 0x11 || (insn & 0x7f) == 0x21)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 7), 25);
++	  *br_type = ((insn & 0x7f) == 0x11)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if (insn == 0x00001001 || insn == 0x00005001 || insn == 0x00007001)
++	{
++	  *br_type = (insn == 0x00001001) ? LINX_BR_FALL
++		     : (insn == 0x00005001) ? LINX_BR_IND : LINX_BR_RET;
++	  return true;
++	}
++      if ((insn & 0x7fff) == 0x00002001 || (insn & 0x7fff) == 0x00003001)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 15), 17);
++	  *br_type = ((insn & 0x7fff) == 0x00002001)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if (insn == 0x00001101 || insn == 0x00005101 || insn == 0x00007101)
++	{
++	  *br_type = (insn == 0x00001101) ? LINX_BR_FALL
++		     : (insn == 0x00005101) ? LINX_BR_IND : LINX_BR_RET;
++	  return true;
++	}
++      if ((insn & 0x7fff) == 0x00002101 || (insn & 0x7fff) == 0x00003101)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 15), 17);
++	  *br_type = ((insn & 0x7fff) == 0x00002101)
++		     ? LINX_BR_DIRECT : LINX_BR_COND;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0xf83f000f) == 0x50160002)
++	{
++	  int64_t simm = linx_sign_extend ((uint64_t) (insn >> 4) & 0xfff, 12);
++	  *br_type = LINX_BR_CALL;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0xf83fffff) == 0x50166001)
++	{
++	  *br_type = LINX_BR_ICALL;
++	  return true;
++	}
++      if (insn == 0x00001081) /* bstart.sys fall */
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  if (len == 6)
++    {
++      uint64_t insn = word;
++
++      if ((insn & 0xf83f0000007fULL) == 0x501600000011ULL)
++	{
++	  int64_t simm = linx_sign_extend ((insn >> 7) & 0x1ffffff, 25);
++	  *br_type = LINX_BR_CALL;
++	  *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0x00007fff000fULL) == 0x00001001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00002001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00003001000eULL
++	  || (insn & 0x00007fff000fULL) == 0x00004001000eULL)
++	{
++	  uint64_t raw = ((insn >> 31) & 0x1ffffULL)
++			 | (((insn >> 4) & 0xfffULL) << 17);
++	  int64_t simm = linx_sign_extend (raw, 29);
++	  uint64_t m = insn & 0x00007fff000fULL;
++
++	  *br_type = (m == 0x00001001000eULL) ? LINX_BR_FALL
++		     : (m == 0x00002001000eULL) ? LINX_BR_DIRECT
++		     : (m == 0x00003001000eULL) ? LINX_BR_COND : LINX_BR_CALL;
++	  if (*br_type == LINX_BR_DIRECT || *br_type == LINX_BR_COND
++	      || *br_type == LINX_BR_CALL)
++	    *target = linx_pcrel_target (pc, simm);
++	  return true;
++	}
++      if ((insn & 0x00007fff000fULL) == 0x00001081000eULL)
++	{
++	  *br_type = LINX_BR_FALL;
++	  return true;
++	}
++      return false;
++    }
++
++  return false;
++}
++
++static bool
++linx_is_bstop (uint64_t word, int len)
++{
++  if (len == 2)
++    return (uint16_t) word == 0x0000;
++  if (len == 4)
++    return (uint32_t) word == 0x00000001;
++  return false;
++}
++
++static bool
++linx_is_block_boundary (CORE_ADDR pc)
++{
++  uint64_t word;
++  int len;
++  int br;
++  CORE_ADDR target;
++
++  if (!linx_read_insn (pc, &word, &len))
++    return false;
++  if (linx_is_bstop (word, len))
++    return true;
++  return linx_decode_header (word, len, pc, &br, &target);
++}
++
++/* Fetch the current block header PC from the kernel's block-state regset.  */
++
++static bool
++linx_get_block_bpc (CORE_ADDR *bpc)
++{
++  unsigned long state[4];
++  struct iovec iov;
++
++  iov.iov_base = state;
++  iov.iov_len = sizeof (state);
++
++  if (ptrace (PTRACE_GETREGSET, (pid_t) current_thread->id.lwp (),
++	      (PTRACE_TYPE_ARG3) (long) NT_LINX_BLOCKSTATE, &iov) != 0)
++    return false;
++  if (iov.iov_len < sizeof (unsigned long))
++    return false;
++
++  *bpc = state[0];
++  return true;
++}
++
++/* Scan the block starting at BPC for the last SETC.TGT / C.SETC.TGT and
++   return the source register number, or -1 if none was found.  */
++
++static int
++linx_scan_setc_tgt (CORE_ADDR bpc, CORE_ADDR limit)
++{
++  CORE_ADDR pc = bpc;
++  int reg = -1;
++
++  while (pc < limit)
++    {
++      uint64_t word;
++      int len;
++
++      if (!linx_read_insn (pc, &word, &len))
++	break;
++
++      if (len == 2 && (word & 0xf83f) == 0x001c)
++	reg = (word >> 6) & 0x1f;
++      else if (len == 4 && (word & 0xfff07fff) == 0x0000403b)
++	reg = (word >> 15) & 0x1f;
++
++      pc += len;
++      if (pc > bpc && linx_is_block_boundary (pc))
++	break;
++    }
++
++  return reg;
++}
++
++static bool
++linx_read_reg (regcache *regcache, int regno, CORE_ADDR *value)
++{
++  if (regno < 0 || regno >= LINX_NUM_REGS)
++    return false;
++  ULONGEST v;
++  collect_register (regcache, regno, &v);
++  *value = v;
++  return true;
++}
++
++std::vector<CORE_ADDR>
++linx_target::low_get_next_pcs (regcache *regcache)
++{
++  std::vector<CORE_ADDR> next_pcs;
++  CORE_ADDR pc = low_get_pc (regcache);
++  uint64_t word;
++  int len;
++  int br = LINX_BR_NONE;
++  CORE_ADDR target = 0;
++  bool pc_is_header = false;
++
++  if (!linx_read_insn (pc, &word, &len))
++    {
++      next_pcs.push_back (pc + 2);
++      return next_pcs;
++    }
++
++  pc_is_header = linx_decode_header (word, len, pc, &br, &target);
++  CORE_ADDR next = pc + len;
++  bool block_ends = linx_is_bstop (word, len)
++		    || linx_is_block_boundary (next);
++
++  if (!block_ends)
++    {
++      next_pcs.push_back (next);
++      return next_pcs;
++    }
++
++  /* The block ends at this instruction (or at the following boundary).
++     Resolve the branch associated with the current block header.  */
++  CORE_ADDR hpc = pc_is_header ? pc : 0;
++  int hbr = br;
++  CORE_ADDR htarget = target;
++
++  if (!pc_is_header)
++    {
++      CORE_ADDR bpc;
++      if (linx_get_block_bpc (&bpc) && bpc != 0 && bpc < next)
++	{
++	  uint64_t hword;
++	  int hlen;
++	  int dbr;
++	  CORE_ADDR dtgt;
++
++	  if (linx_read_insn (bpc, &hword, &hlen)
++	      && linx_decode_header (hword, hlen, bpc, &dbr, &dtgt))
++	    {
++	      hpc = bpc;
++	      hbr = dbr;
++	      htarget = dtgt;
++	    }
++	}
++      if (hbr == LINX_BR_NONE)
++	{
++	  /* Unknown block metadata: fall through conservatively.  */
++	  next_pcs.push_back (next);
++	  return next_pcs;
++	}
++    }
++
++  int tgt_reg = -1;
++  if (hpc != 0)
++    tgt_reg = linx_scan_setc_tgt (hpc, next);
++
++  auto add_target = [&] (bool use_reg)
++    {
++      CORE_ADDR t = 0;
++      if (use_reg && tgt_reg >= 0 && linx_read_reg (regcache, tgt_reg, &t))
++	next_pcs.push_back (t);
++      else if (htarget != 0)
++	next_pcs.push_back (htarget);
++      else
++	next_pcs.push_back (next);
++    };
++
++  switch (hbr & 0x7)
++    {
++    case LINX_BR_FALL:
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_DIRECT:
++      add_target (tgt_reg >= 0);
++      break;
++    case LINX_BR_COND:
++      next_pcs.push_back (next);
++      add_target (tgt_reg >= 0);
++      break;
++    case LINX_BR_CALL:
++      add_target (false);
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_IND:
++      add_target (true);
++      break;
++    case LINX_BR_ICALL:
++      add_target (true);
++      next_pcs.push_back (next);
++      break;
++    case LINX_BR_RET:
++      if (tgt_reg >= 0)
++	add_target (true);
++      else
++	{
++	  CORE_ADDR ra;
++	  if (linx_read_reg (regcache, LINX_RA_REGNUM, &ra))
++	    next_pcs.push_back (ra);
++	  else
++	    next_pcs.push_back (next);
++	}
++      break;
++    default:
++      next_pcs.push_back (next);
++      break;
++    }
++
++  if (next_pcs.empty ())
++    next_pcs.push_back (next);
++  return next_pcs;
++}
++
++/* The linux target ops object.  */
++
++/* Linx resumes a breakpoint trap at the block header stored in BPC (see
++   QEMU's linx_acr_enter).  When gdbserver resumes at PC that is itself a
++   block header (e.g. after single-stepping over a breakpoint at the
++   preceding block header), update BPC to match so the CPU enters the new
++   block instead of re-executing the old one.  */
++
++void
++linx_target::low_prepare_to_resume (lwp_info *lwp)
++{
++  CORE_ADDR pc = lwp->stop_pc;
++  uint64_t word;
++  int len;
++  int br;
++  CORE_ADDR target;
++  unsigned long state[4];
++  struct iovec iov;
++
++  if (pc == 0)
++    return;
++  if (!linx_read_insn (pc, &word, &len)
++      || !linx_decode_header (word, len, pc, &br, &target))
++    return;
++
++  pid_t pid = (pid_t) lwp->thread->id.lwp ();
++  iov.iov_base = state;
++  iov.iov_len = sizeof (state);
++  if (ptrace (PTRACE_GETREGSET, pid,
++	      (PTRACE_TYPE_ARG3) (long) NT_LINX_BLOCKSTATE, &iov) != 0)
++    return;
++  if (iov.iov_len < sizeof (state) || state[0] == (unsigned long) pc)
++    return;
++
++  state[0] = (unsigned long) pc;
++  iov.iov_base = state;
++  iov.iov_len = sizeof (state);
++  ptrace (PTRACE_SETREGSET, pid,
++	  (PTRACE_TYPE_ARG3) (long) NT_LINX_BLOCKSTATE, &iov);
++}
++
++linux_process_target *the_linux_target = &the_linx_target;
++
++void
++initialize_low_arch (void)
++{
++  initialize_regsets_info (&linx_regsets_info);
++}

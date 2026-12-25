@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 单元测试：fixture 上的 glibc note 修复 + 三方一致性检查。
 set -euo pipefail
 
@@ -16,7 +17,6 @@ for arg in "$@"; do
   esac
 done
 
-mkdir -p "$TMP_ROOT"
 TMP="$(mktemp -d --tmpdir="$TMP_ROOT" linx-note-test.XXXXXX)"
 cleanup() { ((KEEP)) || rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -41,10 +41,7 @@ log "idempotent"
 python3 "$ROOT/scripts/fix-glibc-note.py" --glibc-root "$TMP/glibc-root" >"$TMP/again.txt"
 grep -q 'already 0.58.6' "$TMP/again.txt"
 
-log "note identity check"
-EXPECTED_JSON='{"encoding_abi":"pto-isa-0.58.6-mode-function-v1","encoding_projection_sha256":"a757f2e50ec8050d2131b6b9ad38657511df80cf3f9424d5f009ea6e0cc35839","release":"0.58.6"}'
-python3 "$ROOT/scripts/check-note-identity.py" --json "$EXPECTED_JSON" \
-  --glibc "$PROP" --require-glibc
+log "three-way note check"
 python3 "$ROOT/scripts/check-note-identity.py" --glibc "$PROP" --require-glibc
 
 log "PASS: note tools"

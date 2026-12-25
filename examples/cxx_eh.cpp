@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+// SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 // C++ 异常 / RAII / RTTI 冒烟示例：验证 libstdc++ 与 DWARF unwind 链路。
 #include <cstdio>
 #include <stdexcept>

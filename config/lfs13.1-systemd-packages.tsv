@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+package	version	tarball	status	note
+acl	2.4.0	acl-2.4.0.tar.xz	installed	基础 LFS 13.1-systemd 包
+attr	2.6.0	attr-2.6.0.tar.gz	installed	基础 LFS 13.1-systemd 包
+autoconf	2.73	autoconf-2.73.tar.xz	blocked	Perl 脚本，依赖目标 Perl 运行时
+automake	1.18.1	automake-1.18.1.tar.xz	blocked	Perl 脚本，依赖目标 Perl 运行时
+bash	5.3	bash-5.3.tar.gz	installed	基础 LFS 13.1-systemd 包
+bc	7.0.3	bc-7.0.3.tar.xz	installed	LFS 扩展生态包
+binutils	2.47	binutils-2.47.tar.xz	installed	基础 LFS 13.1-systemd 包
+bison	3.8.2	bison-3.8.2.tar.xz	installed	LFS 扩展生态包
+bzip2	1.0.8	bzip2-1.0.8.tar.gz	installed	LFS 扩展生态包
+coreutils	9.11	coreutils-9.11.tar.xz	installed	基础 LFS 13.1-systemd 包
+dbus	1.16.2	dbus-1.16.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+dejagnu	1.6.3	dejagnu-1.6.3.tar.gz	not-applicable	可选 GNU 测试框架，非运行时组件
+diffutils	3.12	diffutils-3.12.tar.xz	installed	基础 LFS 13.1-systemd 包
+e2fsprogs	1.47.4	e2fsprogs-1.47.4.tar.gz	installed	LFS 扩展生态包
+elfutils	0.195	elfutils-0.195.tar.bz2	missing	未构建；可选 ELF/DWARF 调试工具（依赖 zlib/bzip2/xz/zstd）
+expat	2.8.3	expat-2.8.3.tar.xz	installed	基础 LFS 13.1-systemd 包
+expect	5.45.4	expect5.45.4.tar.gz	not-applicable	可选测试工具链（dejagnu 依赖），非运行时组件
+file	5.48	file-5.48.tar.gz	installed	基础 LFS 13.1-systemd 包
+findutils	4.11.0	findutils-4.11.0.tar.xz	installed	基础 LFS 13.1-systemd 包
+flex	2.6.4	flex-2.6.4.tar.gz	installed	LFS 扩展生态包
+flit_core	4.0.2	flit_core-4.0.2.tar.gz	blocked	Python 打包引导，依赖 Python 解释器
+gawk	5.4.1	gawk-5.4.1.tar.xz	installed	基础 LFS 13.1-systemd 包
+gcc	16.2.0	gcc-16.2.0.tar.xz	installed	基础 LFS 13.1-systemd 包
+gdbm	1.26	gdbm-1.26.tar.gz	installed	LFS 扩展生态包
+gettext	1.0	gettext-1.0.tar.xz	missing	未构建；i18n 工具与运行时（后续补齐）
+glibc	2.44	glibc-2.44.tar.xz	installed	基础 LFS 13.1-systemd 包
+gmp	6.3.0	gmp-6.3.0.tar.xz	installed	基础 LFS 13.1-systemd 包
+gperf	3.3	gperf-3.3.tar.gz	installed	基础 LFS 13.1-systemd 包
+grep	3.12	grep-3.12.tar.xz	installed	基础 LFS 13.1-systemd 包
+groff	1.24.1	groff-1.24.1.tar.gz	not-applicable	文档工具链，非运行时必需
+grub	2.14	grub-2.14.tar.xz	not-applicable	无 Linx GRUB 平台支持；主流四架构 L4 由宿主机从 grub-2.14 纯源码构建独立 EFI 引导镜像
+gzip	1.14	gzip-1.14.tar.xz	installed	基础 LFS 13.1-systemd 包
+iana-etc	20260805	iana-etc-20260805.tar.gz	installed	LFS 扩展生态包
+inetutils	2.8	inetutils-2.8.tar.gz	installed	基础 LFS 13.1-systemd 包
+iproute2	7.1.0	iproute2-7.1.0.tar.xz	installed	基础 LFS 13.1-systemd 包
+jinja2	3.1.6	jinja2-3.1.6.tar.gz	blocked	Python 包，依赖 Python 解释器
+kbd	2.10.0	kbd-2.10.0.tar.xz	not-applicable	当前内核禁用 VT，仅串口控制台
+kmod	34.2	kmod-34.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+less	704	less-704.tar.gz	installed	LFS 扩展生态包
+lfs-bootscripts	20250827	lfs-bootscripts-20250827.tar.xz	not-applicable	systemd 基础系统使用 systemd unit，不使用 LFS SysV bootscripts
+libcap	2.78	libcap-2.78.tar.xz	installed	基础 LFS 13.1-systemd 包
+libffi	3.8.0	libffi-3.8.0.tar.gz	blocked	libffi 3.8.0 上游拒绝 linx64（无 Linx FFI 后端；源码已登记）
+libpipeline	1.5.8	libpipeline-1.5.8.tar.gz	missing	未构建；man-db 依赖（man-db 未启用）
+libtool	2.6.2	libtool-2.6.2.tar.xz	blocked	Perl 脚本，依赖目标 Perl 运行时
+libxcrypt	4.5.2	libxcrypt-4.5.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+linux	7.1.8	linux-7.1.8.tar.xz	not-applicable	linx64 使用 linux-6.18.8-linx；linux-7.1.8 由主流四架构使用
+lz4	1.10.0	lz4-1.10.0.tar.gz	installed	LFS 扩展生态包
+m4	1.4.21	m4-1.4.21.tar.xz	installed	基础 LFS 13.1-systemd 包
+make	4.4.1	make-4.4.1.tar.gz	installed	基础 LFS 13.1-systemd 包
+man-db	2.13.1	man-db-2.13.1.tar.xz	not-applicable	为控制镜像体积裁剪 man 文档
+man-pages	6.18	man-pages-6.18.tar.xz	not-applicable	为控制镜像体积裁剪 man 文档
+markupsafe	3.0.3	markupsafe-3.0.3.tar.gz	blocked	Python 包，依赖 Python 解释器
+meson	1.12.0	meson-1.12.0.tar.gz	blocked	Python 构建工具，依赖 Python 解释器
+mpc	1.4.1	mpc-1.4.1.tar.xz	installed	基础 LFS 13.1-systemd 包
+mpdecimal	4.0.1	mpdecimal-4.0.1.tar.gz	installed	LFS 扩展生态包
+mpfr	4.2.2	mpfr-4.2.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+ncurses	6.6	ncurses-6.6.tar.gz	installed	基础 LFS 13.1-systemd 包
+ninja	1.13.2	ninja-1.13.2.tar.gz	missing	未构建；C++ 构建工具（可选）
+openssl	4.0.1	openssl-4.0.1.tar.gz	installed	基础 LFS 13.1-systemd 包
+packaging	26.3	packaging-26.3.tar.gz	blocked	Python 包，依赖 Python 解释器
+patch	2.8	patch-2.8.tar.xz	installed	基础 LFS 13.1-systemd 包
+pcre2	10.47	pcre2-10.47.tar.bz2	installed	基础 LFS 13.1-systemd 包
+perl	5.44.0	perl-5.44.0.tar.xz	blocked	交叉构建需同版本宿主 perl 5.44.0 + Linx config.sh；源码已登记
+pkgconf	3.0.5	pkgconf-3.0.5.tar.xz	installed	LFS 扩展生态包
+procps-ng	4.0.7	procps-ng-4.0.7.tar.xz	installed	基础 LFS 13.1-systemd 包
+psmisc	23.7	psmisc-23.7.tar.xz	installed	基础 LFS 13.1-systemd 包
+python	3.14.7	Python-3.14.7.tar.xz	blocked	交叉构建需宿主机提供同主次版本构建解释器（--with-build-python=3.14）；源码已登记
+readline	8.3	readline-8.3.tar.gz	installed	LFS 扩展生态包
+sed	4.10	sed-4.10.tar.xz	installed	基础 LFS 13.1-systemd 包
+setuptools	84.0.0	setuptools-84.0.0.tar.gz	blocked	Python 包，依赖 Python 解释器
+shadow	4.20.2	shadow-4.20.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+sqlite	3.53.4	sqlite-autoconf-3530400.tar.gz	installed	LFS 扩展生态包
+sysklogd	2.7.2	sysklogd-2.7.2.tar.gz	not-applicable	systemd-journald 替代 sysklogd
+systemd	261.2	systemd-261.2.tar.gz	installed	基础 LFS 13.1-systemd 包
+systemd-man-pages	261.2	systemd-man-pages-261.2.tar.xz	not-applicable	为控制镜像体积裁剪 man 文档
+sysvinit	3.14	sysvinit-3.14.tar.xz	not-applicable	systemd 替代 SysV init
+tar	1.35	tar-1.35.tar.xz	installed	基础 LFS 13.1-systemd 包
+tcl	8.6.18	tcl8.6.18-src.tar.gz	not-applicable	可选测试工具链（expect 依赖），非运行时组件
+texinfo	7.3	texinfo-7.3.tar.xz	not-applicable	文档工具链，非运行时必需
+tzdata	2026c	tzdata2026c.tar.gz	installed	LFS 扩展生态包
+udev-lfs	20230818	udev-lfs-20230818.tar.xz	not-applicable	systemd 自带 udev，不使用 udev-lfs 辅助包
+util-linux	2.42.2	util-linux-2.42.2.tar.xz	installed	基础 LFS 13.1-systemd 包
+vim	9.2.1025	vim-9.2.1025.tar.gz	installed	基础 LFS 13.1-systemd 包
+wheel	0.48.0	wheel-0.48.0.tar.gz	blocked	Python 包，依赖 Python 解释器
+xz	5.8.3	xz-5.8.3.tar.xz	installed	基础 LFS 13.1-systemd 包
+zlib	1.3.2	zlib-1.3.2.tar.gz	installed	基础 LFS 13.1-systemd 包
+zstd	1.5.7	zstd-1.5.7.tar.gz	installed	LFS 扩展生态包

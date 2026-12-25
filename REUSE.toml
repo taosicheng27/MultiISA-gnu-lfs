@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# FSFE REUSE v3.2 / v3.3 machine-readable copyright & license configuration.
+# Note: `reuse` evaluates `[[annotations]]` from bottom to top (latest match wins).
+# The root `**` entry with `precedence = "closest"` prefers inline file headers
+# while providing an authoritative fallback when `binaryornot` misclassifies
+# multi-byte UTF-8 Chinese Markdown/script files as binary.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = [
+    "VERSION",
+    "LICENSE",
+    "NOTICE",
+    "CITATION.cff",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 taosicheng and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = ["config/isa/linxisa-v0.58.json"]
+precedence = "override"
+SPDX-FileCopyrightText = "LinxISA Project"
+SPDX-License-Identifier = "LicenseRef-LinxISA-Specification"
+
+[[annotations]]
+path = ["config/kernel/config-linx-fixed"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = ["tests/fixtures/glibc-root/sysdeps/linx/dl-prop.h"]
+precedence = "override"
+SPDX-FileCopyrightText = "1995-2026 Free Software Foundation, Inc. and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
+path = ["tests/fixtures/myrelf/myrelf.c"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "1991-2026 Free Software Foundation, Inc.",
+    "2008 The Android Open Source Project",
+    "2026 MultiISA-gnu-lfs Contributors",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["patches/bootstrap/llvm/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = ["patches/bootstrap/musl/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = [
+    "patches/common/gcc/*.patch",
+    "patches/targets/linx64/gcc/*.patch",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later WITH GCC-exception-3.1"
+
+[[annotations]]
+path = [
+    "patches/targets/linx64/binutils/*.patch",
+    "patches/targets/linx64/gdb/*.patch",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = [
+    "patches/common/glibc/*.patch",
+    "patches/targets/linx64/glibc/*.patch",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "1991-2026 Free Software Foundation, Inc. and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
+path = [
+    "patches/common/systemd/*.patch",
+    "patches/targets/linx64/systemd/*.patch",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 systemd Contributors and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
+path = ["patches/targets/linx64/kernel/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = ["patches/targets/linx64/qemu/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = ["patches/targets/linx64/qemu/0006-linx-gdbstub.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Free Software Foundation, Inc. and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later AND FSFAP"
+
+[[annotations]]
+path = ["patches/targets/linx64/libcap/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "BSD-3-Clause OR GPL-2.0-only"

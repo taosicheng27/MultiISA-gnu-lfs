@@ -1,10 +1,12 @@
 ---
 name: Bug report
-about: 报告引导、工具链编译或 QEMU 运行时问题
+about: 报告五架构引导、工具链编译、GDB 调试或 QEMU / L4 磁盘启动问题
 title: "[Bug] "
 labels: bug
 assignees: ""
 ---
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 
 ## 现象描述
 
@@ -18,10 +20,11 @@ assignees: ""
 
 ## 环境信息
 
-- 版本/标签：`V0.7.0` 或 commit hash
+- 版本/标签：`V1.0.0` 或 commit hash
+- 目标架构（`TARGET`）：`linx64` / `x86_64` / `aarch64` / `riscv64` / `loongarch64`
 - 宿主机系统与内核版本：
 - `JOBS` / 内存容量：
-- 涉及阶段（`bootstrap` / `binutils` / `gcc` / `glibc` / `lfs` / `kernel` / `qemu`）：
+- 涉及阶段（`bootstrap` / `binutils` / `gcc` / `glibc` / `gdb` / `lfs` / `kernel` / `qemu` / `diskboot`）：
 
 ## 日志与静态检查
 

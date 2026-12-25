@@ -1,39 +1,95 @@
-# SPDX-License-Identifier: BSD-3-Clause
 # shellcheck shell=bash
-# 通用环境；source 本文件后使用。
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 通用构建与测试环境（五指令集多目标感知）；source 本文件后使用。
+#
+# 默认目标 linx64；可用 LFS_TARGET_NAME 选择目标
+# （linx64 / x86_64 / aarch64 / riscv64 / loongarch64），从
+# config/targets/<target>/target.env 读取目标变量并导出统一规范路径。
 set -euo pipefail
 
 GNU_LFS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../config/versions.env
 source "$GNU_LFS_ROOT/config/versions.env"
 
+LFS_TARGET_NAME="${LFS_TARGET_NAME:-linx64}"
+export LFS_TARGET_NAME
+_TARGET_ENV="$GNU_LFS_ROOT/config/targets/$LFS_TARGET_NAME/target.env"
+if [[ ! -f "$_TARGET_ENV" ]]; then
+  echo "ERROR: unknown LFS target '$LFS_TARGET_NAME' (missing $_TARGET_ENV)" >&2
+  echo "       available: $(cd "$GNU_LFS_ROOT/config/targets" 2>/dev/null && ls -d -- */ | tr -d '/' | tr '\n' ' ')" >&2
+  exit 1
+fi
+# shellcheck source=../config/targets/linx64/target.env
+source "$_TARGET_ENV"
+unset _TARGET_ENV
+
+export TARGET_NAME TARGET_ARCH_LABEL TARGET_TRIPLET TARGET_BUILD_TRIPLET
+export TARGET_KERNEL_ARCH TARGET_KERNEL_ROOT TARGET_MIN_KERNEL
+export TARGET_KERNEL_VERSION TARGET_KERNEL_CONFIG TARGET_KERNEL_ARTIFACT
+export TARGET_KERNEL_BOOT_IMAGE TARGET_IMAGE_FILE TARGET_MESON_CPU_FAMILY
+export TARGET_DYNAMIC_LOADER TARGET_DYNAMIC_LOADER_PATH TARGET_ELF_MACHINE
+export TARGET_LIBDIR TARGET_SLIBDIR TARGET_RTLDDIR TARGET_LIBC_SO_PATH
+export TARGET_QEMU_USER TARGET_QEMU_SYSTEM TARGET_QEMU_USER_STATIC
+export TARGET_HAS_LINX_OVERLAY TARGET_CONFIG_SUB_REF TARGET_GCC_PATCH_MARKER
+export TARGET_PATCH_DIR TARGET_LEGACY_LAYOUT TARGET_CONFORMANCE
+export TARGET_OS_NAME TARGET_OS_ID
+export TARGET_ROOT TARGET_HOST_BUILD_ROOT TARGET_OUT_ROOT TARGET_SRC_ROOT TARGET_IMAGES_ROOT
+
+resolve_cmd() {
+  local c="$1"
+  if [[ "$c" == */* ]]; then
+    printf '%s\n' "$c"
+  elif [[ -x "$BASELINE/qemu/bin/$c" ]]; then
+    printf '%s\n' "$BASELINE/qemu/bin/$c"
+  elif [[ -x "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c" ]]; then
+    printf '%s\n' "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c"
+  elif command -v "$c" >/dev/null 2>&1; then
+    command -v "$c"
+  else
+    printf '%s\n' "$c"
+  fi
+}
+
+QEMU_USER="$(resolve_cmd "$TARGET_QEMU_USER")"
+QEMU_SYSTEM="$(resolve_cmd "$TARGET_QEMU_SYSTEM")"
+TARGET_QEMU_USER_STATIC="$(resolve_cmd "$TARGET_QEMU_USER_STATIC")"
+export QEMU_USER QEMU_SYSTEM TARGET_QEMU_USER_STATIC
+export TARGET_QEMU_USER="$QEMU_USER" TARGET_QEMU_SYSTEM="$QEMU_SYSTEM"
+
+export LFS="$TARGET_ROOT/lfs"
+export LFS_SRC="$TARGET_ROOT/src"
+export LFS_BUILD="$TARGET_ROOT/lfs-build"
+export LFS_STAMPS="$TARGET_ROOT/lfs-stamps"
+export LFS_TGT="$TARGET_TRIPLET"
+export LFS_LOGS_DIR="$LOGS_ROOT/targets/$LFS_TARGET_NAME/lfs"
+export TEST_LOGS_DIR="$LOGS_ROOT/targets/$LFS_TARGET_NAME/tests"
+export TARGET_STAGES_FILE="$GNU_LFS_ROOT/config/targets/$LFS_TARGET_NAME/lfs-stages.tsv"
+
 export LC_ALL=C
 export LANG=C
 export PYTHONDONTWRITEBYTECODE=1
-# 隔离宿主机交叉编译与头文件/库搜索环境变量，防止污染 OpenSSL Configure / Kbuild / pkg-config。
 unset CROSS_COMPILE ARCH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR \
   CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}" # 2026-01-01
 export PATH="$LLVM_BIN:$PATH"
-# R3：编译并发使用 JOBS（默认自适应宿主核心数；MAX_JOBS 可设上限）。
 export MAKEFLAGS="-j$JOBS"
-# R1 落地约束：系统 /tmp 是 tmpfs；把一切临时文件钉在 $WORKSPACE/tmp。
 export TMPDIR="$TMP_ROOT"
 export TMP="$TMP_ROOT"
 export TEMP="$TMP_ROOT"
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}"
 
 export LOGS_ROOT
-mkdir -p "$GNU_LFS_ROOT/manifest" "$LOGS_ROOT" "$TMP_ROOT"
+mkdir -p "$GNU_LFS_ROOT/build" "$GNU_LFS_ROOT/out" \
+  "$LOGS_ROOT" "$TEST_LOGS_DIR" "$LFS_LOGS_DIR" "$TMP_ROOT"
 
-# 异地工作区自动重定位：当工作区路径变化时自动同步预构建工具链 specs 与元数据。
-if [[ -d "$GNU_LFS_ROOT/build/lfs" && -f "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" ]] && \
+if [[ -d "$GNU_LFS_ROOT/build/targets" && -f "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" ]] && \
    [[ "$(cat "$GNU_LFS_ROOT/build/.relocated-workspace" 2>/dev/null || true)" != "$WORKSPACE" ]]; then
   RELOCATE_QUIET=1 bash "$GNU_LFS_ROOT/scripts/relocate-workspace.sh" --quiet
 fi
 
-# 策略护栏：临时目录根必须是 $WORKSPACE/tmp，且 TMPDIR 只能在其下。
 if [[ "$TMP_ROOT" != "$WORKSPACE/tmp" ]]; then
-  echo "ERROR: TMP_ROOT=$TMP_ROOT，必须是 \$WORKSPACE/tmp" >&2; exit 1
+  echo "ERROR: TMP_ROOT=$TMP_ROOT，必须是 \$WORKSPACE/tmp" >&2
+  exit 1
 fi
 for _v in TMPDIR TMP TEMP; do
   case "${!_v}" in
@@ -54,7 +110,6 @@ require_file() { [[ -f "$1" ]] || die "missing file: $1"; }
 require_dir()  { [[ -d "$1" ]] || die "missing dir: $1"; }
 require_exec() { [[ -x "$1" ]] || die "missing executable: $1"; }
 
-# 返回有序补丁序列已经应用到 $dir 的最大前缀长度（优先读取补丁序列标记文件，回退至零模糊度栈尾反向校验）。
 patch_series_applied_count() {
   local dir="$1"
   shift
@@ -83,7 +138,6 @@ patch_series_applied_count() {
   printf '0\n'
 }
 
-# 幂等应用有序补丁序列：跳过已应用前缀，仅应用剩余后缀并记录序列标记。
 apply_patch_series() {
   local label="$1" dir="$2"
   shift 2
@@ -112,3 +166,6 @@ apply_patch_series() {
     fi
   done
 }
+
+# shellcheck source=./qemu-test-lock.sh
+source "$GNU_LFS_ROOT/scripts/qemu-test-lock.sh"

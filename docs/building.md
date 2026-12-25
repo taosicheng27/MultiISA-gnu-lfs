@@ -1,127 +1,164 @@
-# 构建、运行与复现指南：LinxISA GNU 工具链与 LFS（V0.7.0）
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
+# 构建、运行与复现指南：五指令集 GNU 工具链与 LFS 13.1-systemd（V1.0.0）
 
-- **工程版本**：[`V0.7.0`](../VERSION)
-- **开源许可证**：[`BSD-3-Clause`](../LICENSE)（第三方归属声明见 [`../NOTICE`](../NOTICE) 与 [`../LICENSES/`](../LICENSES/)）
-- **上游源码引导说明**：[`bootstrap-dependencies.md`](bootstrap-dependencies.md)
+- **工程版本**：[`V1.0.0`](../VERSION)
+- **支持目标架构**：`linx64`（默认）、`x86_64`、`aarch64`、`riscv64`、`loongarch64`
+- **开源许可证**：[`BSD-3-Clause`](../LICENSE)（第三方上游组件许可证与归属声明见 [`../NOTICE`](../NOTICE) 与 [`../LICENSES/`](../LICENSES/)）
+- **配套参考**：[双模式基础依赖引导](bootstrap-dependencies.md)、[重新编译与全量测试调用树](rebuild-test-process.md)、[发布包制作与还原](release.md)
 
-本指南说明如何在任意本地工作区目录（`$WORKSPACE`）下通过顶层双模式入口准备基础依赖、从源码构建完整 GNU 工具链与 LFS 13.1-systemd 镜像，并运行全量验证。工程全部脚本均采用纯相对路径推导，无需配置任何机器绝对路径。
+本指南说明如何在任意本地工作区目录（`$WORKSPACE`）下通过双模式零二进制入口准备基础依赖、按目标构建五指令集 GNU 工具链与 31 阶段 LFS 13.1-systemd 系统镜像（直至 L4 独立虚拟磁盘引导），并运行完整回归测试。全仓脚本均采用纯相对路径推导，无需配置任何机器绝对路径。
 
 ---
 
-## 1. 模块组件与验证基线
+## 0. 宿主机前置依赖（Host System Prerequisites）
 
-| 组件 | 版本 / 锁定基线 | 补丁位置 | 回归测试目标 |
+建议在 **x86_64 Linux（Ubuntu 22.04 / 24.04 LTS 或 Debian 12+）**、至少 **8 核 CPU / 16 GiB RAM / 80 GiB 可用磁盘空间** 的无特权普通用户环境下构建：
+
+```bash
+# 1. 核心编译、引导、固件与镜像封装工具（必需）
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential gcc g++ make cmake ninja-build meson pkg-config \
+  git curl ca-certificates python3 python3-venv perl gawk bison flex texinfo \
+  m4 bc cpio patch file rsync tar xz-utils gzip bzip2 zstd \
+  e2fsprogs dosfstools mtools fdisk util-linux coreutils fakeroot tzdata \
+  nasm acpica-tools uuid-dev libssl-dev libelf-dev systemd
+
+# 2. 静态用户态 QEMU（make qemu-static / chapter07-chroot 跨架构 chroot 所需静态库）
+sudo apt-get install -y libc6-dev libglib2.0-dev libpcre2-dev zlib1g-dev
+
+# 3. （可选）预安装主流三架构宿主交叉编译器（使 bootstrap 阶段一次性编齐全部四架构 EDK2 固件；
+#    若未预装，65-build-firmware.sh 将在对应目标完成第 5 章交叉 GCC 后由 L4 阶段按需构建）
+sudo apt-get install -y gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu gcc-loongarch64-linux-gnu
+
+# 4. （可选）构建带 GTK3 图形窗口的系统态 QEMU（make qemu-system-gtk）及 CI 脚本检查
+sudo apt-get install -y libgtk-3-dev libpixman-1-dev shellcheck
+```
+
+- **Ubuntu 24.04 无特权命名空间提示**：第 7 章 `chapter07-chroot` 与 `make chroot-test` 使用 `unshare -Ur -m -p -f --mount-proc` 在无 `sudo` 隔离命名空间中挂载 `binfmt_misc`；若宿主机开启了 AppArmor 用户命名空间限制，请先执行：
+  ```bash
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  ```
+
+---
+
+## 1. 核心组件矩阵与回归入口
+
+| 子系统 | 上游锁定版本 | 补丁目录 | 自动化验证入口 |
 |---|---|---|---|
-| 上游基础依赖引导 | LLVM 23 / Linux 6.18.8 / musl 1.2.5 / QEMU 10.2.50 | `patches/{llvm,musl,kernel,qemu}/` | `make bootstrap-verify`（17 项等价性核验） |
-| GNU Binutils | 2.47 | `patches/binutils/0001-linx-port.patch` | `make binutils-test`（25 项） |
-| GNU GCC（C / C++） | 16.2.0 | `patches/gcc/0001..0002-*.patch` | `make gcc-test`（29 项）、`make cxx-eh-test`（3 项） |
-| GNU C Library（glibc） | 2.44 | `patches/glibc/0001..0003-*.patch` | `make dynamic-test`（3 项）、`make pto-note-test`（22+ 项） |
-| QEMU 用户态与系统态 | 10.2.50（零异构 blob） | `patches/qemu/0000..0005-*.patch` | `make chroot-test`（4 项）、`make elf-test`（6 项） |
-| Linux 内核（`linx64`） | 6.18.8-linx | `patches/kernel/0000..0014-*.patch` | `chapter10-kernel.sh` 用户态探针启动验证 |
-| systemd 与基础系统 | 261.2 | `patches/systemd/0001..0002-*.patch`、`patches/libcap/0001-*.patch` | `make systemd-boot-test`（10 项，`root`/`linx` 登录） |
+| 双模式引导底座 | 5-ISA LLVM 23 / 10×QEMU 10.2.50 / SeaBIOS / OpenSBI 1.6 / EDK2 202408.01 / musl 1.2.5 | `patches/bootstrap/{llvm,musl}/` | `make bootstrap-verify` |
+| GNU Binutils | 2.47 | `patches/targets/linx64/binutils/` | `make binutils-test`（25 项）、`make isa-forms-test`（773 形式）、`make isa-profile-test`（9 项） |
+| GNU GCC（C / C++） | 16.2.0 | `patches/common/gcc/` + `patches/targets/linx64/gcc/` | `make gcc-test`（31 项）、`make tls-test`（11 项）、`make cxx-eh-test`（3 项） |
+| GNU C Library（glibc） | 2.44 | `patches/common/glibc/` + `patches/targets/linx64/glibc/` | `make dynamic-test`（3 项）、`make static-pie-test`（5 项）、`make pto-note-test`（26 项） |
+| GNU GDB 调试栈 | 18.1 | `patches/targets/linx64/gdb/` + `patches/targets/linx64/qemu/0006..0008` | `make gdb-test`（10 项）、`make qemu-gdbstub-test`（3 项）、`make gdbserver-test TARGET=<t>`（13 项） |
+| Linux 内核 | `linx64`：6.18.8-linx；主流四架构：7.1.8 | `patches/targets/linx64/kernel/0000..0019` | `make kernel-selftests-test`（4 项）、`make attempt-merge-test`（4 项）、`make stability-test`（3 项） |
+| LFS 13.1-systemd & GRUB | systemd 261.2 / GRUB 2.14 / 61 个官方纯源码包 | `patches/targets/linx64/{libcap,systemd,qemu/0009}` | `make systemd-boot-test TARGET=<t>`（20 项）、`make lfs-ecosystem-test TARGET=<t>`（26 项）、`make matrix` |
 
 ---
 
 ## 2. 第一步：准备基础构建依赖（双模式顶层入口）
 
-版本库自身仅包含纯文本文件。首次构建前，在单仓根目录 `$WORKSPACE` 选择下列两种入口之一准备基础依赖（详见 [`bootstrap-dependencies.md`](bootstrap-dependencies.md)）：
+版本库自身仅跟踪纯文本代码、补丁与配置。首次构建前，在仓库根目录 `$WORKSPACE` 选择下列任一方式准备 `$WORKSPACE/vendor/`：
 
 ```bash
 cd "$WORKSPACE"
 
-# 入口 1：从 config/upstream-repos.tsv 锁定的官方公开仓库拉取源码并全量编译 P01~P10
+# 先运行无需网络的离线静态合规与五目标隔离门禁
+make static-check
+
+# 入口 A（100% 纯源码构建）：拉取 9 个锁定 Commit 仓库与 61 个官方纯源码包，全量编译 LLVM/QEMU/固件/基线
 ./bootstrap.sh --from-source
 
-# 入口 2：从 config/versions.env 配置的固定 Release 地址下载预构建依赖包并校验 SHA-256
+# 入口 B（预构建依赖快速初始化）：从 GitHub Release 下载并核验 5 个模块化路径中性依赖包
 ./bootstrap.sh --from-release
 ```
 
-引导完成后可随时运行独立校验：
+引导完成后可运行环境与资产一致性核验：
 
 ```bash
-cd "$WORKSPACE"
-make env-check         # 校验 R1-R3 工作区边界、上游锁定清单与并发约束
-make assets            # 校验引导依赖、39 个源码包 MD5 与 PTO ISA Note 一致性
+make env-check
+make assets
 ./vendor/qemu/bin/qemu-linx64 ./vendor/hello/hello-linx64.elf   # 输出 Hello, Linx!
 ```
 
 ---
 
-## 3. 第二步：从源码构建工具链与 LFS 30 阶段系统
+## 3. 第二步：构建五指令集 31 阶段 LFS 13.1-systemd 系统
 
-### 3.1 构建宿主机用户态静态模拟器与系统态模拟器
+### 3.1 （可选）构建 `linx64` 宿主机独立调试与静态用户态模拟器
 
 ```bash
 cd "$WORKSPACE"
-make qemu-static       # 纯源码（--disable-install-blobs）产出 build/qemu-static/qemu-linx64
-make qemu-system       # 纯源码产出 build/qemu-system-gtk/qemu-system-linx64
+make qemu-static         # 产出 build/targets/linx64/host/qemu-static/qemu-linx64（供 binfmt_misc/chroot 使用）
+make qemu-system-gtk     # 产出 build/targets/linx64/host/qemu-system-gtk/qemu-system-linx64
 ```
 
-### 3.2 执行 LFS 30 阶段自动化构建流水线
+### 3.2 按目标运行 31 阶段幂等流水线
 
-所有阶段脚本位于 `scripts/lfs/stages/*.sh`，通过 `build/lfs-stamps/<stage>.done` 保证幂等可续跑；编译期自适应宿主 CPU 核心数（可通过 `JOBS` / `MAX_JOBS` 控制），`glibc` 编译与全部组件的 `make install` 自动锁定为 `-j1`，临时文件输出至 `$WORKSPACE/tmp`，构建日志输出至 `$WORKSPACE/logs/lfs/`：
+所有目标均使用对称隔离目录 `build/targets/<target>/` 与 `logs/targets/<target>/`，由 `build/targets/<target>/lfs-stamps/<stage>.done` 保障断点续跑：
 
 ```bash
 cd "$WORKSPACE"
 
-# 查看全部 30 个构建阶段计划
-bash scripts/lfs/run-lfs.sh --plan
+# 查看目标架构的 31 个构建阶段计划（TARGET 可选 linx64 / x86_64 / aarch64 / riscv64 / loongarch64）
+bash scripts/lfs/run-lfs.sh --target linx64 --plan
 
-# 按序完整构建第 5/6/7/8/10 章（交叉工具链 -> pass2 自举 -> systemd 系统 -> 4G ext4 镜像）
-bash scripts/lfs/run-lfs.sh
+# 执行默认目标（linx64）或任意指定目标的全 31 阶段构建（L0 工具链 -> L4 独立磁盘引导）
+make lfs TARGET=linx64
+make lfs TARGET=riscv64
 
-# 如需单独重跑某一阶段（例如重新封装根文件系统镜像）：
-rm -f build/lfs-stamps/chapter10-image.done
-bash scripts/lfs/run-lfs.sh --only chapter10-image
+# 单独重跑指定阶段（例如单独执行第 31 阶段 L4 独立磁盘封装与启动验收）
+rm -f build/targets/x86_64/lfs-stamps/chapter11-diskboot.done
+make lfs TARGET=x86_64 RUN_LFS_ARGS="--only chapter11-diskboot"
 ```
 
-### 3.3 使用构建完成的交叉工具链编译应用程序
+### 3.3 使用交叉工具链编译与运行用户态程序
 
 ```bash
 cd "$WORKSPACE"
-source scripts/lfs/00-env.sh
-QEMU="$GNU_LFS/build/qemu-static/qemu-linx64"
+LFS_TARGET_NAME=linx64 source scripts/lfs/00-env.sh
 
 # 静态链接 C 程序
-"$LFS_TGT-gcc" -static app.c -o "$TMP_ROOT/app-static"
-"$QEMU" "$TMP_ROOT/app-static"
+"$LFS_TGT-gcc" -static examples/hello.c -o "$TMP_ROOT/hello-static"
+"$QEMU_USER" "$TMP_ROOT/hello-static"
 
-# 动态链接 PIE C/C++ 程序
-"$LFS_TGT-g++" -fPIE -pie app.cpp -o "$TMP_ROOT/app-pie"
-"$QEMU" -L "$LFS" "$TMP_ROOT/app-pie"
+# 动态链接 PIE C++17 异常展开程序
+"$LFS_TGT-g++" -O2 -fPIE -pie examples/cxx_eh.cpp -o "$TMP_ROOT/cxx_eh-pie"
+"$QEMU_USER" -L "$LFS" "$TMP_ROOT/cxx_eh-pie"
 ```
 
-> 若将已构建完成的工作区整体移动到新目录，首次运行任意脚本或执行 `make relocate` 时，`scripts/relocate-workspace.sh` 会自动更新交叉编译器 `specs` 与链接脚本中的路径前缀。
+> 若将已构建的工作区目录整体移动至新路径，执行 `make relocate`（或直接运行任一阶段脚本自动触发 `scripts/relocate-workspace.sh`）即可将工具链 `specs` 与链接脚本前缀同步至新目录。
 
 ---
 
-## 4. 启动 LinxISA LFS 系统镜像
+## 4. 启动目标系统镜像（L2 内核直启与 L4 独立磁盘引导）
 
-构建完成后，可通过系统态 QEMU 启动生成的 `images/lfs-linx.img`（串口无头模式，按 `Ctrl-A X` 退出）：
+- **L4 独立根盘镜像位置**：`images/targets/<target>/lfs-<target>-disk.img`（`linx64` 为 `images/targets/linx64/lfs-linx-disk.img`），登录账号 **`root`**，密码 **`linx`**。
+- **`linx64` L4 无 `-kernel` 独立磁盘启动示例**（串口无头模式，`Ctrl-A X` 退出）：
 
 ```bash
 cd "$WORKSPACE"
 source config/versions.env
 "$QEMU_SYSTEM" -machine virt -m 512M -smp 1 \
-  -kernel build/lfs/boot/vmlinux-6.18.8-linx \
-  -drive if=none,id=vd0,file=images/lfs-linx.img,format=raw,snapshot=on \
+  -drive if=none,id=vd0,file=images/targets/linx64/lfs-linx-disk.img,format=raw,snapshot=on \
   -device virtio-blk-device,drive=vd0 \
   -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
   -nographic -bios none \
-  -append 'lpj=1000000 loglevel=4 console=ttyS0 earlycon panic=-1 root=/dev/vda rw init=/sbin/init'
+  -append 'lpj=1000000 loglevel=4 console=ttyS0 earlycon panic=-1 root=/dev/vda2 rw rootwait init=/sbin/init'
 ```
 
-- **登录凭据**：串口出现 `linx login:` 后输入账号 **`root`**、密码 **`linx`** 进入 `bash-5.3#`。
-- **图形窗口串口终端**：宿主机具备 GTK 环境时，可将 `-nographic` 替换为 `-display gtk -serial vc:100Cx40C`。
-- **持久化修改**：默认 `snapshot=on` 为只读快照模式；如需将镜像内操作写回磁盘，去掉 `,snapshot=on` 即可。
+- **主流四架构（`x86_64` / `aarch64` / `riscv64` / `loongarch64`）L4 UEFI + GRUB 2.14 独立磁盘启动**：参见 [`multi-target-l4-mainstream.md`](multi-target-l4-mainstream.md)（完全不传 `-kernel` 与 `-append`，由纯源码构建的 EDK2 / OpenSBI 固件自动加载 GPT ESP 分区中的纯源码 GRUB standalone `BOOT*.EFI` 并引导 `/dev/vda2` 根分区）。
 
 ---
 
-## 5. 发布包制作与校验
+## 5. 符合性矩阵、证据核验与发布打包
 
 ```bash
 cd "$WORKSPACE"
-make release-deps                        # 生成供 ./bootstrap.sh --from-release 使用的依赖归档包与 .sha256
-make release                             # 在 $WORKSPACE/release/ 下生成 64 MiB 分卷包与 SHA256SUMS
-bash scripts/make-release.sh --verify    # 校验发布包完整性
+make matrix              # 生成并核验 5 目标 × L0–L4 符合性矩阵（docs/conformance-matrix.md）
+make verify-evidence     # 核验五目标 L4 镜像哈希、软链、31 印章与启动日志证据链
+make release-deps        # 打包 5 个模块化引导依赖归档包
+make release             # 打包 95 MiB 分卷 repro 复现包与各目标 L4 镜像包
+make release-verify      # 校验 SHA256SUMS 与归档路径中性
 ```

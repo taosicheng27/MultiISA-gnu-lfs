@@ -1,0 +1,3400 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx: add glibc 2.44 sysdeps/linx overlay
+
+Rebase and adapt the LinxISA/glibc (commit 34132ac798fb0f1bff7ddee112081bb8d1d9d9bd) sysdeps/linx overlay onto upstream glibc 2.44.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+diff --git a/Makeconfig b/Makeconfig
+index e7dbd9f..2f74064 100644
+--- a/Makeconfig
++++ b/Makeconfig
+@@ -1235,7 +1235,11 @@ subdir-srcdirs = $(foreach dir,$(subdirs),\
+ 	sed '/^[ 	]*#/d;/^[ 	]*$$/d' $< > $@T
+ 	mv -f $@T $@
+ 
+-ifeq (yes, $(build-shared))
++# Linx bring-up: soversions data, libc-modules.h, dl-tunable-list.h,
++# gcc-macros.h, and the ABI version machinery (Versions.all/abi-versions.h)
++# are also required by static-only builds (--disable-shared), which still
++# compile PIC objects.  Only the shared library version maps remain
++# conditional on $(build-shared) (see the inner ifeq below).
+ 
+ # To generate a header to support more than one ABI for different
+ # architecture variants, the CPU/Makefile defines abi-variants to be a
+@@ -1326,7 +1330,9 @@ before-compile += $(common-objpfx)gcc-macros.h
+ 
+ # Generate version maps, but wait until sysdep-subdirs is known
+ ifeq ($(sysd-sorted-done),t)
+-ifeq ($(build-shared),yes)
++# sysd-versions and Versions.mk are also generated for static-only builds:
++# sysd-versions records the subdirectory list that Versions.v.i depends on,
++# and the version maps it defines are simply unused without shared objects.
+ -include $(common-objpfx)sysd-versions
+ -include $(common-objpfx)Versions.mk
+ $(addprefix $(common-objpfx),$(version-maps)): $(common-objpfx)sysd-versions
+@@ -1376,7 +1382,6 @@ $(common-objpfx)versions.stmp: $(common-objpfx)Versions.all \
+ 	mv -f $(common-objpfx)sysd-versionsT $(common-objpfx)sysd-versions
+ 	touch $@
+ endif # avoid-generated
+-endif # $(build-shared) = yes
+ 
+ -include $(common-objpfx)time64-compat.mk
+ postclean-generated += time64-compat.mk
+@@ -1408,8 +1413,6 @@ ifndef rtld-version-installed-name
+ rtld-version-installed-name = ld-$(version).so
+ endif
+ 
+-endif # build-shared
+-
+ 
+ ifeq ($(build-shared),yes)
+ libm = $(common-objpfx)math/libm.so$(libm.so-version)
+diff --git a/Makefile b/Makefile
+index a6aabca..cebf295 100644
+--- a/Makefile
++++ b/Makefile
+@@ -79,9 +79,8 @@ vpath %.h $(subdir-dirs)
+ install-others = $(inst_includedir)/gnu/stubs.h
+ install-bin-script =
+ 
+-ifeq (yes,$(build-shared))
++# Linx bring-up: static-only builds generate and install this header too.
+ headers += gnu/lib-names.h
+-endif
+ 
+ include Makerules
+ 
+diff --git a/Makerules b/Makerules
+index 6bef57e..2875207 100644
+--- a/Makerules
++++ b/Makerules
+@@ -93,7 +93,8 @@ before-compile := $(filter $(common-objpfx)mach% $(common-objpfx)hurd%,\
+ 			       $(before-compile))
+ 
+ # Even before that, we need abi-versions.h which is generated right here.
+-ifeq ($(build-shared),yes)
++# Linx bring-up: static-only builds compile PIC objects and include
++# shlib-compat.h, so abi-versions.h is needed even when build-shared is no.
+ ifndef avoid-generated
+ before-compile := $(common-objpfx)abi-versions.h $(before-compile)
+ $(common-objpfx)abi-versions.h: $(..)scripts/abi-versions.awk \
+@@ -106,14 +107,15 @@ $(common-objpfx)%.latest: $(common-objpfx)abi-versions.h
+ 	    $(common-objpfx)abi-versions.h > $@T
+ 	mv -f $@T $@
+ 
++ifeq ($(build-shared),yes)
+ # first-versions.h and ldbl-compat-choose.h provide macros used in
+ # various symbol versioning macro calls.
+ before-compile := $(common-objpfx)first-versions.h \
+ 		  $(common-objpfx)ldbl-compat-choose.h $(before-compile)
+ $(common-objpfx)first-versions.h: $(common-objpfx)versions.stmp
+ $(common-objpfx)ldbl-compat-choose.h: $(common-objpfx)versions.stmp
+-endif # avoid-generated
+ endif # $(build-shared) = yes
++endif # avoid-generated
+ 
+ ifndef avoid-generated
+ ifneq (,$(CXX))
+@@ -289,9 +291,11 @@ $(objpfx)test-as-const-%.c: $(..)scripts/gen-as-const.py $(..)Makerules \
+ 	mv -f $@T $@
+ endif
+ 
+-ifeq (yes,$(build-shared))
+ # Generate the header containing the names of all shared libraries.
+ # We use a stamp file to avoid unnecessary recompilations.
++# Linx bring-up: static-only builds include this header too (for example
++# nptl/pthread_cancel.c uses LIBC_SO with __libc_dlopen), so it is not
++# conditional on $(build-shared).
+ before-compile += $(common-objpfx)gnu/lib-names.h
+ ifeq ($(soversions.mk-done),t)
+ ifndef abi-variants
+@@ -350,8 +354,7 @@ $(common-objpfx)$(lib-names-stmp-abi): $(..)scripts/lib-names.awk \
+ 	touch $@
+ endif
+ common-generated += $(lib-names-h-abi) $(lib-names-stmp-abi)
+-endif
+-
++
+ ###############################################################################
+ # NOTE!  Everything adding to before-compile needs to come before this point! #
+ ###############################################################################
+diff --git a/elf/dl-load.c b/elf/dl-load.c
+index 95404ad..3f2fd7e 100644
+--- a/elf/dl-load.c
++++ b/elf/dl-load.c
+@@ -1389,8 +1389,13 @@ cannot enable executable stack as shared object requires");
+      headers backward since PT_GNU_PROPERTY is close to the end of
+      program headers.  */
+   for (ph = &l->l_phdr[l->l_phnum]; ph != l->l_phdr; --ph)
+-    if (ph[-1].p_type == PT_GNU_PROPERTY)
++    switch (ph[-1].p_type)
+       {
++      case PT_NOTE:
++	/* PTO ISA identity note (Linx).  */
++	_dl_process_pt_note (l, fd, &ph[-1]);
++	break;
++      case PT_GNU_PROPERTY:
+ 	_dl_process_pt_gnu_property (l, fd, &ph[-1]);
+ 	break;
+       }
+diff --git a/elf/dl-tls.c b/elf/dl-tls.c
+index 1380bd7..5a35be5 100644
+--- a/elf/dl-tls.c
++++ b/elf/dl-tls.c
+@@ -648,6 +648,16 @@ _dl_allocate_tls_init (void *result, bool main_thread)
+      TLS.  For those which are dynamically loaded we add the values
+      indicating deferred allocation.  */
+   listp = GL(dl_tls_dtv_slotinfo_list);
++  if (listp == NULL)
++    {
++      /* Linx bring-up: the compiler lowers thread-local variables to
++	 ordinary globals, so static programs have no PT_TLS segment and
++	 __libc_setup_tls never runs init_slotinfo.  There is nothing to
++	 initialise; finish the DTV bookkeeping like the normal path.  */
++      __rtld_lock_unlock_recursive (GL(dl_load_tls_lock));
++      dtv[0].counter = maxgen;
++      return result;
++    }
+   while (1)
+     {
+       size_t cnt;
+diff --git a/elf/elf.h b/elf/elf.h
+index b482fcf..76ae59f 100644
+--- a/elf/elf.h
++++ b/elf/elf.h
+@@ -1305,6 +1305,11 @@ typedef struct
+ /* Note entries for freedesktop.org have this name.  */
+ #define ELF_NOTE_FDO		"FDO"
+ 
++/* PTO ISA release identity note.  The descriptor is compact UTF-8 JSON
++   with lexicographically sorted keys and no trailing NUL.  */
++#define ELF_NOTE_PTO		"PTO"
++#define PTO_NT_ISA_IDENTITY	1
++
+ /* Defined types of notes for Solaris.  */
+ 
+ /* Value of descriptor (one word) is desired pagesize for the binary.  */
+diff --git a/elf/rtld.c b/elf/rtld.c
+index fc053df..8df6d25 100644
+--- a/elf/rtld.c
++++ b/elf/rtld.c
+@@ -1207,6 +1207,21 @@ rtld_setup_main_map (struct link_map *main_map)
+ 
+   _dl_executable_postprocess (main_map, phdr, phnum);
+ 
++  /* The main executable is mapped by the kernel, so it does not pass
++     through _dl_map_object_from_fd's note pass.  Process PT_NOTE here
++     for the Linx PTO identity check.  */
++  for (const ElfW(Phdr) *note_ph = &phdr[phnum];
++       note_ph != phdr; --note_ph)
++    switch (note_ph[-1].p_type)
++      {
++      case PT_NOTE:
++	_dl_process_pt_note (main_map, -1, &note_ph[-1]);
++	break;
++      case PT_GNU_PROPERTY:
++	_dl_process_pt_gnu_property (main_map, -1, &note_ph[-1]);
++	break;
++      }
++
+   /* Adjust the address of the TLS initialization image in case
+      the executable is actually an ET_DYN object.  */
+   if (main_map->l_tls_initimage != NULL)
+diff --git a/scripts/config.sub b/scripts/config.sub
+index dba16e8..c397d78 100755
+--- a/scripts/config.sub
++++ b/scripts/config.sub
+@@ -1206,6 +1206,7 @@ case $cpu-$vendor in
+ 			| ip2k | iq2000 \
+ 			| k1om \
+ 			| le32 | le64 \
++			| linx32 | linx64 \
+ 			| lm32 \
+ 			| loongarch32 | loongarch64 | loongarchx32 \
+ 			| m32c | m32r | m32rle \
+diff --git a/sysdeps/linx/Implies b/sysdeps/linx/Implies
+new file mode 100644
+index 0000000..5b29b26
+--- /dev/null
++++ b/sysdeps/linx/Implies
+@@ -0,0 +1,2 @@
++ieee754/dbl-64
++ieee754/flt-32
+diff --git a/sysdeps/linx/Makefile b/sysdeps/linx/Makefile
+new file mode 100644
+index 0000000..2f95acf
+--- /dev/null
++++ b/sysdeps/linx/Makefile
+@@ -0,0 +1,22 @@
++# SPDX-License-Identifier: LGPL-2.1-or-later
++#+cflags is used by glibc's build rules for all C compilations.
++# Auto-vectorization stays off during bring-up; the GCC spellings are used
++# here because the Linx GNU toolchain is the build compiler.
+++cflags += -fno-tree-vectorize -fno-tree-slp-vectorize
++
++# long double is the same 64-bit type as double in the bring-up ABI, so the
++# l-suffixed math functions are aliases of the double ones (as on hppa).
++long-double-fcts = no
++
++ifeq ($(subdir),misc)
++sysdep_routines += \
++  linx-libc-stubs \
++  # sysdep_routines
++endif
++
++ifeq ($(subdir),elf)
++sysdep-rtld-routines += \
++  linx-rtld-stubs \
++  linx-rtld-sync \
++  # sysdep-rtld-routines
++endif
+diff --git a/sysdeps/linx/__longjmp.S b/sysdeps/linx/__longjmp.S
+new file mode 100644
+index 0000000..f422457
+--- /dev/null
++++ b/sysdeps/linx/__longjmp.S
+@@ -0,0 +1,46 @@
++/* longjmp for Linx.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++ENTRY (__longjmp)
++	C.BSTART COND, .Lrestore
++	addiw zero, 1, ->a2
++	setc.eqi a1, 0
++
++	C.BSTART.STD
++	c.movr a1, ->a2
++
++.Lrestore:
++	C.BSTART.STD
++	ldi [a0, 0], ->s0
++	ldi [a0, 8], ->s1
++	ldi [a0, 16], ->s2
++	ldi [a0, 24], ->s3
++	ldi [a0, 32], ->s4
++	ldi [a0, 40], ->s5
++	ldi [a0, 48], ->s6
++	ldi [a0, 56], ->s7
++	ldi [a0, 64], ->s8
++	ldi [a0, 72], ->sp
++	ldi [a0, 80], ->ra
++	c.movr a2, ->a0
++	C.BSTART.STD RET
++	c.setc.tgt ra
++	C.BSTOP
++END (__longjmp)
+diff --git a/sysdeps/linx/_fitoa_word.c b/sysdeps/linx/_fitoa_word.c
+new file mode 100644
+index 0000000..fb5f76a
+--- /dev/null
++++ b/sysdeps/linx/_fitoa_word.c
+@@ -0,0 +1,65 @@
++/* Guarded integer-to-ASCII conversion.  Linx version.
++   Copyright (C) 1994-2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <_itoa.h>
++
++char *
++_itoa_word (_ITOA_WORD_TYPE value, char *buflim,
++	    unsigned int base, int upper_case)
++{
++  const char *digits = (upper_case
++			? _itoa_upper_digits
++			: _itoa_lower_digits);
++
++  if (base < 2 || base > 36)
++    base = 10;
++
++  for (unsigned int guard = 0; guard < sizeof (value) * CHAR_BIT; ++guard)
++    {
++      _ITOA_WORD_TYPE quotient = value / base;
++      _ITOA_WORD_TYPE remainder = value - quotient * base;
++
++      if (remainder >= base)
++	remainder = 0;
++
++      *--buflim = digits[remainder];
++
++      if (quotient == 0)
++	break;
++
++      if (quotient >= value)
++	quotient = 0;
++
++      value = quotient;
++    }
++
++  return buflim;
++}
++
++char *
++_fitoa_word (_ITOA_WORD_TYPE value, char *buf, unsigned int base,
++	     int upper_case)
++{
++  char tmpbuf[sizeof (value) * CHAR_BIT];	      /* Worst case: base 2.  */
++  char *cp = _itoa_word (value, tmpbuf + sizeof (tmpbuf), base, upper_case);
++
++  while (cp < tmpbuf + sizeof (tmpbuf))
++    *buf++ = *cp++;
++
++  return buf;
++}
+diff --git a/sysdeps/linx/bits/endianness.h b/sysdeps/linx/bits/endianness.h
+new file mode 100644
+index 0000000..45c6d83
+--- /dev/null
++++ b/sysdeps/linx/bits/endianness.h
+@@ -0,0 +1,12 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifndef _BITS_ENDIANNESS_H
++#define _BITS_ENDIANNESS_H 1
++
++#ifndef _BITS_ENDIAN_H
++# error "Never use <bits/endianness.h> directly; include <endian.h> instead."
++#endif
++
++/* Linx is little-endian.  */
++#define __BYTE_ORDER __LITTLE_ENDIAN
++
++#endif /* bits/endianness.h */
+diff --git a/sysdeps/linx/bits/fenv.h b/sysdeps/linx/bits/fenv.h
+new file mode 100644
+index 0000000..1950ec0
+--- /dev/null
++++ b/sysdeps/linx/bits/fenv.h
+@@ -0,0 +1,50 @@
++/* Copyright (C) 1997-2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _FENV_H
++# error "Never use <bits/fenv.h> directly; include <fenv.h> instead."
++#endif
++
++/* Linx bring-up baseline:
++   - The soft-float environment never raises or tracks exception flags.
++   - No selectable rounding modes are exposed yet.
++   The individual FE_* names still have to be defined because generic libm
++   code (e.g. math-narrow.h) refers to them unconditionally.  All masks are
++   zero, which is what glibc's generic fenv stubs expect ("nothing to do"),
++   and glibc still requires FE_TONEAREST to represent the default mode.  */
++#define FE_INVALID 0
++#define FE_DIVBYZERO 0
++#define FE_OVERFLOW 0
++#define FE_UNDERFLOW 0
++#define FE_INEXACT 0
++#define FE_ALL_EXCEPT 0
++#define FE_TONEAREST 0
++
++typedef unsigned int fexcept_t;
++
++typedef struct
++{
++  fexcept_t __excepts;
++}
++fenv_t;
++
++#define FE_DFL_ENV ((const fenv_t *) -1l)
++
++#if __GLIBC_USE (IEC_60559_BFP_EXT_C23)
++typedef unsigned int femode_t;
++# define FE_DFL_MODE ((const femode_t *) -1L)
++#endif
+diff --git a/sysdeps/linx/bits/link.h b/sysdeps/linx/bits/link.h
+new file mode 100644
+index 0000000..db78e58
+--- /dev/null
++++ b/sysdeps/linx/bits/link.h
+@@ -0,0 +1,59 @@
++/* Machine-specific declarations for dynamic linker interface.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _LINK_H
++# error "Never include <bits/link.h> directly; use <link.h> instead."
++#endif
++
++/* This header provides the GNU ld.so audit interface register/return value
++   descriptions.  Linx bring-up uses a conservative layout similar to other
++   RISC ABIs: a0-a7 for argument registers plus sp/ra.  */
++
++typedef struct La_linx_regs
++{
++  unsigned long int lr_reg[8]; /* a0 - a7 */
++  unsigned long int lr_ra;
++  unsigned long int lr_sp;
++} La_linx_regs;
++
++/* Return values for calls from PLT on Linx.  */
++typedef struct La_linx_retval
++{
++  unsigned long int lrv_a0;
++  unsigned long int lrv_a1;
++} La_linx_retval;
++
++__BEGIN_DECLS
++
++extern ElfW(Addr) la_linx_gnu_pltenter (ElfW(Sym) *__sym, unsigned int __ndx,
++				       uintptr_t *__refcook,
++				       uintptr_t *__defcook,
++				       La_linx_regs *__regs,
++				       unsigned int *__flags,
++				       const char *__symname,
++				       long int *__framesizep);
++
++extern unsigned int la_linx_gnu_pltexit (ElfW(Sym) *__sym, unsigned int __ndx,
++					uintptr_t *__refcook,
++					uintptr_t *__defcook,
++					const La_linx_regs *__inregs,
++					La_linx_retval *__outregs,
++					const char *__symname);
++
++__END_DECLS
++
+diff --git a/sysdeps/linx/bits/setjmp.h b/sysdeps/linx/bits/setjmp.h
+new file mode 100644
+index 0000000..dd73c34
+--- /dev/null
++++ b/sysdeps/linx/bits/setjmp.h
+@@ -0,0 +1,35 @@
++/* Machine-dependent type `__jmp_buf' for Linx.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#if !defined _SETJMP_H && !defined _PTHREAD_H
++# error "Never include <bits/setjmp.h> directly; use <setjmp.h> instead."
++#endif
++
++#include <bits/wordsize.h>
++
++/* Linx ABI layout: save call-preserved integer state.
++
++   Saved slots:
++   - s0..s8
++   - sp
++   - ra  */
++#if __WORDSIZE == 64
++typedef long int __jmp_buf[11];
++#else
++typedef int __jmp_buf[11];
++#endif
+diff --git a/sysdeps/linx/bsd-_setjmp.c b/sysdeps/linx/bsd-_setjmp.c
+new file mode 100644
+index 0000000..32f4944
+--- /dev/null
++++ b/sysdeps/linx/bsd-_setjmp.c
+@@ -0,0 +1 @@
++/* _setjmp is implemented in setjmp.S.  */
+diff --git a/sysdeps/linx/bsd-setjmp.c b/sysdeps/linx/bsd-setjmp.c
+new file mode 100644
+index 0000000..45fd802
+--- /dev/null
++++ b/sysdeps/linx/bsd-setjmp.c
+@@ -0,0 +1 @@
++/* setjmp is implemented in setjmp.S.  */
+diff --git a/sysdeps/linx/dl-machine.h b/sysdeps/linx/dl-machine.h
+new file mode 100644
+index 0000000..81f15ad
+--- /dev/null
++++ b/sysdeps/linx/dl-machine.h
+@@ -0,0 +1,288 @@
++/* Machine-dependent ELF dynamic relocation inline functions.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef dl_machine_h
++#define dl_machine_h
++
++#define ELF_MACHINE_NAME "LinxISA"
++
++#include <entry.h>
++#include <elf/elf.h>
++#include <link.h>
++#include <string.h>
++#include <dl-tls.h>
++#include <dl-irel.h>
++#include <dl-static-tls.h>
++#include <dl-machine-rel.h>
++
++#define LINX_STRINGIZE_1(x) #x
++#define LINX_STRINGIZE(x) LINX_STRINGIZE_1 (x)
++
++#ifndef EM_LINXISA
++# define EM_LINXISA 233
++#endif
++
++/* Canonical Linx relocation numbers (keep in sync with LLVM/musl).  */
++#ifndef R_LINX_NONE
++# define R_LINX_NONE 0
++#endif
++#ifndef R_LINX_64
++# define R_LINX_64 10
++#endif
++#ifndef R_LINX_32
++# define R_LINX_32 11
++#endif
++#ifndef R_LINX_RELATIVE
++# define R_LINX_RELATIVE 9
++#endif
++#ifndef R_LINX_COPY
++# define R_LINX_COPY 14
++#endif
++#ifndef R_LINX_JUMP_SLOT
++# define R_LINX_JUMP_SLOT 12
++#endif
++#ifndef R_LINX_GLOB_DAT
++# define R_LINX_GLOB_DAT 13
++#endif
++#ifndef R_LINX_TLS_DTPMOD64
++# define R_LINX_TLS_DTPMOD64 28
++#endif
++#ifndef R_LINX_TLS_DTPREL64
++# define R_LINX_TLS_DTPREL64 29
++#endif
++#ifndef R_LINX_TLS_TPREL64
++# define R_LINX_TLS_TPREL64 30
++#endif
++#ifndef R_LINX_TLSDESC
++# define R_LINX_TLSDESC 31
++#endif
++#ifndef R_LINX_IRELATIVE
++# define R_LINX_IRELATIVE 32
++#endif
++
++#define ELF_MACHINE_JMP_SLOT R_LINX_JUMP_SLOT
++
++#define elf_machine_type_class(type)				\
++  ((ELF_RTYPE_CLASS_PLT * ((type) == ELF_MACHINE_JMP_SLOT	\
++			   || (type) == R_LINX_TLS_DTPREL64	\
++			   || (type) == R_LINX_TLS_DTPMOD64	\
++			   || (type) == R_LINX_TLS_TPREL64	\
++			   || (type) == R_LINX_TLSDESC))	\
++   | (ELF_RTYPE_CLASS_COPY * ((type) == R_LINX_COPY)))
++
++/* Return nonzero iff ELF header is compatible with the running host.  */
++static inline int __attribute_used__
++elf_machine_matches_host (const ElfW(Ehdr) *ehdr)
++{
++  return ehdr->e_machine == EM_LINXISA;
++}
++
++/* Return the run-time load address of the shared object.  */
++static inline ElfW(Addr)
++elf_machine_load_address (void)
++{
++  extern const ElfW(Ehdr) __ehdr_start attribute_hidden;
++  return (ElfW(Addr)) &__ehdr_start;
++}
++
++/* Return the link-time address of _DYNAMIC.  */
++static inline ElfW(Addr)
++elf_machine_dynamic (void)
++{
++  extern ElfW(Dyn) _DYNAMIC[] attribute_hidden;
++  return (ElfW(Addr)) _DYNAMIC - elf_machine_load_address ();
++}
++
++/* Initial entry point code for the dynamic linker.
++   The C function `_dl_start' is the real entry point; its return value
++   is the user program's entry point.  */
++#define RTLD_START asm (							\
++	".text\n\
++	.align 2\n\
++	.globl " LINX_STRINGIZE (ENTRY_POINT) "\n\
++	.hidden " LINX_STRINGIZE (ENTRY_POINT) "\n\
++	.globl _dl_start_user\n\
++	.type " LINX_STRINGIZE (ENTRY_POINT) ", @function\n\
++	.type _dl_start_user, @function\n\
++" LINX_STRINGIZE (ENTRY_POINT) ":\n\
++	C.BSTART.STD\n\
++	c.movr\tsp,\t->a0\n\
++	HL.BSTART.CALL\t_dl_start, 1f, ->ra\n\
++	C.BSTOP\n\
++1:\n\
++_dl_start_user:\n\
++	C.BSTART.STD\n\
++	c.movr\ta0,\t->s0\n\
++	ld\t[sp, zero],\t->a1\n\
++	addi\tsp,\t8,\t->a2\n\
++	slli\ta1,\t3,\t->a3\n\
++	add\ta2,\ta3,\t->a3\n\
++	addi\ta3,\t8,\t->a3\n\
++	addtpc\t_dl_fini,\t->s4\n\
++	addi\ts4,\t_dl_fini,\t->s4\n\
++	addtpc\t_rtld_local,\t->a0\n\
++	addi\ta0,\t_rtld_local,\t->a0\n\
++	ld\t[a0, zero],\t->a0\n\
++	HL.BSTART.CALL\t_dl_init, 2f, ->ra\n\
++	C.BSTOP\n\
++2:\n\
++	C.BSTART\tIND\n\
++	c.movr\ts4,\t->a0\n\
++	c.setc.tgt\ts0\n\
++	C.BSTOP\n\
++	.size " LINX_STRINGIZE (ENTRY_POINT) ", .-" LINX_STRINGIZE (ENTRY_POINT) "\n\
++	.size _dl_start_user, .-_dl_start_user\n\
++	.previous");
++
++/* Bias .got.plt entry by the offset requested by the PLT header.  */
++#define elf_machine_plt_value(map, reloc, value) (value)
++
++/* Names of architecture-specific auditing callback functions.  */
++#define ARCH_LA_PLTENTER linx_gnu_pltenter
++#define ARCH_LA_PLTEXIT  linx_gnu_pltexit
++
++static inline ElfW(Addr)
++elf_machine_fixup_plt (struct link_map *map, lookup_t t,
++		       const ElfW(Sym) *refsym, const ElfW(Sym) *sym,
++		       const ElfW(Rela) *reloc,
++		       ElfW(Addr) *reloc_addr, ElfW(Addr) value)
++{
++  return *reloc_addr = value;
++}
++
++#endif /* !dl_machine_h */
++
++#ifdef RESOLVE_MAP
++
++static inline void
++__attribute__ ((always_inline))
++elf_machine_rela_relative (ElfW(Addr) l_addr, const ElfW(Rela) *reloc,
++			   void *const reloc_addr)
++{
++  ElfW(Addr) value = l_addr + reloc->r_addend;
++  memcpy (reloc_addr, &value, sizeof (value));
++}
++
++/* Perform a relocation described by R_INFO at RELOC_ADDR.  */
++static inline void
++__attribute__ ((always_inline))
++elf_machine_rela (struct link_map *map, struct r_scope_elem *scope[],
++		  const ElfW(Rela) *reloc, const ElfW(Sym) *sym,
++		  const struct r_found_version *version,
++		  void *const reloc_addr, int skip_ifunc)
++{
++  const unsigned long int r_type = ELFW (R_TYPE) (reloc->r_info);
++  ElfW(Addr) *addr_field = (ElfW(Addr) *) reloc_addr;
++  const ElfW(Sym) *const __attribute__ ((unused)) refsym = sym;
++  struct link_map *sym_map = RESOLVE_MAP (map, scope, &sym, version, r_type);
++  ElfW(Addr) value = reloc->r_addend;
++
++  if (sym_map != NULL && sym != NULL)
++    value += SYMBOL_ADDRESS (sym_map, sym, true);
++
++  switch (r_type)
++    {
++    case R_LINX_NONE:
++      break;
++    case R_LINX_RELATIVE:
++      elf_machine_rela_relative (map->l_addr, reloc, addr_field);
++      break;
++    case R_LINX_JUMP_SLOT:
++    case R_LINX_GLOB_DAT:
++    case R_LINX_64:
++      *addr_field = value;
++      break;
++#ifndef RTLD_BOOTSTRAP
++    case R_LINX_TLS_DTPMOD64:
++      if (sym_map)
++	*addr_field = sym_map->l_tls_modid;
++      break;
++    case R_LINX_TLS_DTPREL64:
++      if (sym != NULL)
++	*addr_field = TLS_DTPREL_VALUE (sym) + reloc->r_addend;
++      break;
++    case R_LINX_TLS_TPREL64:
++      if (sym != NULL)
++	{
++	  CHECK_STATIC_TLS (map, sym_map);
++	  *addr_field = TLS_TPREL_VALUE (sym_map, sym) + reloc->r_addend;
++	}
++      break;
++    case R_LINX_COPY:
++      if (__glibc_likely (sym != NULL))
++	memcpy (reloc_addr, (void *) value, sym->st_size);
++      break;
++    case R_LINX_IRELATIVE:
++      value = map->l_addr + reloc->r_addend;
++      if (__glibc_likely (!skip_ifunc))
++	value = elf_ifunc_invoke (value);
++      *addr_field = value;
++      break;
++#endif
++    default:
++      _dl_reloc_bad_type (map, r_type, 0);
++      break;
++    }
++}
++
++static inline void
++__attribute__ ((always_inline))
++elf_machine_lazy_rel (struct link_map *map, struct r_scope_elem *scope[],
++		      ElfW(Addr) l_addr, const ElfW(Rela) *reloc,
++		      int skip_ifunc)
++{
++  ElfW(Addr) *const reloc_addr = (void *) (l_addr + reloc->r_offset);
++  const unsigned int r_type = ELFW (R_TYPE) (reloc->r_info);
++
++  if (__glibc_likely (r_type == R_LINX_JUMP_SLOT))
++    *reloc_addr += l_addr;
++  else if (__glibc_unlikely (r_type == R_LINX_IRELATIVE))
++    {
++      ElfW(Addr) value = l_addr + reloc->r_addend;
++      if (__glibc_likely (!skip_ifunc))
++	value = elf_ifunc_invoke (value);
++      *reloc_addr = value;
++    }
++  else if (__glibc_unlikely (r_type != R_LINX_NONE))
++    _dl_reloc_bad_type (map, r_type, 1);
++}
++
++/* Bring-up default: keep runtime setup minimal and non-lazy-specific.  */
++static inline int
++__attribute__ ((always_inline))
++elf_machine_runtime_setup (struct link_map *l, struct r_scope_elem *scope[],
++			   int lazy, int profile)
++{
++  (void) l;
++  (void) scope;
++  (void) lazy;
++  (void) profile;
++
++  /*
++   * Linx lazy PLT binding is not closed yet: .got.plt slots are emitted as
++   * zero-initialized and we do not install a resolver trampoline here. In that
++   * state, elf_machine_lazy_rel() would bias each unresolved JUMP_SLOT by
++   * l_addr and leave PLT0 targeting the object base instead of a callable
++   * resolver/symbol entry.
++   *
++   * Force eager binding until the Linx lazy PLT ABI is implemented end-to-end.
++   */
++  return 0;
++}
++
++#endif /* RESOLVE_MAP */
+diff --git a/sysdeps/linx/dl-prop.h b/sysdeps/linx/dl-prop.h
+new file mode 100644
+index 0000000..ce62b7c
+--- /dev/null
++++ b/sysdeps/linx/dl-prop.h
+@@ -0,0 +1,265 @@
++/* Support for PTO ISA identity notes.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _DL_PROP_H
++#define _DL_PROP_H
++
++#include <libintl.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++/* PTO ISA 0.58.6 ELF identity descriptor.  Keep this byte-for-byte in sync
++   with PTO-ISA/pto-spec spec/release-manifest.json.  The manifest's content
++   hash records release provenance and is not part of this wire descriptor.  */
++#define LINX_PTO_ISA_IDENTITY_JSON					\
++  "{\"encoding_abi\":\"pto-isa-0.58.6-mode-function-v1\","		\
++  "\"encoding_projection_sha256\":"					\
++  "\"a757f2e50ec8050d2131b6b9ad38657511df80cf3f9424d5f009ea6e0cc35839\"," \
++  "\"release\":\"0.58.6\"}"
++
++#define LINX_PTO_NOTE_SCAN_MAX 4096
++
++extern __typeof (__pread64) __pread64_nocancel;
++
++static inline void
++linx_pto_note_reject (struct link_map *l)
++{
++  l->l_mach.pto_isa_identity_invalid = 1;
++  l->l_mach.pto_isa_identity_valid = 0;
++}
++
++static inline bool
++linx_pto_add_overflow (ElfW(Addr) a, ElfW(Addr) b, ElfW(Addr) *result)
++{
++  *result = a + b;
++  return *result < a;
++}
++
++static inline bool
++linx_pto_note_range_loaded (struct link_map *l, ElfW(Addr) start,
++			    ElfW(Addr) size)
++{
++  ElfW(Addr) end;
++
++  if (linx_pto_add_overflow (start, size, &end))
++    return false;
++
++  for (unsigned int i = 0; i < l->l_phnum; ++i)
++    {
++      const ElfW(Phdr) *ph = &l->l_phdr[i];
++      ElfW(Addr) segment_start;
++      ElfW(Addr) segment_end;
++
++      if (ph->p_type != PT_LOAD)
++	continue;
++      if (linx_pto_add_overflow (l->l_addr, ph->p_vaddr, &segment_start))
++	continue;
++      if (linx_pto_add_overflow (segment_start, ph->p_memsz, &segment_end))
++	continue;
++      if (start >= segment_start && end <= segment_end)
++	return true;
++    }
++
++  return false;
++}
++
++static inline void
++linx_pto_check_one (struct link_map *l, const char *program)
++{
++  if (__glibc_unlikely (!l->l_mach.pto_isa_identity_valid
++			|| l->l_mach.pto_isa_identity_invalid))
++    {
++      const char *name = (l->l_name != NULL && *l->l_name != '\0'
++			  ? l->l_name
++			  : program != NULL ? program : "<main program>");
++      if (program != NULL)
++	_dl_fatal_printf ("%s: PTO ISA identity note missing or invalid"
++			  " (map=%s valid=%d invalid=%d)\n",
++			  name, l->l_name != NULL ? l->l_name : "-",
++			  l->l_mach.pto_isa_identity_valid,
++			  l->l_mach.pto_isa_identity_invalid);
++      else
++	_dl_signal_error (0, name, "dlopen",
++			  N_("PTO ISA identity note missing or invalid"));
++    }
++}
++
++static inline void
++linx_pto_check_searchlist (struct link_map *m, const char *program)
++{
++  for (unsigned int i = 0; i < m->l_searchlist.r_nlist; ++i)
++    {
++      struct link_map *l = m->l_searchlist.r_list[i]->l_real;
++
++#ifdef SHARED
++      if (is_rtld_link_map (l) || is_rtld_link_map (l->l_real))
++	continue;
++#endif
++
++      linx_pto_check_one (l, program);
++    }
++}
++
++static inline void __attribute__ ((always_inline))
++_rtld_main_check (struct link_map *m, const char *program)
++{
++  linx_pto_check_searchlist (m, program);
++}
++
++static inline void __attribute__ ((always_inline))
++_dl_open_check (struct link_map *m, int dlopen_mode)
++{
++  (void) dlopen_mode;
++  linx_pto_check_searchlist (m, NULL);
++}
++
++static inline void __attribute__ ((always_inline))
++linx_pto_process_note_bytes (struct link_map *l, const unsigned char *notes,
++				     size_t size)
++{
++  size_t offset = 0;
++
++  while (offset < size)
++    {
++      if (__glibc_unlikely (size - offset < sizeof (ElfW(Nhdr))))
++	break;
++
++      const ElfW(Nhdr) *note = (const void *) (notes + offset);
++      size_t name_offset = offset + sizeof (*note);
++      size_t name_size = ALIGN_UP (note->n_namesz, 4);
++      size_t desc_offset;
++      size_t desc_size = ALIGN_UP (note->n_descsz, 4);
++      size_t next;
++
++      if (__glibc_unlikely (name_size < note->n_namesz
++			    || __builtin_add_overflow (name_offset, name_size,
++						       &desc_offset)
++			    || desc_size < note->n_descsz
++			    || __builtin_add_overflow (desc_offset, desc_size,
++						       &next)
++			    || next <= offset))
++	{
++	  linx_pto_note_reject (l);
++	  return;
++	}
++
++      /* A prefix window may end in the middle of a note; ignore the
++	 trailing partial record (a missing identity is still rejected by
++	 the final searchlist check).  */
++      if (next > size || desc_offset > size
++	  || note->n_descsz > size - desc_offset)
++	break;
++
++      if (note->n_namesz == 4 && note->n_type == PTO_NT_ISA_IDENTITY
++		  && memcmp (notes + name_offset, ELF_NOTE_PTO, 4) == 0)
++		{
++	  const char *desc = (const char *) notes + desc_offset;
++	  const size_t expected_len = sizeof (LINX_PTO_ISA_IDENTITY_JSON) - 1;
++	  bool matches = (note->n_descsz == expected_len
++			  && memcmp (desc, LINX_PTO_ISA_IDENTITY_JSON,
++				     expected_len) == 0);
++
++	  if (__glibc_unlikely (!matches))
++	    {
++	      linx_pto_note_reject (l);
++	      return;
++	    }
++
++	  l->l_mach.pto_isa_identity_valid = 1;
++	}
++
++      offset = next;
++    }
++}
++
++static inline void __attribute__ ((always_inline))
++_dl_process_pt_note (struct link_map *l, int fd, const ElfW(Phdr) *ph)
++{
++  /* Other ELF note owners may use a different segment alignment.  Ignore
++     those segments here: a PTO identity is accepted only from a four-byte
++     aligned segment, and the final searchlist check rejects a missing one.  */
++  if (ph->p_align != 4)
++    return;
++
++  if (fd != -1)
++    {
++      unsigned char buf[LINX_PTO_NOTE_SCAN_MAX]
++	__attribute__ ((aligned (__alignof__ (ElfW(Nhdr)))));
++
++      if (__glibc_unlikely (ph->p_offset > INT64_MAX))
++	{
++	  linx_pto_note_reject (l);
++	  return;
++	}
++
++      /* GNU ld concatenates the per-object identity notes instead of
++	 synthesising one; the canonical record is at the start.  Scan a
++	 leading window so large note segments remain acceptable.  */
++      size_t size = ph->p_filesz;
++      if (size > sizeof (buf))
++	size = sizeof (buf);
++      if (size == 0)
++	return;
++
++      if (__glibc_unlikely (__pread64_nocancel (fd, buf, size, ph->p_offset)
++			    != (ssize_t) size))
++	{
++	  linx_pto_note_reject (l);
++	  return;
++	}
++
++	  linx_pto_process_note_bytes (l, buf, size);
++      return;
++    }
++
++  size_t size = ph->p_filesz;
++  if (size > LINX_PTO_NOTE_SCAN_MAX)
++    size = LINX_PTO_NOTE_SCAN_MAX;
++  if (size == 0)
++    return;
++
++  ElfW(Addr) start;
++  if (__glibc_unlikely (linx_pto_add_overflow (l->l_addr, ph->p_vaddr,
++				       &start)
++				|| !linx_pto_note_range_loaded (l, start, size)))
++    {
++      linx_pto_note_reject (l);
++      return;
++    }
++
++  linx_pto_process_note_bytes (l, (const void *) start, size);
++}
++
++/* Called for each property in the NT_GNU_PROPERTY_TYPE_0 note of L,
++   processing of the properties continues until this returns 0.  */
++static inline int __attribute__ ((always_inline))
++_dl_process_gnu_property (struct link_map *l, int fd, uint32_t type,
++			  uint32_t datasz, void *data)
++{
++  /* Continue until GNU_PROPERTY_1_NEEDED is found.  */
++  if (type == GNU_PROPERTY_1_NEEDED)
++    {
++      if (datasz == 4)
++	l->l_1_needed = *(unsigned int *) data;
++      return 0;
++    }
++  return 1;
++}
++
++#endif /* _DL_PROP_H */
+diff --git a/sysdeps/linx/dl-relocate-ld.h b/sysdeps/linx/dl-relocate-ld.h
+new file mode 100644
+index 0000000..c5e86fd
+--- /dev/null
++++ b/sysdeps/linx/dl-relocate-ld.h
+@@ -0,0 +1,27 @@
++/* Check if dynamic section should be relocated.  Linx version.
++   Copyright (C) 2021-2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _DL_RELOCATE_LD_H
++#define _DL_RELOCATE_LD_H
++
++/* Linx follows the RISC-V-style read-only dynamic-section contract.  Keeping
++   ld.so .dynamic entries unmodified during bootstrap avoids applying the load
++   bias both in elf_get_dynamic_info and later through D_PTR.  */
++#define DL_RO_DYN_SECTION 1
++
++#endif /* _DL_RELOCATE_LD_H */
+diff --git a/sysdeps/linx/dl-tls.h b/sysdeps/linx/dl-tls.h
+new file mode 100644
+index 0000000..e27a6f4
+--- /dev/null
++++ b/sysdeps/linx/dl-tls.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Thread-local storage handling in the ELF dynamic linker.  LinxISA version.
++   This file is part of the GNU C Library.
++ */
++
++#ifndef _DL_TLS_H
++#define _DL_TLS_H
++
++typedef struct
++{
++  unsigned long int ti_module;
++  unsigned long int ti_offset;
++} tls_index;
++
++#define TLS_TP_OFFSET 0
++#define TLS_DTV_OFFSET 0x800
++
++#define TLS_TPREL_VALUE(sym_map, sym) \
++  ((sym_map)->l_tls_offset + (sym)->st_value - TLS_TP_OFFSET)
++
++#define TLS_DTPREL_VALUE(sym) \
++  ((sym)->st_value - TLS_DTV_OFFSET)
++
++extern void *__tls_get_addr (tls_index *ti);
++
++#define __TLS_GET_ADDR(__ti) (__tls_get_addr (__ti) - TLS_DTV_OFFSET)
++
++#define TLS_DTV_UNALLOCATED ((void *) -1l)
++
++#endif /* _DL_TLS_H */
++
+diff --git a/sysdeps/linx/dl-trampoline.S b/sysdeps/linx/dl-trampoline.S
+new file mode 100644
+index 0000000..2311389
+--- /dev/null
++++ b/sysdeps/linx/dl-trampoline.S
+@@ -0,0 +1,36 @@
++/* Linx PLT runtime trampoline stubs.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.
++
++   Bring-up note:
++   This provides placeholder resolver/profile symbols so rtld links while
++   Linx lazy-binding trampolines are under development.  */
++
++	.text
++	.align 2
++
++	.globl _dl_runtime_resolve
++	.type _dl_runtime_resolve, @function
++_dl_runtime_resolve:
++	.long 0
++	.size _dl_runtime_resolve, . - _dl_runtime_resolve
++
++	.globl _dl_runtime_profile
++	.type _dl_runtime_profile, @function
++_dl_runtime_profile:
++	.long 0
++	.size _dl_runtime_profile, . - _dl_runtime_profile
+diff --git a/sysdeps/linx/jmpbuf-offsets.h b/sysdeps/linx/jmpbuf-offsets.h
+new file mode 100644
+index 0000000..d7bf1c6
+--- /dev/null
++++ b/sysdeps/linx/jmpbuf-offsets.h
+@@ -0,0 +1,23 @@
++/* Private macros for accessing __jmp_buf contents.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <jmpbuf-unwind.h>
++
++/* Helper for generic ____longjmp_chk().  */
++#define JB_FRAME_ADDRESS(buf) \
++  ((void *) _jmpbuf_sp (buf))
+diff --git a/sysdeps/linx/jmpbuf-unwind.h b/sysdeps/linx/jmpbuf-unwind.h
+new file mode 100644
+index 0000000..5523a90
+--- /dev/null
++++ b/sysdeps/linx/jmpbuf-unwind.h
+@@ -0,0 +1,41 @@
++/* Examine __jmp_buf for unwinding frames.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <setjmp.h>
++#include <stdint.h>
++#include <unwind.h>
++
++/* bits/setjmp.h stores s0..s8, then sp, then ra.  */
++static inline uintptr_t __attribute__ ((unused))
++_jmpbuf_sp (__jmp_buf regs)
++{
++  return (uintptr_t) regs[9];
++}
++
++/* Bring-up fallback:
++   Linx setjmp layout is not ABI-finalized yet, so use a conservative
++   unwind predicate to keep NPTL cleanup path buildable.  */
++#define _JMPBUF_UNWINDS(jmpbuf, address, demangle) 1
++
++#define _JMPBUF_CFA_UNWINDS_ADJ(_jmpbuf, _context, _adj) \
++  _JMPBUF_UNWINDS_ADJ (_jmpbuf, (void *) _Unwind_GetCFA (_context), _adj)
++
++#define _JMPBUF_UNWINDS_ADJ(_jmpbuf, _address, _adj) 1
++
++/* We use the normal longjmp for unwinding.  */
++#define __libc_unwind_longjmp(buf, val) __libc_longjmp (buf, val)
+diff --git a/sysdeps/linx/ldsodefs.h b/sysdeps/linx/ldsodefs.h
+new file mode 100644
+index 0000000..e98f1cb
+--- /dev/null
++++ b/sysdeps/linx/ldsodefs.h
+@@ -0,0 +1,44 @@
++/* Run-time dynamic linker data structures for loaded ELF shared objects.
++   Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _LINX_LDSODEFS_H
++#define _LINX_LDSODEFS_H 1
++
++#include <elf.h>
++
++struct La_linx_regs;
++struct La_linx_retval;
++
++#define ARCH_PLTENTER_MEMBERS                                              \
++    ElfW(Addr) (*linx_gnu_pltenter) (ElfW(Sym) *, unsigned int,            \
++                                     uintptr_t *, uintptr_t *,              \
++                                     const struct La_linx_regs *,           \
++                                     unsigned int *, const char *,          \
++                                     long int *);
++
++#define ARCH_PLTEXIT_MEMBERS                                               \
++    unsigned int (*linx_gnu_pltexit) (ElfW(Sym) *, unsigned int,           \
++                                      uintptr_t *, uintptr_t *,             \
++                                      const struct La_linx_regs *,          \
++                                      struct La_linx_retval *,              \
++                                      const char *);
++
++#include_next <ldsodefs.h>
++
++#endif
+diff --git a/sysdeps/linx/linkmap.h b/sysdeps/linx/linkmap.h
+new file mode 100644
+index 0000000..28425c3
+--- /dev/null
++++ b/sysdeps/linx/linkmap.h
+@@ -0,0 +1,23 @@
++/* Definition of link_map_machine.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++struct link_map_machine
++{
++  unsigned int pto_isa_identity_valid:1;
++  unsigned int pto_isa_identity_invalid:1;
++};
+diff --git a/sysdeps/linx/linx-libc-stubs.c b/sysdeps/linx/linx-libc-stubs.c
+new file mode 100644
+index 0000000..83b3c96
+--- /dev/null
++++ b/sysdeps/linx/linx-libc-stubs.c
+@@ -0,0 +1,147 @@
++/* Linx libc bring-up support stubs.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++static inline uint64_t
++linx_casd_aqrl (volatile void *ptr, uint64_t expected, uint64_t desired)
++{
++  register uint64_t old asm ("a0") = (uint64_t) ptr;
++  register uint64_t expect asm ("a1") = expected;
++  register uint64_t replacement asm ("a2") = desired;
++  asm volatile ("casd.aqrl [a0], a1, a2, ->a0"
++                : "+r" (old)
++                : "r" (expect), "r" (replacement)
++                : "memory");
++  return old;
++}
++
++/* Bring-up fallback for Linux syscall wrappers.  */
++long __syscall_error (long err);
++hidden_proto (__syscall_error)
++long
++__syscall_error (long err)
++{
++  __set_errno (-err);
++  return -1;
++}
++hidden_def (__syscall_error)
++
++/* Bring-up 64-bit atomic helper fallbacks.
++   Keep 32-bit helpers in fallback libgcc to avoid duplicate providers.  */
++uint64_t
++__atomic_load_8 (const volatile void *ptr, int memorder)
++{
++  (void) memorder;
++  return *(const volatile uint64_t *) ptr;
++}
++
++void
++__atomic_store_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  (void) memorder;
++  *(volatile uint64_t *) ptr = val;
++}
++
++uint64_t
++__atomic_exchange_8 (volatile void *ptr, uint64_t desired, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, desired) != old);
++  return old;
++}
++
++bool
++__atomic_compare_exchange_8 (volatile void *ptr, void *expected,
++                             uint64_t desired, bool weak,
++                             int success_memorder, int failure_memorder)
++{
++  uint64_t old;
++  uint64_t *exp = (uint64_t *) expected;
++
++  (void) weak;
++  (void) success_memorder;
++  (void) failure_memorder;
++
++  old = linx_casd_aqrl (ptr, *exp, desired);
++  if (old == *exp)
++    return true;
++
++  *exp = old;
++  return false;
++}
++
++uint64_t
++__atomic_fetch_add_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, old + val) != old);
++  return old;
++}
++
++uint64_t
++__atomic_fetch_sub_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, old - val) != old);
++  return old;
++}
++
++uint64_t
++__atomic_fetch_and_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, old & val) != old);
++  return old;
++}
++
++uint64_t
++__atomic_fetch_or_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, old | val) != old);
++  return old;
++}
++
++uint64_t
++__atomic_fetch_xor_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  uint64_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint64_t *) ptr;
++  while (linx_casd_aqrl (ptr, old, old ^ val) != old);
++  return old;
++}
+diff --git a/sysdeps/linx/linx-rtld-stubs.c b/sysdeps/linx/linx-rtld-stubs.c
+new file mode 100644
+index 0000000..8199b2c
+--- /dev/null
++++ b/sysdeps/linx/linx-rtld-stubs.c
+@@ -0,0 +1,147 @@
++/* Linx rtld bring-up support stubs.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++static inline void
++linx_rtld_barrier (void)
++{
++  __asm__ __volatile__ ("" ::: "memory");
++}
++
++static inline uint32_t
++linx_casw_aqrl (volatile void *ptr, uint32_t expected, uint32_t desired)
++{
++  register uint64_t old asm ("a0") = (uint64_t) ptr;
++  register uint64_t expect asm ("a1") = expected;
++  register uint64_t replacement asm ("a2") = desired;
++  asm volatile ("casw.aqrl [a0], a1, a2, ->a0"
++                : "+r" (old)
++                : "r" (expect), "r" (replacement)
++                : "memory");
++  return (uint32_t) old;
++}
++
++long __syscall_error (long err);
++hidden_proto (__syscall_error)
++long
++__syscall_error (long err)
++{
++  __set_errno (-err);
++  return -1;
++}
++hidden_def (__syscall_error)
++
++uint32_t
++__atomic_load_4 (const volatile void *ptr, int memorder)
++{
++  (void) memorder;
++  return *(const volatile uint32_t *) ptr;
++}
++
++void
++__atomic_store_4 (volatile void *ptr, uint32_t val, int memorder)
++{
++  (void) memorder;
++  *(volatile uint32_t *) ptr = val;
++}
++
++uint64_t
++__atomic_load_8 (const volatile void *ptr, int memorder)
++{
++  (void) memorder;
++  return *(const volatile uint64_t *) ptr;
++}
++
++void
++__atomic_store_8 (volatile void *ptr, uint64_t val, int memorder)
++{
++  (void) memorder;
++  *(volatile uint64_t *) ptr = val;
++}
++
++uint32_t
++__atomic_exchange_4 (volatile void *ptr, uint32_t desired, int memorder)
++{
++  uint32_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint32_t *) ptr;
++  while (linx_casw_aqrl (ptr, old, desired) != old);
++  return old;
++}
++
++bool
++__atomic_compare_exchange_4 (volatile void *ptr, void *expected,
++                             uint32_t desired, bool weak,
++                             int success_memorder, int failure_memorder)
++{
++  uint32_t old;
++  uint32_t *exp = (uint32_t *) expected;
++
++  (void) weak;
++  (void) success_memorder;
++  (void) failure_memorder;
++
++  old = linx_casw_aqrl (ptr, *exp, desired);
++  if (old == *exp)
++    return true;
++
++  *exp = old;
++  return false;
++}
++
++uint32_t
++__atomic_fetch_add_4 (volatile void *ptr, uint32_t val, int memorder)
++{
++  uint32_t old;
++  (void) memorder;
++  do
++    old = *(volatile uint32_t *) ptr;
++  while (linx_casw_aqrl (ptr, old, old + val) != old);
++  return old;
++}
++extern char **__environ attribute_hidden;
++
++char *
++getenv (const char *name)
++{
++  size_t len;
++  char **ep;
++
++  if (name == NULL || name[0] == '\0')
++    return NULL;
++
++  len = strlen (name);
++  ep = __environ;
++  while (ep != NULL && *ep != NULL)
++    {
++      if (name[0] == (*ep)[0]
++          && strncmp (name, *ep, len) == 0
++          && (*ep)[len] == '=')
++        return *ep + len + 1;
++      ++ep;
++    }
++
++  return NULL;
++}
++libc_hidden_def (getenv)
+diff --git a/sysdeps/linx/linx-rtld-sync.S b/sysdeps/linx/linx-rtld-sync.S
+new file mode 100644
+index 0000000..8661bd6
+--- /dev/null
++++ b/sysdeps/linx/linx-rtld-sync.S
+@@ -0,0 +1,23 @@
++/* Linx rtld fallback barrier symbol.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++ENTRY (__sync_synchronize)
++  ret
++END (__sync_synchronize)
+diff --git a/sysdeps/linx/linx32/Implies-after b/sysdeps/linx/linx32/Implies-after
+new file mode 100644
+index 0000000..39a34c5
+--- /dev/null
++++ b/sysdeps/linx/linx32/Implies-after
+@@ -0,0 +1 @@
++wordsize-32
+diff --git a/sysdeps/linx/linx64/Implies-after b/sysdeps/linx/linx64/Implies-after
+new file mode 100644
+index 0000000..a8cae95
+--- /dev/null
++++ b/sysdeps/linx/linx64/Implies-after
+@@ -0,0 +1 @@
++wordsize-64
+diff --git a/sysdeps/linx/linx64/arch-syscall.h b/sysdeps/linx/linx64/arch-syscall.h
+new file mode 100644
+index 0000000..3089c47
+--- /dev/null
++++ b/sysdeps/linx/linx64/arch-syscall.h
+@@ -0,0 +1,16 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Linx syscall numbers (bring-up).
++
++   glibc normally uses an autogenerated arch-syscall.h list rather than
++   <asm/unistd.h>. During the Linx bring-up we include the installed kernel
++   UAPI header to provide __NR_* definitions.  */
++
++#include <asm/unistd.h>
++
++/* Linx uses the regular 64-bit mmap syscall with byte offsets.  The generic
++   asm-generic UAPI also exposes __NR_mmap2 as an alias of __NR_mmap, which
++   makes glibc incorrectly select the page-shifted mmap2 ABI path.  Drop that
++   alias so the Linux common mmap code keeps offsets in bytes.  */
++#ifdef __NR_mmap2
++# undef __NR_mmap2
++#endif
+diff --git a/sysdeps/linx/memcmp.c b/sysdeps/linx/memcmp.c
+new file mode 100644
+index 0000000..b3be2a8
+--- /dev/null
++++ b/sysdeps/linx/memcmp.c
+@@ -0,0 +1,52 @@
++/* Scalar memcmp implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#undef memcmp
++
++#ifndef MEMCMP
++# define MEMCMP memcmp
++#endif
++
++int
++MEMCMP (const void *s1, const void *s2, size_t n)
++{
++  const volatile unsigned char *p1 = (const volatile unsigned char *) s1;
++  const volatile unsigned char *p2 = (const volatile unsigned char *) s2;
++
++  while (n-- != 0)
++    {
++      const unsigned char c1 = *p1++;
++      const unsigned char c2 = *p2++;
++      if (c1 != c2)
++	return c1 - c2;
++    }
++
++  return 0;
++}
++
++libc_hidden_builtin_def (MEMCMP)
++#ifdef weak_alias
++# undef bcmp
++weak_alias (memcmp, bcmp)
++#endif
++
++#undef __memcmpeq
++strong_alias (memcmp, __memcmpeq)
++libc_hidden_def (__memcmpeq)
+diff --git a/sysdeps/linx/nptl/pthreaddef.h b/sysdeps/linx/nptl/pthreaddef.h
+new file mode 100644
+index 0000000..d6d5659
+--- /dev/null
++++ b/sysdeps/linx/nptl/pthreaddef.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* pthread machine parameter definitions, LinxISA bring-up version.
++   This file is part of the GNU C Library.
++ */
++
++/* Default stack size.  */
++#define ARCH_STACK_DEFAULT_SIZE (2 * 1024 * 1024)
++
++/* Minimum guard size.  */
++#define ARCH_MIN_GUARD_SIZE 0
++
++/* Required stack pointer alignment at beginning.  */
++#define STACK_ALIGN 16
++
++/* Minimal stack size after allocating thread descriptor and guard size.  */
++#define MINIMAL_REST_STACK 2048
++
++/* Location of current stack frame.  */
++#define CURRENT_STACK_FRAME __builtin_frame_address (0)
++
+diff --git a/sysdeps/linx/nptl/tls.h b/sysdeps/linx/nptl/tls.h
+new file mode 100644
+index 0000000..a9a972c
+--- /dev/null
++++ b/sysdeps/linx/nptl/tls.h
+@@ -0,0 +1,117 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Definition for thread-local data handling.  NPTL/LinxISA bring-up version.
++   This file is part of the GNU C Library.
++ */
++
++#ifndef _LINX_TLS_H
++#define _LINX_TLS_H 1
++
++#include <dl-sysdep.h>
++
++#ifndef __ASSEMBLER__
++# include <stdbool.h>
++# include <stddef.h>
++# include <stdint.h>
++# include <dl-dtv.h>
++
++/* Bring-up: TP is a System Status Register (SSR 0x0000). */
++# define LINX_SSR_TP 0x0000
++
++static inline void *__linx_read_tp(void)
++{
++  void *tp;
++  __asm__ volatile ("ssrget %1, ->%0"
++                    : "=r" (tp)
++                    : "i" (LINX_SSR_TP)
++                    : "memory");
++  return tp;
++}
++
++static inline void __linx_write_tp(void *tp)
++{
++  __asm__ volatile ("ssrset %0, %1"
++                    :
++                    : "r" (tp), "i" (LINX_SSR_TP)
++                    : "memory");
++}
++
++# define READ_THREAD_POINTER() __linx_read_tp()
++
++/* Get system call information.  */
++# include <sysdep.h>
++
++/* The TP points to the start of the thread blocks.  */
++# define TLS_DTV_AT_TP 1
++# define TLS_TCB_AT_TP 0
++
++/* Get the thread descriptor definition.  */
++# include <nptl/descr.h>
++
++typedef struct
++{
++  dtv_t *dtv;
++  void *private;
++} tcbhead_t;
++
++/* This is the size of the initial TCB.  */
++# define TLS_INIT_TCB_SIZE 0
++# define TLS_TCB_SIZE 0
++
++/* This is the size we need before TCB - actually, it includes the TCB.  */
++# define TLS_PRE_TCB_SIZE \
++  (sizeof (struct pthread)                                                  \
++   + ((sizeof (tcbhead_t) + __alignof (struct pthread) - 1)                 \
++      & ~(__alignof (struct pthread) - 1)))
++
++/* The thread pointer points to the end of the TCB.  */
++# define TLS_TCB_OFFSET 0
++
++# define INSTALL_DTV(tcbp, dtvp) (((tcbhead_t *) (tcbp))[-1].dtv = (dtvp) + 1)
++# define INSTALL_NEW_DTV(dtv) (THREAD_DTV() = (dtv))
++# define GET_DTV(tcbp) (((tcbhead_t *) (tcbp))[-1].dtv)
++
++# define TLS_INIT_TP(tcbp) \
++  ({ __linx_write_tp ((char *) (tcbp) + TLS_TCB_OFFSET); true; })
++
++# define THREAD_DTV() \
++  (((tcbhead_t *) (READ_THREAD_POINTER () - TLS_TCB_OFFSET))[-1].dtv)
++
++# define THREAD_SELF \
++  ((struct pthread *) (READ_THREAD_POINTER ()                               \
++                       - TLS_TCB_OFFSET - TLS_PRE_TCB_SIZE))
++
++# define TLS_DEFINE_INIT_TP(tp, pd) \
++  void *tp = (void *) (pd) + TLS_TCB_OFFSET + TLS_PRE_TCB_SIZE
++
++/* libthread_db support is not yet implemented for LinxISA bring-up.
++   Keep DB_THREAD_SELF undefined so nptl_db does not attempt to emit
++   register descriptors for an ABI that is not finalized yet.  */
++
++# include <tcb-access.h>
++
++# define NO_TLS_OFFSET -1
++
++/* Get and set the global scope generation counter in struct pthread.  */
++# define THREAD_GSCOPE_FLAG_UNUSED 0
++# define THREAD_GSCOPE_FLAG_USED   1
++# define THREAD_GSCOPE_FLAG_WAIT   2
++# define THREAD_GSCOPE_RESET_FLAG() \
++  do                                                                    \
++    { int __res                                                         \
++        = atomic_exchange_release (&THREAD_SELF->header.gscope_flag,    \
++                                   THREAD_GSCOPE_FLAG_UNUSED);          \
++      if (__res == THREAD_GSCOPE_FLAG_WAIT)                             \
++        lll_futex_wake (&THREAD_SELF->header.gscope_flag, 1, LLL_PRIVATE); \
++    }                                                                   \
++  while (0)
++# define THREAD_GSCOPE_SET_FLAG() \
++  do                                                                    \
++    {                                                                   \
++      THREAD_SELF->header.gscope_flag = THREAD_GSCOPE_FLAG_USED;        \
++      atomic_write_barrier ();                                          \
++    }                                                                   \
++  while (0)
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* _LINX_TLS_H */
+diff --git a/sysdeps/linx/preconfigure b/sysdeps/linx/preconfigure
+new file mode 100644
+index 0000000..b622910
+--- /dev/null
++++ b/sysdeps/linx/preconfigure
+@@ -0,0 +1,12 @@
++# Local preconfigure fragment for sysdeps/linx.
++
++case "$machine" in
++linx64)
++  base_machine=linx
++  machine=linx/linx64
++  ;;
++linx32)
++  base_machine=linx
++  machine=linx/linx32
++  ;;
++esac
+diff --git a/sysdeps/linx/setjmp.S b/sysdeps/linx/setjmp.S
+new file mode 100644
+index 0000000..dc75405
+--- /dev/null
++++ b/sysdeps/linx/setjmp.S
+@@ -0,0 +1,57 @@
++/* setjmp for Linx.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++ENTRY (_setjmp)
++	C.BSTART.STD
++	addiw zero, 0, ->a1
++	j HIDDEN_JUMPTARGET (__sigsetjmp)
++END (_setjmp)
++libc_hidden_def (_setjmp)
++
++ENTRY (setjmp)
++	C.BSTART.STD
++	addiw zero, 1, ->a1
++	j HIDDEN_JUMPTARGET (__sigsetjmp)
++END (setjmp)
++
++ENTRY (__sigsetjmp)
++	C.BSTART.STD
++	sdi s0, [a0, 0]
++	sdi s1, [a0, 8]
++	sdi s2, [a0, 16]
++	sdi s3, [a0, 24]
++	sdi s4, [a0, 32]
++	sdi s5, [a0, 40]
++	sdi s6, [a0, 48]
++	sdi s7, [a0, 56]
++	sdi s8, [a0, 64]
++	sdi sp, [a0, 72]
++	sdi ra, [a0, 80]
++#if IS_IN (rtld)
++	c.movr zero, ->a0
++	C.BSTART.STD RET
++	c.setc.tgt ra
++	C.BSTOP
++#else
++	j __sigjmp_save
++#endif
++END (__sigsetjmp)
++hidden_def (__sigsetjmp)
++weak_alias (_setjmp, __GI__setjmp)
+diff --git a/sysdeps/linx/start.c b/sysdeps/linx/start.c
+new file mode 100644
+index 0000000..553ee0e
+--- /dev/null
++++ b/sysdeps/linx/start.c
+@@ -0,0 +1,53 @@
++/* Linx program startup for glibc.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++extern int main (int, char **, char **);
++extern int __libc_start_main (int (*)(int, char **, char **), int, char **,
++			      void (*) (void), void (*) (void),
++			      void (*) (void), void *);
++
++/* The first piece of initialized data.  */
++int __data_start = 0;
++weak_alias (__data_start, data_start)
++
++void _start_c (void (*rtld_fini) (void), long *sp)
++  __attribute__ ((noreturn, used, visibility ("hidden")));
++
++__attribute__ ((naked, noreturn, used))
++void
++_start (void)
++{
++  __asm__ volatile (
++      "C.BSTART.STD\n"
++      "c.movr\tsp,\t->a1\n"
++      "HL.BSTART.CALL\t_start_c, 1f, ->ra\n"
++      "C.BSTOP\n"
++      "1:\n"
++      "C.BSTART\tDIRECT, 1b\n"
++      "C.BSTOP\n");
++}
++
++void
++_start_c (void (*rtld_fini) (void), long *sp)
++{
++  int argc = (int) sp[0];
++  char **argv = (char **) (sp + 1);
++
++  __libc_start_main (main, argc, argv, 0, 0, rtld_fini, sp);
++  __builtin_unreachable ();
++}
+diff --git a/sysdeps/linx/strchr.c b/sysdeps/linx/strchr.c
+new file mode 100644
+index 0000000..dd98064
+--- /dev/null
++++ b/sysdeps/linx/strchr.c
+@@ -0,0 +1,47 @@
++/* Scalar strchr implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#undef strchr
++#undef index
++
++#ifdef STRCHR
++# define strchr STRCHR
++#endif
++
++char *
++strchr (const char *s, int c_in)
++{
++  const volatile unsigned char *p = (const volatile unsigned char *) s;
++  const unsigned char c = (unsigned char) c_in;
++
++  while (*p != '\0')
++    {
++      if (*p == c)
++	return (char *) p;
++      ++p;
++    }
++
++  return c == '\0' ? (char *) p : NULL;
++}
++
++#ifndef STRCHR
++weak_alias (strchr, index)
++libc_hidden_builtin_def (strchr)
++#endif
+diff --git a/sysdeps/linx/strchrnul.c b/sysdeps/linx/strchrnul.c
+new file mode 100644
+index 0000000..e1d22e8
+--- /dev/null
++++ b/sysdeps/linx/strchrnul.c
+@@ -0,0 +1,42 @@
++/* Scalar strchrnul implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#undef __strchrnul
++#undef strchrnul
++
++#ifdef STRCHRNUL
++# define __strchrnul STRCHRNUL
++#endif
++
++char *
++__strchrnul (const char *s, int c_in)
++{
++  const volatile unsigned char *p = (const volatile unsigned char *) s;
++  const unsigned char c = (unsigned char) c_in;
++
++  while (*p != '\0' && *p != c)
++    ++p;
++
++  return (char *) p;
++}
++#ifndef STRCHRNUL
++libc_hidden_def (__strchrnul)
++weak_alias (__strchrnul, strchrnul)
++#endif
+diff --git a/sysdeps/linx/strcmp.c b/sysdeps/linx/strcmp.c
+new file mode 100644
+index 0000000..cc468ab
+--- /dev/null
++++ b/sysdeps/linx/strcmp.c
+@@ -0,0 +1,43 @@
++/* Scalar strcmp implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#undef strcmp
++
++#ifndef STRCMP
++# define STRCMP strcmp
++#endif
++
++int
++STRCMP (const char *s1, const char *s2)
++{
++  const volatile unsigned char *p1 = (const volatile unsigned char *) s1;
++  const volatile unsigned char *p2 = (const volatile unsigned char *) s2;
++
++  while (1)
++    {
++      const unsigned char c1 = *p1++;
++      const unsigned char c2 = *p2++;
++
++      if (c1 == '\0' || c1 != c2)
++	return c1 - c2;
++    }
++}
++
++libc_hidden_builtin_def (STRCMP)
+diff --git a/sysdeps/linx/strlen.c b/sysdeps/linx/strlen.c
+new file mode 100644
+index 0000000..9bd671a
+--- /dev/null
++++ b/sysdeps/linx/strlen.c
+@@ -0,0 +1,38 @@
++/* Scalar strlen implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#ifdef STRLEN
++# define __strlen STRLEN
++#endif
++
++size_t
++__strlen (const char *s)
++{
++  const volatile unsigned char *p = (const volatile unsigned char *) s;
++
++  while (*p != '\0')
++    ++p;
++
++  return (const char *) p - s;
++}
++#ifndef STRLEN
++weak_alias (__strlen, strlen)
++libc_hidden_builtin_def (strlen)
++#endif
+diff --git a/sysdeps/linx/strncmp.c b/sysdeps/linx/strncmp.c
+new file mode 100644
+index 0000000..d47f108
+--- /dev/null
++++ b/sysdeps/linx/strncmp.c
+@@ -0,0 +1,46 @@
++/* Scalar strncmp implementation.  Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++
++#undef strncmp
++
++#ifndef STRNCMP
++# define STRNCMP strncmp
++#endif
++
++int
++STRNCMP (const char *s1, const char *s2, size_t n)
++{
++  const volatile unsigned char *p1 = (const volatile unsigned char *) s1;
++  const volatile unsigned char *p2 = (const volatile unsigned char *) s2;
++
++  while (n != 0)
++    {
++      const unsigned char c1 = *p1++;
++      const unsigned char c2 = *p2++;
++
++      if (c1 == '\0' || c1 != c2)
++	return c1 - c2;
++
++      --n;
++    }
++
++  return 0;
++}
++libc_hidden_builtin_def (STRNCMP)
+diff --git a/sysdeps/linx/thread_pointer.h b/sysdeps/linx/thread_pointer.h
+new file mode 100644
+index 0000000..6b3eda1
+--- /dev/null
++++ b/sysdeps/linx/thread_pointer.h
+@@ -0,0 +1,33 @@
++/* __thread_pointer definition.  LinxISA version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _SYS_THREAD_POINTER_H
++#define _SYS_THREAD_POINTER_H 1
++
++static inline void *
++__thread_pointer (void)
++{
++  void *__thread_register;
++  __asm__ volatile ("ssrget %1, ->%0"
++                    : "=r" (__thread_register)
++                    : "i" (0)
++                    : "memory");
++  return __thread_register;
++}
++
++#endif /* _SYS_THREAD_POINTER_H */
+diff --git a/sysdeps/unix/sysv/linux/linx/Implies b/sysdeps/unix/sysv/linux/linx/Implies
+new file mode 100644
+index 0000000..82c3909
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/Implies
+@@ -0,0 +1 @@
++linx/nptl
+diff --git a/sysdeps/unix/sysv/linux/linx/bits/procfs.h b/sysdeps/unix/sysv/linux/linx/bits/procfs.h
+new file mode 100644
+index 0000000..25031be
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/bits/procfs.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Architecture-specific procfs register set types for LinxISA (bring-up).
++   This file is part of the GNU C Library.
++ */
++
++#ifndef _LINX_BITS_PROCFS_H
++#define _LINX_BITS_PROCFS_H 1
++
++#include <stdint.h>
++
++/* General-purpose register type. */
++typedef unsigned long int elf_greg_t;
++
++/* General-purpose register set: user_pt_regs (R0..R23 + PC).  */
++typedef elf_greg_t elf_gregset_t[25];
++
++/* Floating-point register set (placeholder for bring-up).  */
++typedef struct
++{
++  uint64_t fpregs[32];
++} elf_fpregset_t;
++
++#endif /* _LINX_BITS_PROCFS_H */
+diff --git a/sysdeps/unix/sysv/linux/linx/clone.S b/sysdeps/unix/sysv/linux/linx/clone.S
+new file mode 100644
+index 0000000..f9797e9
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/clone.S
+@@ -0,0 +1,89 @@
++/* Linux clone wrapper for LinxISA.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sysdep.h>
++
++/* int clone(int (*fn)(void *arg), void *child_stack, int flags, void *arg,
++             void *parent_tidptr, void *tls, void *child_tidptr)
++
++   The public prototype is variadic, and Linx passes every argument of a
++   variadic call on the stack (8-byte slots).  */
++
++ENTRY (__clone)
++	C.BSTART.STD
++	ldi	[sp, 0],	->a0
++	ldi	[sp, 8],	->a1
++	ldi	[sp, 16],	->a2
++	ldi	[sp, 24],	->a3
++	ldi	[sp, 32],	->a4
++	ldi	[sp, 40],	->a5
++	ldi	[sp, 48],	->a6
++
++	/* Align the child stack to 16 bytes and reserve two slots for
++	   the function pointer and argument.  */
++	andi	a1, -16,	->a1
++	subi	a1, 16,	->a1
++	sdi	a0, [a1, 0]
++	sdi	a3, [a1, 8]
++
++	/* Clone syscall ABI (CONFIG_CLONE_BACKWARDS):
++	   a0 = flags, a1 = newsp, a2 = parent_tidptr, a3 = tls,
++	   a4 = child_tidptr.  */
++	c.movr	a2,	->a0
++	c.movr	a4,	->a2
++	c.movr	a5,	->a3
++	c.movr	a6,	->a4
++	addiw	zero, 220,	->a7
++	acrc 1
++	C.BSTOP
++
++	/* Error: a0 < 0.  */
++	C.BSTART COND, .Lerror
++	setc.lt	a0, zero
++
++	/* Child: a0 == 0.  */
++	C.BSTART COND, .Lchild
++	setc.eq	a0, zero
++
++	/* Parent: return the child pid.  */
++	C.BSTART.STD RET
++	setc.tgt	ra
++	C.BSTOP
++
++.Lchild:
++	C.BSTART.STD
++	ldi	[sp, 0],	->a1
++	ldi	[sp, 8],	->a0
++	c.setc.tgt	a1
++	BSTART.ICALL .Lexit, ->ra
++
++.Lexit:
++	C.BSTART.STD
++	addiw	zero, 93,	->a7
++	acrc 1
++	C.BSTOP
++	C.BSTART DIRECT, .Lexit
++	C.BSTOP
++
++.Lerror:
++	C.BSTART.STD
++	j __syscall_error
++END (__clone)
++
++libc_hidden_def (__clone)
++weak_alias (__clone, clone)
+diff --git a/sysdeps/unix/sysv/linux/linx/dl-fileid.h b/sysdeps/unix/sysv/linux/linx/dl-fileid.h
+new file mode 100644
+index 0000000..55445e2
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/dl-fileid.h
+@@ -0,0 +1,61 @@
++/* File identity for the dynamic linker.  Linux/Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <stdbool.h>
++#include <errno.h>
++#include <sys/stat.h>
++#include <sysdep.h>
++#include <arch-syscall.h>
++#include <kernel_stat.h>
++
++/* Linx currently reuses the generic syscall table, but asm-generic only
++   exposes the new-stat numbers when __ARCH_WANT_NEW_STAT is defined.  The
++   dynamic linker's file-id helper is built in contexts that do not set that
++   flag, so provide the known generic fallback locally.  */
++#ifndef __NR_fstat
++# define __NR_fstat 80
++#endif
++
++struct r_file_id
++  {
++    dev_t dev;
++    ino64_t ino;
++  };
++
++static inline bool
++_dl_get_file_id (int fd, struct r_file_id *id)
++{
++  struct kernel_stat st;
++  long int r = INTERNAL_SYSCALL_NCS_CALL (__NR_fstat, fd, &st);
++
++  if (INTERNAL_SYSCALL_ERROR_P (r))
++    {
++      __set_errno (-r);
++      return false;
++    }
++
++  id->dev = st.st_dev;
++  id->ino = st.st_ino;
++  return true;
++}
++
++static inline bool
++_dl_file_id_match_p (const struct r_file_id *a, const struct r_file_id *b)
++{
++  return a->dev == b->dev && a->ino == b->ino;
++}
+diff --git a/sysdeps/unix/sysv/linux/linx/dl-writev.h b/sysdeps/unix/sysv/linux/linx/dl-writev.h
+new file mode 100644
+index 0000000..e005467
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/dl-writev.h
+@@ -0,0 +1,30 @@
++/* Message-writing for the dynamic linker.  Linx Linux version.
++   Copyright (C) 2013-2026 Free Software Foundation, Inc.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public License as
++   published by the Free Software Foundation; either version 2.1 of the
++   License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library.  If not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <sys/uio.h>
++#include <sysdep.h>
++
++/* Linx bring-up keeps rtld diagnostics on plain write(2) until writev(2)
++   is validated across the kernel and QEMU path.  */
++static inline void
++_dl_writev (int fd, const struct iovec *iov, size_t niov)
++{
++  for (size_t i = 0; i < niov; ++i)
++    if (iov[i].iov_len != 0)
++      INTERNAL_SYSCALL_CALL (write, fd, iov[i].iov_base, iov[i].iov_len);
++}
+diff --git a/sysdeps/unix/sysv/linux/linx/fstat64.c b/sysdeps/unix/sysv/linux/linx/fstat64.c
+new file mode 100644
+index 0000000..c536a05
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/fstat64.c
+@@ -0,0 +1,70 @@
++/* Get file status.  Linux/Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#define __fstat __redirect___fstat
++#define fstat __redirect_fstat
++#include <sys/stat.h>
++#undef __fstat
++#undef fstat
++#include <fcntl.h>
++#ifndef __ARCH_WANT_NEW_STAT
++# define __ARCH_WANT_NEW_STAT 1
++#endif
++#include <asm/unistd.h>
++#include <internal-stat.h>
++#include <errno.h>
++
++int
++__fstat64_time64 (int fd, struct __stat64_t64 *buf)
++{
++  struct kernel_stat kst;
++  long int r = INTERNAL_SYSCALL_NCS_CALL (__NR3264_fstat, fd, &kst);
++  if (!INTERNAL_SYSCALL_ERROR_P (r))
++    {
++    __cp_kstat_stat64_t64 (&kst, buf);
++      return 0;
++    }
++
++  return INLINE_SYSCALL_ERROR_RETURN_VALUE (-r);
++}
++#if __TIMESIZE != 64
++hidden_def (__fstat64_time64)
++
++int
++__fstat64 (int fd, struct stat64 *buf)
++{
++  if (fd < 0)
++    {
++      __set_errno (EBADF);
++      return -1;
++    }
++
++  struct __stat64_t64 st_t64;
++  return __fstat64_time64 (fd, &st_t64)
++         ?: __cp_stat64_t64_stat64 (&st_t64, buf);
++}
++#endif
++
++#undef __fstat
++#undef fstat
++
++hidden_def (__fstat64)
++weak_alias (__fstat64, fstat64)
++
++strong_alias (__fstat64, __fstat)
++weak_alias (__fstat64, fstat)
+diff --git a/sysdeps/unix/sysv/linux/linx/fstatat64.c b/sysdeps/unix/sysv/linux/linx/fstatat64.c
+new file mode 100644
+index 0000000..306ca16
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/fstatat64.c
+@@ -0,0 +1,68 @@
++/* Get file status.  Linux/Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#define __fstatat __redirect___fstatat
++#define fstatat __redirect_fstatat
++#include <sys/stat.h>
++#include <fcntl.h>
++#ifndef __ARCH_WANT_NEW_STAT
++# define __ARCH_WANT_NEW_STAT 1
++#endif
++#include <asm/unistd.h>
++#include <string.h>
++#include <sysdep.h>
++#include <time.h>
++#include <sys/sysmacros.h>
++#include <internal-stat.h>
++
++int
++__fstatat64_time64 (int fd, const char *file, struct __stat64_t64 *buf,
++                    int flag)
++{
++  struct kernel_stat kst;
++  long int r = INTERNAL_SYSCALL_NCS_CALL (__NR3264_fstatat, fd, file,
++                                          &kst, flag);
++  if (!INTERNAL_SYSCALL_ERROR_P (r))
++    {
++    __cp_kstat_stat64_t64 (&kst, buf);
++      return 0;
++    }
++
++  return INLINE_SYSCALL_ERROR_RETURN_VALUE (-r);
++}
++#if __TIMESIZE != 64
++hidden_def (__fstatat64_time64)
++
++int
++__fstatat64 (int fd, const char *file, struct stat64 *buf, int flags)
++{
++  struct __stat64_t64 st_t64;
++  return __fstatat64_time64 (fd, file, &st_t64, flags)
++         ?: __cp_stat64_t64_stat64 (&st_t64, buf);
++}
++#endif
++
++#undef __fstatat
++#undef fstatat
++
++hidden_def (__fstatat64)
++weak_alias (__fstatat64, fstatat64)
++
++strong_alias (__fstatat64, __fstatat)
++weak_alias (__fstatat64, fstatat)
++strong_alias (__fstatat64, __GI___fstatat);
+diff --git a/sysdeps/unix/sysv/linux/linx/kernel-features.h b/sysdeps/unix/sysv/linux/linx/kernel-features.h
+new file mode 100644
+index 0000000..a4a56d3
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/kernel-features.h
+@@ -0,0 +1,26 @@
++/* Set flags signalling availability of kernel features based on given
++   kernel version number.  LinxISA version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include_next <kernel-features.h>
++
++/* Linx uses the clone syscall argument order of CONFIG_CLONE_BACKWARDS
++   (flags, newsp, parent_tidptr, tls, child_tidptr), matching the Linux
++   port and qemu's TARGET_CLONE_BACKWARDS.  */
++#undef __ASSUME_CLONE_DEFAULT
++#define __ASSUME_CLONE_BACKWARDS 1
+diff --git a/sysdeps/unix/sysv/linux/linx/kernel_stat.h b/sysdeps/unix/sysv/linux/linx/kernel_stat.h
+new file mode 100644
+index 0000000..9aec11f
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/kernel_stat.h
+@@ -0,0 +1,49 @@
++/* Definition of `struct stat' used by the Linx kernel.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#ifndef _LINUX_LINX_KERNEL_STAT_H
++#define _LINUX_LINX_KERNEL_STAT_H 1
++
++struct kernel_stat
++{
++  __dev_t st_dev;
++  __ino64_t st_ino;
++  __mode_t st_mode;
++  __nlink_t st_nlink;
++  __uid_t st_uid;
++  __gid_t st_gid;
++  __dev_t st_rdev;
++  unsigned long int __pad;
++  __off64_t st_size;
++  __blksize_t st_blksize;
++  int __pad2;
++  __blkcnt64_t st_blocks;
++  __syscall_slong_t st_atime_sec;
++  __syscall_slong_t st_atime_nsec;
++  __syscall_slong_t st_mtime_sec;
++  __syscall_slong_t st_mtime_nsec;
++  __syscall_slong_t st_ctime_sec;
++  __syscall_slong_t st_ctime_nsec;
++  unsigned int __unused[2];
++};
++
++#define STAT_IS_KERNEL_STAT 0
++#define XSTAT_IS_XSTAT64 1
++#define STATFS_IS_STATFS64 __STATFS_MATCHES_STATFS64
++
++#endif /* _LINUX_LINX_KERNEL_STAT_H  */
+diff --git a/sysdeps/unix/sysv/linux/linx/kstat_cp.h b/sysdeps/unix/sysv/linux/linx/kstat_cp.h
+new file mode 100644
+index 0000000..db5c9f0
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/kstat_cp.h
+@@ -0,0 +1,66 @@
++/* Struct kernel_stat to stat/stat64 conversion for Linux/Linx.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <string.h>
++#include <sys/stat.h>
++#include <kernel_stat.h>
++
++static inline long int
++__cp_kstat_stat (const struct kernel_stat *kst, struct stat *st)
++{
++  memset (st, 0, sizeof (*st));
++  st->st_dev = kst->st_dev;
++  st->st_ino = kst->st_ino;
++  st->st_mode = kst->st_mode;
++  st->st_nlink = kst->st_nlink;
++  st->st_uid = kst->st_uid;
++  st->st_gid = kst->st_gid;
++  st->st_rdev = kst->st_rdev;
++  st->st_size = kst->st_size;
++  st->st_blksize = kst->st_blksize;
++  st->st_blocks = kst->st_blocks;
++  st->st_atim.tv_sec = kst->st_atime_sec;
++  st->st_atim.tv_nsec = kst->st_atime_nsec;
++  st->st_mtim.tv_sec = kst->st_mtime_sec;
++  st->st_mtim.tv_nsec = kst->st_mtime_nsec;
++  st->st_ctim.tv_sec = kst->st_ctime_sec;
++  st->st_ctim.tv_nsec = kst->st_ctime_nsec;
++  return 0;
++}
++
++static inline void
++__cp_kstat_stat64_t64 (const struct kernel_stat *kst, struct __stat64_t64 *st)
++{
++  memset (st, 0, sizeof (*st));
++  st->st_dev = kst->st_dev;
++  st->st_ino = kst->st_ino;
++  st->st_mode = kst->st_mode;
++  st->st_nlink = kst->st_nlink;
++  st->st_uid = kst->st_uid;
++  st->st_gid = kst->st_gid;
++  st->st_rdev = kst->st_rdev;
++  st->st_size = kst->st_size;
++  st->st_blksize = kst->st_blksize;
++  st->st_blocks = kst->st_blocks;
++  st->st_atim.tv_sec = kst->st_atime_sec;
++  st->st_atim.tv_nsec = kst->st_atime_nsec;
++  st->st_mtim.tv_sec = kst->st_mtime_sec;
++  st->st_mtim.tv_nsec = kst->st_mtime_nsec;
++  st->st_ctim.tv_sec = kst->st_ctime_sec;
++  st->st_ctim.tv_nsec = kst->st_ctime_nsec;
++}
+diff --git a/sysdeps/unix/sysv/linux/linx/mmap64.c b/sysdeps/unix/sysv/linux/linx/mmap64.c
+new file mode 100644
+index 0000000..ee35a23
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/mmap64.c
+@@ -0,0 +1,50 @@
++/* mmap - map files or devices into memory.  Linux/Linx version.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <unistd.h>
++#include <sys/mman.h>
++#include <sysdep.h>
++#include <mmap_internal.h>
++
++#define MMAP_OFF_HIGH_MASK  0x0
++#define MMAP_OFF_MASK (MMAP_OFF_HIGH_MASK | MMAP_OFF_LOW_MASK)
++
++#ifndef MMAP_PREPARE
++# define MMAP_PREPARE(addr, len, prot, flags, fd, offset)
++#endif
++
++void *
++__mmap64 (void *addr, size_t len, int prot, int flags, int fd, off64_t offset)
++{
++  MMAP_CHECK_PAGE_UNIT ();
++
++  if (offset & MMAP_OFF_MASK)
++    return (void *) INLINE_SYSCALL_ERROR_RETURN_VALUE (EINVAL);
++
++  MMAP_PREPARE (addr, len, prot, flags, fd, offset);
++  return (void *) MMAP_CALL (mmap, addr, len, prot, flags, fd, offset);
++}
++weak_alias (__mmap64, mmap64)
++libc_hidden_def (__mmap64)
++
++#ifdef __OFF_T_MATCHES_OFF64_T
++static_weak_alias (__mmap64, mmap)
++strong_alias (__mmap64, __mmap)
++libc_hidden_def (__mmap)
++#endif
+diff --git a/sysdeps/unix/sysv/linux/linx/shlib-versions b/sysdeps/unix/sysv/linux/linx/shlib-versions
+new file mode 100644
+index 0000000..92434e9
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/shlib-versions
+@@ -0,0 +1,4 @@
++# Linx bring-up starts its shared ABI at the LFS glibc version; there are no
++# historical GLIBC_2.0/2.1 compat symbols to build (and no __NR_ipc).
++DEFAULT		GLIBC_2.44
++ld=ld-linux-linx64.so.1
+diff --git a/sysdeps/unix/sysv/linux/linx/sys/user.h b/sysdeps/unix/sysv/linux/linx/sys/user.h
+new file mode 100644
+index 0000000..cae5993
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/sys/user.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* <sys/user.h> for LinxISA Linux user register ABI.  */
++
++#ifndef _SYS_USER_H
++#define _SYS_USER_H 1
++
++/* Prefer kernel UAPI register layout when available to keep ptrace ABI in
++   sync with the configured linux-headers set.  */
++#include <asm/ptrace.h>
++
++#if !defined(_ASM_LINX_PTRACE_H) && !defined(_UAPI_ASM_LINX_PTRACE_H)
++struct user_pt_regs
++{
++  unsigned long regs[25];
++};
++#endif
++
++#if !defined(_ASM_RISCV_PTRACE_H) && !defined(_ASM_LINX_PTRACE_H) \
++    && !defined(_ASM_PTRACE_H)
++struct user_regs_struct
++{
++  unsigned long regs[25];
++};
++#endif
++
++#endif /* _SYS_USER_H */
+diff --git a/sysdeps/unix/sysv/linux/linx/sysdep.h b/sysdeps/unix/sysv/linux/linx/sysdep.h
+new file mode 100644
+index 0000000..0a5142d
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/sysdep.h
+@@ -0,0 +1,256 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Assembly/C macros for LinxISA Linux syscalls (bring-up).
++   This file is part of the GNU C Library.
++
++   NOTE: LinxISA is a block-structured ISA. Linux-style syscalls use
++   `acrc 1` with the following convention:
++     a7 = syscall number
++     a0..a5 = args
++     a0 = return value (negative errno in range [-4095, -1] on error)
++ */
++
++#ifndef _LINUX_LINX_SYSDEP_H
++#define _LINUX_LINX_SYSDEP_H 1
++
++#include <sysdeps/unix/sysv/linux/sysdep.h>
++#include <sysdeps/unix/sysdep.h>
++#include <tls.h>
++
++#undef SYS_ify
++#define SYS_ify(syscall_name) __NR_##syscall_name
++
++#ifdef __ASSEMBLER__
++
++/* We intentionally keep the assembler side minimal for bring-up. */
++
++#undef ENTRY
++#define ENTRY(name)            \
++  .globl name;                \
++  .type  name, @function;     \
++name:
++
++#undef END
++#define END(name)              \
++  .size name, .-name
++
++#define L(label) .L##label
++
++/* System call wrapper helper.
++   TODO: once Linx has a dedicated syscall instruction, use it. */
++#undef PSEUDO
++#define PSEUDO(name, syscall_name, args)                        \
++  .text;                                                        \
++  .align 2;                                                     \
++  ENTRY (name);                                                 \
++  C.BSTART.STD;                                                 \
++  /* a7 = syscall number */                                     \
++  addiw zero, SYS_ify (syscall_name), ->a7;                     \
++  acrc 1;                                                       \
++  C.BSTOP;                                                      \
++  C.BSTART;                                                     \
++  /* errors are returned as -errno in a0 */                     \
++  /* a7 = -4096: LUI sign-extends its 20-bit immediate */       \
++  lui 1048575, ->a7;                                            \
++  /* if a0 > -4096 then error */                                \
++  C.BSTART COND, .Lsyscall_error##name;                         \
++  setc.ltu a7, a0;
++
++#undef PSEUDO_END
++#define PSEUDO_END(name)                                        \
++.Lsyscall_error##name:                                          \
++  /* Tail-call to generic handler in libc. */                   \
++  j __syscall_error;                                            \
++  END (name)
++
++#undef PSEUDO_NOERRNO
++#define PSEUDO_NOERRNO(name, syscall_name, args)                \
++  .text;                                                        \
++  .align 2;                                                     \
++  ENTRY (name);                                                 \
++  C.BSTART.STD;                                                 \
++  addiw zero, SYS_ify (syscall_name), ->a7;                     \
++  acrc 1;                                                       \
++  C.BSTOP;
++
++#undef PSEUDO_END_NOERRNO
++#define PSEUDO_END_NOERRNO(name) END (name)
++
++#undef PSEUDO_ERRVAL
++#define PSEUDO_ERRVAL(name, syscall_name, args)                 \
++  PSEUDO_NOERRNO (name, syscall_name, args)                     \
++  C.BSTART.STD;                                                 \
++  neg a0, a0;
++
++#undef PSEUDO_END_ERRVAL
++#define PSEUDO_END_ERRVAL(name) END (name)
++
++#undef ret_NOERRNO
++#define ret_NOERRNO C.BSTART.STD RET
++#undef ret_ERRVAL
++#define ret_ERRVAL C.BSTART.STD RET
++#undef ret
++#define ret C.BSTART.STD RET
++
++#else /* !__ASSEMBLER__ */
++
++#undef HAVE_INTERNAL_BRK_ADDR_SYMBOL
++#define HAVE_INTERNAL_BRK_ADDR_SYMBOL 1
++
++#define INTERNAL_SYSCALL(name, nr, args...) \
++  internal_syscall##nr (SYS_ify (name), args)
++
++#define INTERNAL_SYSCALL_NCS(number, nr, args...) \
++  internal_syscall##nr (number, args)
++
++/* LinxISA Linux userspace syscall trap. */
++#define __SYSCALL_INSN "acrc 1\n\tc.bstop\n\tC.BSTART\n\t"
++#define __SYSCALL_CLOBBERS "x0", "x1", "x2", "x3", "memory"
++
++#define internal_syscall0(number, dummy...)                             \
++({                                                                      \
++  long int _sys_result;                                                 \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0");                                  \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "=r" (__a0)                                     \
++                      : "r" (__a7)                                      \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall1(number, arg0)                                 \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7)                                      \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall2(number, arg0, arg1)                           \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  long int _arg1 = (long int) (arg1);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    register long int __a1 asm ("a1") = _arg1;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7), "r" (__a1)                          \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall3(number, arg0, arg1, arg2)                     \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  long int _arg1 = (long int) (arg1);                                   \
++  long int _arg2 = (long int) (arg2);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    register long int __a1 asm ("a1") = _arg1;                          \
++    register long int __a2 asm ("a2") = _arg2;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7), "r" (__a1), "r" (__a2)              \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall4(number, arg0, arg1, arg2, arg3)               \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  long int _arg1 = (long int) (arg1);                                   \
++  long int _arg2 = (long int) (arg2);                                   \
++  long int _arg3 = (long int) (arg3);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    register long int __a1 asm ("a1") = _arg1;                          \
++    register long int __a2 asm ("a2") = _arg2;                          \
++    register long int __a3 asm ("a3") = _arg3;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7), "r" (__a1), "r" (__a2), "r" (__a3)  \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall5(number, arg0, arg1, arg2, arg3, arg4)         \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  long int _arg1 = (long int) (arg1);                                   \
++  long int _arg2 = (long int) (arg2);                                   \
++  long int _arg3 = (long int) (arg3);                                   \
++  long int _arg4 = (long int) (arg4);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    register long int __a1 asm ("a1") = _arg1;                          \
++    register long int __a2 asm ("a2") = _arg2;                          \
++    register long int __a3 asm ("a3") = _arg3;                          \
++    register long int __a4 asm ("a4") = _arg4;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7), "r" (__a1), "r" (__a2), "r" (__a3), \
++                        "r" (__a4)                                      \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++#define internal_syscall6(number, arg0, arg1, arg2, arg3, arg4, arg5)   \
++({                                                                      \
++  long int _sys_result;                                                 \
++  long int _arg0 = (long int) (arg0);                                   \
++  long int _arg1 = (long int) (arg1);                                   \
++  long int _arg2 = (long int) (arg2);                                   \
++  long int _arg3 = (long int) (arg3);                                   \
++  long int _arg4 = (long int) (arg4);                                   \
++  long int _arg5 = (long int) (arg5);                                   \
++  {                                                                     \
++    register long int __a7 asm ("a7") = (number);                       \
++    register long int __a0 asm ("a0") = _arg0;                          \
++    register long int __a1 asm ("a1") = _arg1;                          \
++    register long int __a2 asm ("a2") = _arg2;                          \
++    register long int __a3 asm ("a3") = _arg3;                          \
++    register long int __a4 asm ("a4") = _arg4;                          \
++    register long int __a5 asm ("a5") = _arg5;                          \
++    __asm__ volatile (__SYSCALL_INSN                                    \
++                      : "+r" (__a0)                                     \
++                      : "r" (__a7), "r" (__a1), "r" (__a2), "r" (__a3), \
++                        "r" (__a4), "r" (__a5)                          \
++                      : __SYSCALL_CLOBBERS);                            \
++    _sys_result = __a0;                                                 \
++  }                                                                     \
++  _sys_result;                                                          \
++})
++
++extern long int __syscall_error (long int neg_errno);
++
++#endif /* !__ASSEMBLER__ */
++
++#endif /* _LINUX_LINX_SYSDEP_H */
+diff --git a/sysdeps/unix/sysv/linux/linx/xstatconv.c b/sysdeps/unix/sysv/linux/linx/xstatconv.c
+new file mode 100644
+index 0000000..4ee792d
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/xstatconv.c
+@@ -0,0 +1,69 @@
++/* Convert between the Linx kernel's struct stat format and glibc's.
++   Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
++   This file is part of the GNU C Library.
++
++   The GNU C Library is free software; you can redistribute it and/or
++   modify it under the terms of the GNU Lesser General Public
++   License as published by the Free Software Foundation; either
++   version 2.1 of the License, or (at your option) any later version.
++
++   The GNU C Library is distributed in the hope that it will be useful,
++   but WITHOUT ANY WARRANTY; without even the implied warranty of
++   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++   Lesser General Public License for more details.
++
++   You should have received a copy of the GNU Lesser General Public
++   License along with the GNU C Library; if not, see
++   <https://www.gnu.org/licenses/>.  */
++
++#include <errno.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <kernel_stat.h>
++#include <sysdep.h>
++
++int
++__xstat_conv (int vers, struct kernel_stat *kbuf, void *ubuf)
++{
++  switch (vers)
++    {
++    case _STAT_VER_KERNEL:
++      *(struct kernel_stat *) ubuf = *kbuf;
++      break;
++
++    case _STAT_VER_LINUX:
++      {
++        struct stat *buf = ubuf;
++
++        memset (buf, 0, sizeof (*buf));
++        buf->st_dev = kbuf->st_dev;
++        buf->st_ino = kbuf->st_ino;
++        buf->st_mode = kbuf->st_mode;
++        buf->st_nlink = kbuf->st_nlink;
++        buf->st_uid = kbuf->st_uid;
++        buf->st_gid = kbuf->st_gid;
++        buf->st_rdev = kbuf->st_rdev;
++        buf->st_size = kbuf->st_size;
++        buf->st_blksize = kbuf->st_blksize;
++        buf->st_blocks = kbuf->st_blocks;
++        buf->st_atim.tv_sec = kbuf->st_atime_sec;
++        buf->st_atim.tv_nsec = kbuf->st_atime_nsec;
++        buf->st_mtim.tv_sec = kbuf->st_mtime_sec;
++        buf->st_mtim.tv_nsec = kbuf->st_mtime_nsec;
++        buf->st_ctim.tv_sec = kbuf->st_ctime_sec;
++        buf->st_ctim.tv_nsec = kbuf->st_ctime_nsec;
++      }
++      break;
++
++    default:
++      return INLINE_SYSCALL_ERROR_RETURN_VALUE (EINVAL);
++    }
++
++  return 0;
++}
++
++int
++__xstat64_conv (int vers, struct kernel_stat *kbuf, void *ubuf)
++{
++  return __xstat_conv (vers, kbuf, ubuf);
++}
+diff --git a/sysdeps/unix/sysv/linux/linx/xstatver.h b/sysdeps/unix/sysv/linux/linx/xstatver.h
+new file mode 100644
+index 0000000..1410d23
+--- /dev/null
++++ b/sysdeps/unix/sysv/linux/linx/xstatver.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/* Versions of the 'struct stat' data structure used in compatibility xstat
++   functions on 64-bit Linx.  */
++#define _STAT_VER_KERNEL        0
++#define _STAT_VER_LINUX         1
++#define _STAT_VER               _STAT_VER_LINUX
++
++/* Versions of the 'xmknod' interface used in compatibility xmknod
++   functions.  */
++#define _MKNOD_VER_LINUX        0
++#define _MKNOD_VER              _MKNOD_VER_LINUX

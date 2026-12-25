@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 40：从锁定 LinxISA musl 子模块 + patches/musl/0001-linx-musl-pto-0.58.6.patch
-#          编译生成 P06（vendor/musl/：libc.a、CRT 对象、内置运行时库与头文件）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从锁定 LinxISA musl + patches/bootstrap/musl/0001-linx-musl-pto-0.58.6.patch
+#          编译生成 musl-Sysroot（vendor/musl/：libc.a、CRT 对象、内置运行时库与头文件）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,12 +19,12 @@ for arg in "$@"; do
 done
 
 if (( FORCE == 0 )) && [[ -f "$MUSL_SYSROOT/lib/libc.a" && -f "$MUSL_SYSROOT/lib/rcrt1.o" ]]; then
-  log "[40] reusing existing P06 musl sysroot: $MUSL_SYSROOT (use --force to rebuild)"
+  log "[40] reusing existing musl-Sysroot musl sysroot: $MUSL_SYSROOT (use --force to rebuild)"
   exit 0
 fi
 
 MUSL_SRC="$BOOT_REPO/lib/musl"
-MUSL_PATCH="$ROOT/patches/musl/0001-linx-musl-pto-0.58.6.patch"
+MUSL_PATCH="$ROOT/patches/bootstrap/musl/0001-linx-musl-pto-0.58.6.patch"
 MUSL_OUT="$BOOT_WORK/build/musl-out"
 PHASE_B="$MUSL_OUT/install/phase-b"
 LOG="$BOOT_LOG_DIR/40-musl.log"
@@ -37,7 +38,7 @@ apply_patch_series "linx-musl" "$MUSL_SRC" "$MUSL_PATCH"
 rm -rf "$MUSL_OUT"
 mkdir -p "$MUSL_OUT"
 
-log "[40] building P06 LinxISA musl (MODE=phase-b, jobs=$BOOTSTRAP_JOBS)"
+log "[40] building musl-Sysroot LinxISA musl (MODE=phase-b, jobs=$BOOTSTRAP_JOBS)"
 env MODE=phase-b \
   LINX_ISA_ROOT="$BOOT_REPO" \
   LLVM_BIN="$LLVM_BIN" \
@@ -62,4 +63,4 @@ cp -a "$PHASE_B/lib" "$MUSL_SYSROOT/lib"
 cp -a "$PHASE_B/usr" "$MUSL_SYSROOT/usr"
 cp -f "$MUSL_SRC/COPYRIGHT" "$MUSL_SYSROOT/COPYRIGHT"
 
-log "[40] P06 ready: $MUSL_SYSROOT/lib/libc.a"
+log "[40] musl-Sysroot ready: $MUSL_SYSROOT/lib/libc.a"

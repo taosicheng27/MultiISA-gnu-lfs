@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# 阶段 51：从锁定 LinxISA/linux 内核树 tools/linxisa/initramfs/ 源码（trap_init.c、busybox.c、sig_tramp.c）
-#          编译并打包生成 P05（initramfs-userspace-proof.cpio 与 initramfs-interactive.cpio）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 引导构建步骤：从锁定 LinxISA/linux 内核树 tools/linxisa/initramfs/ 源码（trap_init.c、busybox.c、sig_tramp.c）
+#          编译并打包生成 Initramfs（initramfs-userspace-proof.cpio 与 initramfs-interactive.cpio）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +22,7 @@ require_exec "$LLVM_BIN/ld.lld"
 rm -rf "$WORK_O"
 mkdir -p "$PROOF_DIR" "$INTER_DIR" "$(dirname "$PROOF_INITRD")"
 
-log "[51] building P05 initramfs-userspace-proof.cpio (INIT_VARIANT=tinytrap)"
+log "[51] building Initramfs initramfs-userspace-proof.cpio (INIT_VARIANT=tinytrap)"
 env INIT_VARIANT=tinytrap \
   O="$WORK_O" \
   OUT_DIR="$PROOF_DIR" \
@@ -32,7 +33,7 @@ env INIT_VARIANT=tinytrap \
 require_file "$PROOF_DIR/initramfs.cpio"
 cp -f "$PROOF_DIR/initramfs.cpio" "$PROOF_INITRD"
 
-log "[51] building P05 initramfs-interactive.cpio (INIT_VARIANT=busybox)"
+log "[51] building Initramfs initramfs-interactive.cpio (INIT_VARIANT=busybox)"
 env INIT_VARIANT=busybox \
   O="$WORK_O" \
   OUT_DIR="$INTER_DIR" \
@@ -72,4 +73,4 @@ for cpio_file in sys.argv[2:]:
     p.write_bytes(buf)
 PY
 
-log "[51] P05 ready: $PROOF_INITRD & $INTERACTIVE_INITRD"
+log "[51] Initramfs ready: $PROOF_INITRD & $INTERACTIVE_INITRD"

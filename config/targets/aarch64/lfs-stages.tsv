@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+stage	chapter	packages	status	notes
+chapter05-binutils-pass1	5	binutils-2.47	done	pass1 cross binutils (host tools)
+chapter05-gcc-pass1	5	gcc-16.2.0	done	pass1 cross gcc (c,c++) + target libgcc
+chapter05-linux-headers	5	linux-7.1.8	done	kernel UAPI headers
+chapter05-glibc	5	glibc-2.44	done	shared glibc bring-up (--enable-shared --libdir=/usr/lib)
+chapter05-libstdcxx	5	gcc-16.2.0	done	static libstdc++ (PIC)
+chapter06-glibc-shared	6	glibc-2.44	done	verify shared glibc installed by chapter05 (no rebuild)
+chapter06-m4	6	m4-1.4.21	done	base userland
+chapter06-ncurses	6	ncurses-6.6	done	base userland
+chapter06-bash	6	bash-5.3	done	base userland
+chapter06-coreutils	6	coreutils-9.11	done	base userland
+chapter06-diffutils	6	diffutils-3.12	done	base userland
+chapter06-file	6	file-5.48	done	base userland
+chapter06-findutils	6	findutils-4.11.0	done	base userland
+chapter06-gawk	6	gawk-5.4.1	done	base userland
+chapter06-grep	6	grep-3.12	done	base userland
+chapter06-gzip	6	gzip-1.14	done	base userland
+chapter06-make	6	make-4.4.1	done	base userland
+chapter06-patch	6	patch-2.8	done	base userland
+chapter06-sed	6	sed-4.10	done	base userland
+chapter06-tar	6	tar-1.35	done	base userland
+chapter06-xz	6	xz-5.8.3	done	base userland
+chapter06-binutils-pass2	6	binutils-2.47	done	target binutils
+chapter06-gmp	6	gmp-6.3.0	done	target gcc math lib
+chapter06-mpfr	6	mpfr-4.2.2	done	target gcc math lib
+chapter06-mpc	6	mpc-1.4.1	done	target gcc math lib
+chapter06-gcc-pass2	6	gcc-16.2.0	done	target native gcc/g++ + libstdc++
+chapter07-chroot	7	-	done	chroot skeleton + binfmt/chroot validation (bash, gcc --sysroot=/, ldd)
+chapter08-system	8	many	done	systemd base system (33 packages; systemd --version smoke PASS)
+chapter10-kernel	10	linux-7.1.8	done	mainstream kernel (arm64 defconfig + systemd/virtio/ext4 + initramfs smoke PASS)
+chapter10-image	10	-	done	ext4 root image + QEMU boot smoke (test-systemd-boot 20/20)
+chapter11-diskboot	11	-	done	L4 independent UEFI+GRUB disk boot: GPT p1 FAT32 ESP (GRUB standalone) + p2 ext4 root; firmware/boot logs + sha256 evidence; L4.done

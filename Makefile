@@ -1,45 +1,46 @@
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 SHELL := /bin/bash
 ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: help version static-check bootstrap-source bootstrap-release bootstrap-verify \
-        check env-check relocate release release-deps ext-fetch assets isa demos manifest \
-        note-check note-fix pto-note-test qemu-static qemu-system kernel-intc-off \
-        psabi clean-logs binutils binutils-test gcc gcc-test cxx-eh-test \
-        dynamic-test chroot-test systemd-boot-test elf-test
+        check env-check targets-check lfs relocate release release-deps release-verify \
+        ext-fetch assets isa demos note-check note-fix pto-note-test \
+        qemu-static qemu-system qemu-system-gtk run-gtk firmware grub-efi kernel-intc-off \
+        clean-logs archive-logs binutils binutils-test isa-forms-test isa-profile-test \
+        gdb gdb-test gdb-target gdbserver gdbserver-test qemu-gdbstub-test \
+        gcc gcc-test cxx-eh-test dynamic-test static-pie-test tls-test chroot-test \
+        systemd-boot-test kernel-selftests-test stability-test attempt-merge-test \
+        attempt-merge-probe kernel-capability-probe lfs-completeness lfs-ecosystem-test \
+        elf-test ci ci-quick ci-matrix matrix reboot-loop-test verify-evidence \
+        clean-target clean-tmp disk-check
 
 help:
 	@printf '%s\n' \
-	  'make version          显示当前工程版本号（VERSION）' \
-	  'make static-check     离线静态合规门禁（策略/语法/补丁头部/SPDX/零路径泄漏，无需外部缓存）' \
-	  'make bootstrap-source 从官方上游锁定 Commit 与 39 个官方源码包全量拉取并编译基础依赖' \
-	  'make bootstrap-release 从 GitHub Release 下载校验 4 个模块化基础依赖归档包' \
-	  'make bootstrap-verify 对比新构建依赖与对照基线的一致性（test-bootstrap-equivalence.sh）' \
-	  'make release-deps     打包并执行路径中性审计供 --from-release 使用的 4 个依赖归档包' \
-	  'make check            策略 + 资产 + note + ISA + binutils + cc1 + C++ EH + 动态链接回归' \
-	  'make env-check        R1-R3：工作区边界/39 包哈希校验/LinxISA GNU 工具链来源/分步并发' \
-	  'make relocate         异地目录移动后同步已构建工具链 specs 与元数据路径' \
-	  'make release          生成当前版本（V0.7.0）无 Git 依赖分卷发布包' \
-	  'make ext-fetch        R1 联网获取上游包：URL=... SHA256=... DEST=... PURPOSE=...（需 ALLOW_NETWORK=1）' \
-	  'make assets           只读基线资产与源码包池完整性检查' \
-	  'make isa              从 ISA JSON 生成指令集摘要与 opcode 表' \
-	  'make demos            使用交叉编译器编译 examples/hello.c 到 out/demos/hello' \
-	  'make manifest         校验/更新 LFS 软件包适配分类清单' \
-	  'make note-check       clang / 内核 / glibc .note.pto.isa 一致性检查' \
-	  'make pto-note-test    PTO ISA note 规范化（184B）回归验证' \
-	  'make qemu-static      从 src/qemu-linx 构建静态用户态 qemu-linx64' \
-	  'make qemu-system      从 src/qemu-linx 构建系统态 qemu-system-linx64' \
-	  'make binutils         构建独立宿主机 Linx GNU binutils' \
-	  'make binutils-test    binutils 编码差分 + 端到端链接回归（25 项）' \
-	  'make gcc              构建独立宿主机 Linx GNU GCC（cc1）' \
-	  'make gcc-test         cc1 端到端与 ABI 混链回归（29 项）' \
-	  'make cxx-eh-test      C++ 异常展开与 landing pad 回归（3 项）' \
-	  'make dynamic-test     共享 glibc 动态链接与 PIE 回归（3 项）' \
-	  'make chroot-test      binfmt_misc + chroot 动态执行回归（4 项）' \
-	  'make systemd-boot-test QEMU systemd 完整启动与真实登录验证（10 项）' \
-	  'make elf-test         ELF 结构与重定位解析综合回归（tests/myrelf.c）'
-
-check: env-check assets note-check isa manifest binutils-test gcc-test cxx-eh-test dynamic-test
+	  'make version               显示当前工程版本号（VERSION）' \
+	  'make static-check          离线静态合规门禁（策略/五目标隔离/补丁头/SPDX/零二进制源/零路径泄漏）' \
+	  'make bootstrap-source      从官方锁定 Commit 与 61 个官方纯源码包全量构建五架构依赖与虚拟固件' \
+	  'make bootstrap-release     从 GitHub Release 下载校验 5 个模块化基础依赖归档包' \
+	  'make bootstrap-verify      对比源码引导产物与参考基线的一致性（test-bootstrap-equivalence.sh）' \
+	  'make release-deps          打包并审计供 --from-release 使用的 5 个模块化依赖归档包' \
+	  'make release               生成当前版本分卷 repro 包与已完成 L4 目标的 target-<arch> 归档包' \
+	  'make release-verify        校验 release/ 下的模块化依赖包或分卷发布包与路径中性' \
+	  'make env-check             运行工作区策略、五目标隔离与磁盘预算检查' \
+	  'make targets-check         五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）路径/三元组/阶段校验' \
+	  'make lfs [TARGET=linx64]   按目标执行 31 个 LFS 阶段（支持 RUN_LFS_ARGS="--only ..."）' \
+	  'make relocate              异地目录移动后同步五目标已构建工具链 specs 与元数据路径' \
+	  'make firmware [TARGET=...] 从锁定 EDK2 源码树构建指定主流架构的 UEFI 固件' \
+	  'make grub-efi [TARGET=...] 从官方 grub-2.14.tar.xz 纯源码构建指定主流架构的 UEFI standalone 引导器' \
+	  'make check                 策略 + 资产 + note + ISA + binutils + 773形式差分 + GCC/C++/TLS/static-pie 回归' \
+	  'make binutils / binutils-test / isa-forms-test / isa-profile-test' \
+	  'make gcc / gcc-test / cxx-eh-test / dynamic-test / static-pie-test / tls-test' \
+	  'make gdb / gdb-test / gdb-target / gdbserver / gdbserver-test / qemu-gdbstub-test' \
+	  'make chroot-test / systemd-boot-test / kernel-selftests-test / stability-test / reboot-loop-test' \
+	  'make attempt-merge-test / attempt-merge-probe / kernel-capability-probe' \
+	  'make lfs-completeness / lfs-ecosystem-test / elf-test' \
+	  'make matrix / verify-evidence / ci / ci-quick / ci-matrix' \
+	  'make clean-target TARGET=<t|all> / make clean-tmp / make disk-check'
 
 version:
 	@cat "$(ROOT)/VERSION"
@@ -47,18 +48,32 @@ version:
 static-check:
 	bash "$(ROOT)/scripts/check-policy.sh" --static
 	bash "$(ROOT)/scripts/check-assets.sh" --static
+	bash "$(ROOT)/scripts/check-targets.sh"
+
+check: env-check assets note-check isa binutils-test isa-forms-test isa-profile-test gcc-test cxx-eh-test dynamic-test static-pie-test tls-test
 
 env-check:
 	bash "$(ROOT)/scripts/check-policy.sh"
+	bash "$(ROOT)/scripts/check-targets.sh"
+	bash "$(ROOT)/scripts/check-disk-usage.sh"
+
+targets-check:
+	bash "$(ROOT)/scripts/check-targets.sh"
+
+lfs:
+	bash "$(ROOT)/scripts/lfs/run-lfs.sh" --target "$(if $(TARGET),$(TARGET),linx64)" $(RUN_LFS_ARGS)
 
 relocate:
 	bash "$(ROOT)/scripts/relocate-workspace.sh" --force
 
 release:
-	bash "$(ROOT)/scripts/make-release.sh"
+	bash "$(ROOT)/scripts/make-release.sh" $(if $(TARGETS),--targets "$(TARGETS)",)
 
 release-deps:
 	bash "$(ROOT)/scripts/make-release.sh" --deps-only
+
+release-verify:
+	bash "$(ROOT)/scripts/make-release.sh" --verify
 
 bootstrap-source:
 	bash "$(ROOT)/bootstrap.sh" --from-source
@@ -69,9 +84,15 @@ bootstrap-release:
 bootstrap-verify:
 	bash "$(ROOT)/tests/test-bootstrap-equivalence.sh"
 
+firmware:
+	bash "$(ROOT)/scripts/build-edk2-firmware.sh" --target "$(if $(TARGET),$(TARGET),x86_64)"
+
+grub-efi:
+	bash "$(ROOT)/scripts/build-grub-efi.sh" --target "$(if $(TARGET),$(TARGET),x86_64)"
+
 ext-fetch:
 	@test -n "$(URL)" -a -n "$(SHA256)" -a -n "$(DEST)" -a -n "$(PURPOSE)" || \
-	  (echo "usage: make ext-fetch URL=https://... SHA256=<64-hex> DEST=<workspace-relative path> PURPOSE='R1 ...' [ALLOW_NETWORK=1]" >&2; exit 2)
+	  (echo "usage: make ext-fetch URL=https://... SHA256=<64-hex> DEST=<workspace-relative path> PURPOSE='LFS upstream source tarball' [ALLOW_NETWORK=1]" >&2; exit 2)
 	ALLOW_NETWORK="$${ALLOW_NETWORK:-0}" bash "$(ROOT)/scripts/fetch-external.sh" \
 	  --url "$(URL)" --sha256 "$(SHA256)" --dest "$(DEST)" --purpose "$(PURPOSE)"
 
@@ -83,18 +104,15 @@ isa:
 
 demos:
 	@set -e; \
-	source "$(ROOT)/config/versions.env"; \
+	LFS_TARGET_NAME="$(if $(TARGET),$(TARGET),linx64)" source "$(ROOT)/scripts/00-env.sh"; \
 	gcc="$$LFS/tools/bin/$$LFS_TGT-gcc"; \
 	if [[ ! -x "$$gcc" ]]; then \
-	  echo "missing cross compiler: $$gcc (run scripts/lfs/run-lfs.sh first)" >&2; \
+	  echo "missing cross compiler: $$gcc (run make lfs TARGET=$$LFS_TARGET_NAME first)" >&2; \
 	  exit 1; \
 	fi; \
-	mkdir -p "$$GNU_LFS/out/demos"; \
-	"$$gcc" -static "$(ROOT)/examples/hello.c" -o "$$GNU_LFS/out/demos/hello"; \
-	echo "built out/demos/hello"
-
-manifest:
-	python3 "$(ROOT)/tools/make_lfs_manifest.py" --md5sums "$$(bash -c 'source $(ROOT)/config/versions.env; echo $$LFS_PACKAGES')/md5sums" --out "$(ROOT)/manifest/lfs-packages.tsv"
+	mkdir -p "$$TARGET_OUT_ROOT/demos"; \
+	"$$gcc" -static "$(ROOT)/examples/hello.c" -o "$$TARGET_OUT_ROOT/demos/hello"; \
+	echo "built $$TARGET_OUT_ROOT/demos/hello"
 
 note-check:
 	python3 "$(ROOT)/scripts/check-note-identity.py"
@@ -104,13 +122,18 @@ note-fix:
 	python3 "$(ROOT)/scripts/fix-glibc-note.py" --glibc-root "$(GLIBC_ROOT)"
 
 pto-note-test:
-	bash "$(ROOT)/tests/test-pto-note-normalize.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-pto-note-normalize bash "$(ROOT)/tests/test-pto-note-normalize.sh"
 
 qemu-static:
 	bash "$(ROOT)/scripts/build-qemu-static.sh"
 
-qemu-system:
-	bash "$(ROOT)/scripts/build-qemu-system.sh"
+qemu-system-gtk:
+	bash "$(ROOT)/scripts/build-qemu-system-gtk.sh"
+
+qemu-system: qemu-system-gtk
+
+run-gtk:
+	bash "$(ROOT)/scripts/run-lfs-gtk.sh"
 
 kernel-intc-off:
 	bash "$(ROOT)/scripts/kernel-intc-off.sh"
@@ -119,31 +142,110 @@ binutils:
 	bash "$(ROOT)/scripts/build-binutils.sh"
 
 binutils-test: binutils
-	bash "$(ROOT)/tests/test-binutils.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-binutils bash "$(ROOT)/tests/test-binutils.sh"
+
+isa-forms-test: binutils
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-isa-forms bash "$(ROOT)/tests/test-isa-forms.sh"
+
+isa-profile-test: binutils
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-isa-profile bash "$(ROOT)/tests/test-isa-profile.sh"
+
+gdb:
+	bash "$(ROOT)/scripts/build-gdb.sh"
+
+gdb-test: gdb
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-gdb bash "$(ROOT)/tests/test-gdb.sh"
+
+gdb-target:
+	bash "$(ROOT)/scripts/build-gdb-target.sh"
+
+gdbserver:
+	bash "$(ROOT)/scripts/build-gdbserver.sh"
+
+gdbserver-test: gdbserver
+	LFS_TARGET_NAME="$(if $(TARGET),$(TARGET),linx64)" bash "$(ROOT)/scripts/run-test-logged.sh" test-gdbserver bash "$(ROOT)/tests/test-gdbserver.sh"
+
+qemu-gdbstub-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-qemu-gdbstub bash "$(ROOT)/tests/test-qemu-gdbstub.sh"
 
 gcc:
 	bash "$(ROOT)/scripts/build-gcc.sh"
 
 gcc-test: gcc
-	bash "$(ROOT)/tests/test-gcc-cc1.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-gcc-cc1 bash "$(ROOT)/tests/test-gcc-cc1.sh"
 
 cxx-eh-test:
-	bash "$(ROOT)/tests/test-cxx-eh.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-cxx-eh bash "$(ROOT)/tests/test-cxx-eh.sh"
 
 dynamic-test:
-	bash "$(ROOT)/tests/test-dynamic-hello.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-dynamic-hello bash "$(ROOT)/tests/test-dynamic-hello.sh"
+
+static-pie-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-static-pie bash "$(ROOT)/tests/test-static-pie.sh"
+
+tls-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-tls bash "$(ROOT)/tests/test-tls.sh"
 
 chroot-test:
-	bash "$(ROOT)/tests/test-chroot-dynamic.sh"
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-chroot-dynamic bash "$(ROOT)/tests/test-chroot-dynamic.sh"
 
 systemd-boot-test:
-	bash "$(ROOT)/tests/test-systemd-boot.sh"
+	LFS_TARGET_NAME="$(if $(TARGET),$(TARGET),linx64)" bash "$(ROOT)/scripts/run-test-logged.sh" test-systemd-boot bash "$(ROOT)/tests/test-systemd-boot.sh"
+
+kernel-selftests-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-kernel-selftests bash "$(ROOT)/tests/test-kernel-selftests.sh"
+
+stability-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-stability bash "$(ROOT)/tests/test-stability.sh"
+
+attempt-merge-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-attempt-merge bash "$(ROOT)/tests/test-attempt-merge.sh"
+
+attempt-merge-probe:
+	bash "$(ROOT)/scripts/diagnose-attempt-merge.sh"
+
+kernel-capability-probe:
+	bash "$(ROOT)/scripts/kernel-capability-probe.sh"
+
+lfs-completeness:
+	python3 "$(ROOT)/scripts/lfs-completeness.py" --target "$(if $(TARGET),$(TARGET),linx64)" --write --check
+
+lfs-ecosystem-test:
+	LFS_TARGET_NAME="$(if $(TARGET),$(TARGET),linx64)" bash "$(ROOT)/scripts/run-test-logged.sh" test-lfs-ecosystem bash "$(ROOT)/tests/test-lfs-ecosystem.sh"
 
 elf-test:
-	bash "$(ROOT)/tests/test-myrelf.sh"
+	LFS_TARGET_NAME="$(if $(TARGET),$(TARGET),linx64)" bash "$(ROOT)/scripts/run-test-logged.sh" test-myrelf bash "$(ROOT)/tests/test-myrelf.sh"
 
-psabi:
-	@echo "docs/psabi/linx64-elf-abi.md"
+reboot-loop-test:
+	bash "$(ROOT)/scripts/run-test-logged.sh" test-reboot-loop bash "$(ROOT)/tests/test-reboot-loop.sh"
+
+matrix:
+	bash "$(ROOT)/scripts/conformance-matrix.sh" --write --check
+
+verify-evidence:
+	python3 "$(ROOT)/scripts/verify-evidence.py" $(if $(TARGETS),--targets "$(TARGETS)",)
+
+ci:
+	TARGETS="$(if $(TARGETS),$(TARGETS),linx64)" bash "$(ROOT)/scripts/ci.sh"
+
+ci-quick:
+	TARGETS="$(if $(TARGETS),$(TARGETS),linx64)" CI_BOOT=0 CI_GDB=0 CI_CHROOT=0 bash "$(ROOT)/scripts/ci.sh"
+
+ci-matrix:
+	TARGETS="$(if $(TARGETS),$(TARGETS),x86_64 aarch64 riscv64 loongarch64 linx64)" CI_L4=1 bash "$(ROOT)/scripts/ci.sh"
+
+clean-target:
+	@test -n "$(TARGET)" || (echo "usage: make clean-target TARGET=<linx64|x86_64|aarch64|riscv64|loongarch64|all>" >&2; exit 2)
+	bash "$(ROOT)/scripts/clean-target.sh" "$(TARGET)"
+
+clean-tmp:
+	bash "$(ROOT)/scripts/clean-tmp.sh"
+
+disk-check:
+	bash "$(ROOT)/scripts/check-disk-usage.sh"
+
+archive-logs:
+	bash "$(ROOT)/scripts/archive-logs.sh"
 
 clean-logs:
-	rm -f "$$(bash -c 'source $(ROOT)/config/versions.env; echo $$LOGS_ROOT')"/*.log
+	rm -rf "$(ROOT)/logs"/*

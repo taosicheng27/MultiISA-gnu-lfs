@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 目标锁：loongarch64（LoongArch 64 位 / lp64d，）
+# 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
+target:
+  name: "loongarch64"
+  arch_label: "loongarch64"
+  triplet: "loongarch64-unknown-linux-gnu"
+  build_triplet: "x86_64-pc-linux-gnu"
+  kernel_arch: "loongarch"
+  kernel_root: "src/targets/loongarch64/linux-7.1.8"
+  min_kernel: "5.19"
+  dynamic_loader: "/lib64/ld-linux-loongarch-lp64d.so.1"
+  elf_machine: "0x102"
+  libdir: "/usr/lib64"
+  slibdir: "/lib64"
+  rtlddir: "/lib64"
+  boot_firmware: "EDK2 LoongArch64 UEFI pflash (edk2-loongarch64-code.fd) + GRUB standalone loongarch64-efi + vmlinux.efi EFI stub"
+  patch_dir: "patches/targets/loongarch64"
+  layout: "isolated (build/targets/loongarch64, logs/targets/loongarch64)"
+  conformance: "L4"
+  scope: "full LFS 13.1-systemd (31 stages incl. chapter11-diskboot) + debugging/QEMU/systemd-boot + L4 UEFI+GRUB disk boot"

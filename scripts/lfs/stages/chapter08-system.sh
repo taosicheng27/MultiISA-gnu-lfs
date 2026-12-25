@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 8.x: systemd base system packages for Linx.
 #
 # Builds the systemd dependency chain (zlib, libcap, expat, pcre2, libxcrypt,
 # util-linux, kmod, dbus, openssl, systemd) plus core system utilities
-# (attr, acl, procps-ng, psmisc) with the target compiler, installing into
-# $LFS.  Each package is guarded by its own stamp under build/lfs-stamps/
+# (attr, acl, procps-ng, psmisc, vim) with the target compiler, installing into
+# $LFS.  Each package is guarded by its own stamp under build/targets/<target>/lfs-stamps/
 # so partial progress is resumable.
 set -euo pipefail
 
@@ -14,9 +15,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "$ROOT/scripts/lfs/00-env.sh"
 
 STAMP="$LFS_STAMPS/chapter08-system.done"
-if [[ -f "$STAMP" ]]; then
+if [[ -f "$STAMP" && "${CI_FORCE_STAGE:-0}" != "1" ]]; then
   log "already done: $STAMP"
   exit 0
+fi
+if [[ "${CI_FORCE_STAGE:-0}" == "1" ]]; then
+  log "CI_FORCE_STAGE=1: re-running chapter08-system (existing package stamps are reused)"
 fi
 
 require_file "$LFS_STAMPS/chapter07-chroot.done"
@@ -28,14 +32,14 @@ mkdir -p "$PKG_STAMPS"
 
 # Packages are built as part of the system stage; they share the target
 # sysroot and pkg-config search path.
-export PKG_CONFIG_LIBDIR="$LFS/usr/lib/pkgconfig:$LFS/usr/share/pkgconfig"
+export PKG_CONFIG_LIBDIR="$LFS$TARGET_LIBDIR/pkgconfig:$LFS/usr/lib/pkgconfig:$LFS/usr/share/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$LFS"
-export PATH="$GNU_LFS_ROOT/build/host-tools/bin:$PATH"
+export PATH="$TARGET_HOST_BUILD_ROOT/host-tools/bin:$PATH"
 CROSS_CFLAGS="${CROSS_CFLAGS:--O2 -fPIE}"
 
 # The installed target gcc was built before the LIB_SPEC fix that adds -lc to
 # -shared links; install the matching specs override for the current toolchain
-# so shared libraries get DT_NEEDED on libc.so.6 (patches/gcc/0002 keeps this
+# so shared libraries get DT_NEEDED on libc.so.6 (patches/targets/linx64/gcc/0002 keeps this
 # in sync for future rebuilds).
 #
 # Reading a specs file also bypasses gcc's built-in shared-libgcc rewrite
@@ -52,19 +56,30 @@ CROSS_CFLAGS="${CROSS_CFLAGS:--O2 -fPIE}"
 # --eh-frame-hdr term, dynamic binaries lack PT_GNU_EH_FRAME and libgcc's
 # _Unwind_Find_FDE falls back to the slow dl_iterate_phdr path, which aborts
 # on Linx; dynamic C++ exceptions then die with SIGABRT.
-for gccdir in "$LFS_TOOLS/lib/gcc/$LFS_TGT"/*; do
+# static-pie requires rcrt1.o + crtbeginS.o/crtendS.o instead of crt1.o +
+# crtbegin.o/crtend.o; override *startfile/*endfile for both toolchain copies
+# (so existing gcc binaries pick up the fix without a full GCC rebuild).
+STARTFILE_SPEC_TEXT='%{!shared: %{pg|p|profile:%{static-pie:grcrt1.o%s;:gcrt1.o%s}; static-pie:rcrt1.o%s; pie:Scrt1.o%s; :crt1.o%s}} crti.o%s %{static:crtbeginT.o%s;shared|static-pie|pie:crtbeginS.o%s;:crtbegin.o%s}'
+ENDFILE_SPEC_TEXT='%{static:crtend.o%s;shared|static-pie|pie:crtendS.o%s;:crtend.o%s} crtn.o%s'
+for gccdir in "$LFS_TOOLS/lib/gcc/$LFS_TGT"/* "$LFS_TOOLS/lib64/gcc/$LFS_TGT"/*; do
   [[ -d "$gccdir" ]] || continue
   cat > "$gccdir/specs" <<SPECS
 *lib:
 %{pthread:-lpthread} %{shared:-lc} %{!shared:%{profile:-lc_p}%{!profile:-lc}}
 
-*self_spec:
-%{!--sysroot=*:--sysroot=$LFS -B$LFS/usr/lib/ -B$LFS/lib/}
+*link:
+%{!static|static-pie:--eh-frame-hdr} %{shared} %{!shared: %{!static: %{!static-pie: %{rdynamic:-export-dynamic} -dynamic-linker $TARGET_DYNAMIC_LOADER_PATH}}} %{static:-static} %{static-pie:-static -pie --no-dynamic-linker}
+
+*startfile:
+${STARTFILE_SPEC_TEXT}
+
+*endfile:
+${ENDFILE_SPEC_TEXT}
 SPECS
 done
-for gccdir in "$LFS/usr/lib/gcc/$LFS_TGT"/*; do
+for gccdir in "$LFS/usr/lib/gcc/$LFS_TGT"/* "$LFS/usr/lib64/gcc/$LFS_TGT"/*; do
   [[ -d "$gccdir" ]] || continue
-  cat > "$gccdir/specs" <<'SPECS'
+  cat > "$gccdir/specs" <<SPECS
 *lib:
 %{pthread:-lpthread} %{shared:-lc} %{!shared:%{profile:-lc_p}%{!profile:-lc}}
 
@@ -72,10 +87,16 @@ for gccdir in "$LFS/usr/lib/gcc/$LFS_TGT"/*; do
 %{static|static-libgcc|static-pie:-lgcc -lgcc_eh}%{!static:%{!static-libgcc:%{!static-pie:%{!shared-libgcc:-lgcc -lgcc_s_asneeded}%{shared-libgcc:-lgcc_s%{!shared: -lgcc}}}}}
 
 *link:
-%{!static|static-pie:--eh-frame-hdr} %{shared} %{!shared: %{!static: %{!static-pie: %{rdynamic:-export-dynamic} -dynamic-linker /lib/ld-linux-linx64.so.1}}} %{static:-static} %{static-pie:-static -pie --no-dynamic-linker}
+%{!static|static-pie:--eh-frame-hdr} %{shared} %{!shared: %{!static: %{!static-pie: %{rdynamic:-export-dynamic} -dynamic-linker $TARGET_DYNAMIC_LOADER_PATH}}} %{static:-static} %{static-pie:-static -pie --no-dynamic-linker}
+
+*startfile:
+${STARTFILE_SPEC_TEXT}
+
+*endfile:
+${ENDFILE_SPEC_TEXT}
 
 *self_spec:
-%{!-sysroot=*:--sysroot=/}
+%{!-sysroot=*:--sysroot=/ -B$TARGET_LIBDIR/ -B$TARGET_SLIBDIR/} %{static-pie:%{!-fPIC:%{!-fpic:%{!-fPIE:%{!-fpie:%{!-fno-pie:-fPIE}}}}}}
 SPECS
 done
 CONFIGURE_ENV=(ac_cv_c_stack_direction=-1 sv_cv_stack_direction=-1
@@ -97,7 +118,7 @@ if ! pkg_done zlib; then
     RANLIB="$LFS_TGT-ranlib" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libz.so"
   pkg_mark zlib
 fi
@@ -107,7 +128,7 @@ if ! pkg_done libcap; then
   pkg_log libcap "building"
   extract_tarball libcap-2.78.tar.xz
   src="$LFS_SRC/libcap-2.78"
-  for patch_file in "$ROOT"/patches/libcap/*.patch; do
+  for patch_file in "$TARGET_PATCH_DIR"/libcap/*.patch; do
     [[ -e "$patch_file" ]] || continue
     if patch -Np1 --dry-run -d "$src" <"$patch_file" >/dev/null 2>&1; then
       patch -Np1 -d "$src" <"$patch_file"
@@ -144,7 +165,7 @@ if ! pkg_done expat; then
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
       --build=x86_64-pc-linux-gnu --disable-static
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libexpat.so"
   pkg_mark expat
 fi
@@ -162,7 +183,7 @@ if ! pkg_done pcre2; then
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
       --build=x86_64-pc-linux-gnu --disable-static --enable-shared
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libpcre2-8.so"
   pkg_mark pcre2
 fi
@@ -180,7 +201,7 @@ if ! pkg_done libxcrypt; then
       --build=x86_64-pc-linux-gnu --enable-hashes=strong,glibc \
       --enable-obsolete-api=no --disable-static --disable-failure-tokens
   make -j"$JOBS" CFLAGS="$CROSS_CFLAGS -Wno-error=discarded-qualifiers"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libcrypt.so"
   pkg_mark libxcrypt
 fi
@@ -208,7 +229,7 @@ if ! pkg_done util-linux; then
   [[ -e "$LFS/usr/lib/libncurses.so" ]] ||
     ln -sfn libncursesw.so "$LFS/usr/lib/libncurses.so"
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libmount.so"
   require_file "$LFS/usr/lib/pkgconfig/mount.pc"
   pkg_mark util-linux
@@ -228,12 +249,16 @@ if ! pkg_done kmod; then
       --disable-gtk-doc --without-zstd --without-xz --without-openssl \
       --without-zlib
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/pkgconfig/libkmod.pc"
   pkg_mark kmod
 fi
 
 # --- openssl --------------------------------------------------------------
+# systemd-resolved dlopen()s libcrypto.so.4/libssl.so.4 at runtime (DNS-over-TLS
+# support is compiled in, and DLOPEN_LIBCRYPTO requires a shared library; static
+# libcrypto.a alone makes manager_new fail with -EOPNOTSUPP).  Build both shared
+# and static libraries, with -fPIC for the shared objects.
 if ! pkg_done openssl; then
   pkg_log openssl "building"
   extract_tarball openssl-4.0.1.tar.gz
@@ -242,15 +267,20 @@ if ! pkg_done openssl; then
   rm -rf "$build"; mkdir -p "$build"
   (
     cd "$src"
-    ./Configure linux-generic64 no-asm no-shared no-tests \
+    if [[ -f Makefile ]]; then
+      make clean >/dev/null 2>&1 || true
+    fi
+    ./Configure linux-generic64 no-asm no-tests shared \
       --prefix=/usr --libdir=lib \
       CC="$LFS_TGT-gcc" AR="$LFS_TGT-ar" RANLIB="$LFS_TGT-ranlib" \
-      CFLAGS="$CROSS_CFLAGS"
+      CFLAGS="-O2 -fPIC"
     make -j"$JOBS"
-    make -j1 install DESTDIR="$LFS"
+    make install_sw DESTDIR="$LFS"
   )
   require_file "$LFS/usr/lib/libcrypto.a"
   require_file "$LFS/usr/lib/libssl.a"
+  require_file "$LFS/usr/lib/libcrypto.so"
+  require_file "$LFS/usr/lib/libssl.so"
   require_file "$LFS/usr/bin/openssl"
   pkg_mark openssl
 fi
@@ -260,20 +290,16 @@ if ! pkg_done systemd; then
   pkg_log systemd "building"
   extract_tarball systemd-261.2.tar.gz
   src="$LFS_SRC/systemd-261.2"
-  systemd_patches=()
-  for patch_file in "$ROOT"/patches/systemd/*.patch; do
-    [[ -f "$patch_file" ]] && systemd_patches+=("$patch_file")
-  done
-  lfs_apply_patch_series "systemd-261.2" "$src" "${systemd_patches[@]}"
+  lfs_apply_patches systemd "$src"
   # host gperf (build-time only)
-  if [[ ! -x "$GNU_LFS_ROOT/build/host-tools/bin/gperf" ]]; then
+  if [[ ! -x "$TARGET_HOST_BUILD_ROOT/host-tools/bin/gperf" ]]; then
     extract_tarball gperf-3.3.tar.gz
     gbuild="$TMP_ROOT/ch8-gperf-host"
     rm -rf "$gbuild"; mkdir -p "$gbuild"
     (cd "$gbuild" &&
       CC=/usr/bin/gcc CXX=/usr/bin/g++ \
-        "$LFS_SRC/gperf-3.3/configure" --prefix="$GNU_LFS_ROOT/build/host-tools" &&
-      make -j"$JOBS" && make -j1 install)
+        "$LFS_SRC/gperf-3.3/configure" --prefix="$TARGET_HOST_BUILD_ROOT/host-tools" &&
+      make -j"$JOBS" && make install)
   fi
   build="$LFS_BUILD/systemd"
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
@@ -291,16 +317,16 @@ c_link_args = ['-pie']
 
 [host_machine]
 system = 'linux'
-cpu_family = 'riscv64'
-cpu = 'riscv64'
+cpu_family = '$TARGET_MESON_CPU_FAMILY'
+cpu = '$TARGET_MESON_CPU_FAMILY'
 endian = 'little'
 CROSS
   meson setup . "$src" --cross-file cross.cross \
-    -Dmode=release -Dfirstboot=false -Dinstall-tests=false \
+    -Dlibdir=lib -Dmode=release -Dfirstboot=false -Dinstall-tests=false \
     -Dldconfig=false -Dsysusers=false -Drpmmacrosdir=no -Dhomed=disabled \
     -Dman=disabled -Dpamconfdir=no -Ddev-kvm-mode=0660 \
     -Dnobody-group=nogroup -Dsysupdate=disabled -Dukify=disabled \
-    -Dtests=false -Dseccomp=disabled -Dselinux=disabled \
+    -Dtests=false -Dfuzz-tests=false -Dseccomp=disabled -Dselinux=disabled \
     -Dapparmor=disabled -Daudit=disabled -Dkmod=enabled \
     -Dlibmount=enabled -Dblkid=enabled -Dfdisk=enabled \
     -Dopenssl=enabled -Dlibcrypt=enabled -Dpcre2=enabled -Dzlib=enabled \
@@ -345,12 +371,12 @@ c_link_args = []
 
 [host_machine]
 system = 'linux'
-cpu_family = 'riscv64'
-cpu = 'riscv64'
+cpu_family = '$TARGET_MESON_CPU_FAMILY'
+cpu = '$TARGET_MESON_CPU_FAMILY'
 endian = 'little'
 CROSS
   meson setup . "$src" --cross-file cross.cross \
-    -Ddefault_library=shared -Dintrusive_tests=false \
+    -Dlibdir=lib -Ddefault_library=shared -Dintrusive_tests=false \
     -Dmodular_tests=disabled -Dselinux=disabled -Dapparmor=disabled \
     -Dsystemd=enabled -Dsystemd_system_unitdir=/usr/lib/systemd/system \
     -Dsystemd_user_unitdir=/usr/lib/systemd/user \
@@ -378,7 +404,7 @@ if ! pkg_done attr; then
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
       --build=x86_64-pc-linux-gnu --disable-static --disable-nls
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/include/attr/error_context.h"
   pkg_mark attr
 fi
@@ -394,7 +420,7 @@ if ! pkg_done acl; then
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
       --build=x86_64-pc-linux-gnu --disable-static --disable-nls
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libacl.so"
   pkg_mark acl
 fi
@@ -412,7 +438,7 @@ if ! pkg_done procps-ng; then
       --build=x86_64-pc-linux-gnu --disable-nls --disable-kill \
       --without-systemd --without-elogind --disable-pidwait
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/bin/ps"
   pkg_mark procps-ng
 fi
@@ -428,9 +454,49 @@ if ! pkg_done psmisc; then
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
       --build=x86_64-pc-linux-gnu
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/bin/killall"
+  require_file "$LFS/usr/bin/fuser"
+  require_file "$LFS/usr/bin/pstree"
+  [[ -L "$LFS/usr/bin/pstree.x11" ]] || die "psmisc: pstree.x11 symlink missing"
   pkg_mark psmisc
+fi
+
+# --- vim (vi/vim editor) ---------------------------------------------------
+# Built in-tree: vim's top-level configure wrapper changes directory to src.
+# Use libtinfo explicitly (ncurses 6.6 splits tgetent out of libncursesw).
+if ! pkg_done vim; then
+  pkg_log vim "building"
+  extract_tarball vim-9.2.1025.tar.gz
+  src="$LFS_SRC/vim-9.2.1025"
+  lfs_use_linx_config_sub "$src"
+  (
+    cd "$src"
+    rm -f src/auto/config.cache
+    env "${CONFIGURE_ENV[@]}" \
+      CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" LDFLAGS="-pie" \
+      PKG_CONFIG_LIBDIR="$PKG_CONFIG_LIBDIR" \
+      PKG_CONFIG_SYSROOT_DIR="$PKG_CONFIG_SYSROOT_DIR" \
+      vim_cv_toupper_broken=no vim_cv_terminfo=yes vim_cv_tgetent=zero \
+      vim_cv_getcwd_broken=no vim_cv_timer_create_works=yes \
+      vim_cv_stat_ignores_slash=yes vim_cv_memmove_handles_overlap=yes \
+      vim_cv_uname_output=Linux vim_cv_uname_r_output="$TARGET_KERNEL_VERSION" \
+      vim_cv_uname_m_output="$TARGET_ARCH_LABEL" \
+      ./configure --prefix=/usr --host="$LFS_TGT" \
+        --build=x86_64-pc-linux-gnu \
+        --with-features=huge --enable-multibyte --enable-gui=no --without-x \
+        --disable-nls --disable-selinux --disable-gpm \
+        --disable-gtk2-check --disable-gtk3-check --disable-fontset \
+        --with-tlib=tinfo
+    make -j"$JOBS"
+    make DESTDIR="$LFS" STRIP="$LFS_TOOLS/bin/$LFS_TGT-strip" install
+  )
+  ln -sfn vim "$LFS/usr/bin/vi"
+  require_file "$LFS/usr/bin/vim"
+  require_file "$LFS/usr/bin/xxd"
+  [[ -L "$LFS/usr/bin/vi" ]] || die "vim: /usr/bin/vi symlink missing"
+  require_file "$LFS/usr/share/vim/vim92/doc/tags"
+  pkg_mark vim
 fi
 
 # --- shadow (login/passwd/useradd) ---------------------------------------
@@ -452,7 +518,7 @@ if ! pkg_done shadow; then
       --without-libbsd --disable-sssd --disable-utmpx --disable-bsubid \
       --with-group-name-max-length=32
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   require_file "$LFS/usr/bin/login"
   require_file "$LFS/usr/bin/passwd"
   require_file "$LFS/etc/login.defs"
@@ -469,13 +535,14 @@ if ! pkg_done iproute2; then
   src="$LFS_SRC/iproute2-7.1.0"
   build="$LFS_BUILD/iproute2"
   rm -rf "$build"; mkdir -p "$build"
-  (cd "$src" &&
+  (cd "$build" &&
     CC="$LFS_TGT-gcc" HOSTCC=/usr/bin/gcc AR="$LFS_TGT-ar" \
-      ./configure --prefix=/usr --include_dir="$LFS/usr/include" \
-        --libdir=/usr/lib --libbpf_force off) >"$build/configure.log" 2>&1
-  sed -i '/HAVE_SELINUX/d; /-lselinux/d; s/^HAVE_CAP:=y/HAVE_CAP:=n/; /DHAVE_LIBCAP/d; /-lcap/d; /HAVE_ELF/d; /-lelf/d' "$src/config.mk"
-  make -C "$src" -j"$JOBS" LIBDIR=/usr/lib EXTRA_CFLAGS="-I$LFS/usr/include"
-  make -j1 -C "$src" install DESTDIR="$LFS" SBINDIR=/usr/sbin LIBDIR=/usr/lib CONF_USR_DIR=/usr/share/iproute2
+      "$src/configure" --prefix=/usr --include_dir="$LFS/usr/include" \
+        --libdir="$LFS/usr/lib" --libbpf_force off) >"$build/configure.log" 2>&1
+  cp "$build/config.mk" "$src/config.mk"
+  sed -i '/HAVE_SELINUX/d; /-lselinux/d; s/^HAVE_CAP:=y/HAVE_CAP:=n/; /^CFLAGS += -DHAVE_LIBCAP/d; s/^LDLIBS += *-L\/usr\/lib64 -lcap//; /^LDLIBS += .*-lcap/d; /HAVE_ELF/d; /-lelf/d' "$src/config.mk"
+  make -C "$src" -j"$JOBS" EXTRA_CFLAGS="-I$LFS/usr/include"
+  make -C "$src" install DESTDIR="$LFS" SBINDIR=/usr/sbin CONF_USR_DIR=/usr/share/iproute2
   require_file "$LFS/usr/sbin/ip"
   pkg_mark iproute2
 fi
@@ -500,19 +567,34 @@ if ! pkg_done inetutils; then
       --disable-telnetd --disable-tftpd --disable-uucpd --disable-rexecd \
       --without-wrap
   make -j"$JOBS"
-  make -j1 DESTDIR="$LFS" install
+  make DESTDIR="$LFS" install
   chmod 4755 "$LFS/usr/bin/ping" "$LFS/usr/bin/ping6" "$LFS/usr/bin/traceroute"
   require_file "$LFS/usr/bin/ping"
   require_file "$LFS/usr/bin/ifconfig"
   pkg_mark inetutils
 fi
 
+run_target_bin() {
+  local bin="$1"; shift
+  if [[ "$TARGET_ARCH_LABEL" == "$(uname -m)" ]]; then
+    "$LFS$TARGET_DYNAMIC_LOADER_PATH" \
+      --library-path "$LFS$TARGET_LIBDIR:$LFS$TARGET_SLIBDIR:$LFS/usr/lib:$LFS/lib64:$LFS/usr/lib/systemd:$LFS/usr/lib64/systemd" \
+      "$bin" "$@"
+  else
+    "$QEMU_USER" -L "$LFS" "$bin" "$@"
+  fi
+}
+# Extended LFS completeness: additional official LFS 13.1-systemd ecosystem
+# packages (bc/bison/bzip2/e2fsprogs/flex/gdbm/iana-etc/less/lz4/mpdecimal/
+# pkgconf/readline/sqlite/tzdata/zstd); per-package stamps allow resuming.
+bash "$ROOT/scripts/lfs/chapter08-extra-packages.sh"
+
 log "chapter08 system packages installed; smoke-checking systemd"
-systemd_out="$("$QEMU_USER" -L "$LFS" "$LFS/usr/lib/systemd/systemd" --version 2>&1)" ||
-  die "systemd --version failed under qemu: $systemd_out"
+systemd_out="$(run_target_bin "$LFS/usr/lib/systemd/systemd" --version 2>&1)" ||
+  die "systemd --version failed: $systemd_out"
 printf '%s\n' "$systemd_out" | head -n 1
-systemctl_out="$("$QEMU_USER" -L "$LFS" "$LFS/usr/bin/systemctl" --version 2>&1)" ||
-  die "systemctl --version failed under qemu: $systemctl_out"
+systemctl_out="$(run_target_bin "$LFS/usr/bin/systemctl" --version 2>&1)" ||
+  die "systemctl --version failed: $systemctl_out"
 printf '%s\n' "$systemctl_out" | head -n 1
 
 touch "$STAMP"

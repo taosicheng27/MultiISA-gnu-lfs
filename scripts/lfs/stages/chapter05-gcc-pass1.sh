@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 5.5: GCC pass 1 (cross compiler, C/C++) + target libgcc.
 # libstdc++ is built later by chapter05-libstdcxx once glibc headers exist.
 set -euo pipefail
@@ -19,24 +20,11 @@ SRC="$LFS_SRC/gcc-16.2.0"
 require_dir "$SRC"
 
 # The Linx backend plus the libgcc bits (sfp-machine, soft-fp fragments,
-# config.host case) live in the single port patch.
-PATCH_MARKER="$SRC/.linx-gcc-patches-applied"
-if [[ ! -f "$PATCH_MARKER" ]]; then
-  for patch_file in "$GNU_LFS_ROOT"/patches/gcc/*.patch; do
-    [[ -e "$patch_file" ]] || continue
-    if patch -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-      log "applying $(basename "$patch_file")"
-      patch -Np1 -d "$SRC" <"$patch_file"
-    elif patch -R -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-      log "already applied: $(basename "$patch_file")"
-    else
-      die "gcc patch does not apply: $patch_file"
-    fi
-  done
-  touch "$PATCH_MARKER"
-else
-  log "gcc patch series already applied: $PATCH_MARKER"
-fi
+# config.host case) live in the single port patch.  The whole series is
+# marked once applied (individual reverse checks are ambiguous for
+# overlapping patches); 0001 and 0002 overlap in gcc/config/linx/linx.h.
+PATCH_MARKER="$SRC/$TARGET_GCC_PATCH_MARKER"
+lfs_apply_patches_marked gcc "$SRC" "$PATCH_MARKER"
 
 BUILD="$LFS_BUILD/gcc-pass1"
 rm -rf "$BUILD"
@@ -65,7 +53,7 @@ log "configure gcc pass1"
 
 log "build gcc pass1 (all-gcc + target libgcc)"
 make -j"$JOBS" all-gcc all-target-libgcc
-make -j1 install-gcc install-target-libgcc
+make install-gcc install-target-libgcc
 
 # GCC pass1 is configured --without-headers (glibc is not built yet), so its
 # installed <limits.h> contains only glimits.h.  Once glibc installs its own
@@ -80,12 +68,15 @@ for incdir in "$LFS_TOOLS"/lib/gcc/"$LFS_TGT"/*/include; do
 done
 
 # With --disable-shared the DWARF unwinder is folded into libgcc.a and no
-# libgcc_eh.a is produced.  glibc (and static user links) still pass
-# -lgcc_eh, so install a stub archive; the symbols come from libgcc.a.
+# libgcc_eh.a is produced on Linx.  glibc (and static user links) still pass
+# -lgcc_eh, so install a stub archive when it is missing; the symbols come
+# from libgcc.a.  Targets whose pass1 already ships a real libgcc_eh.a keep it.
 libgcc_dir="$(dirname "$("$LFS_TOOLS/bin/$LFS_TGT-gcc" -print-libgcc-file-name)")"
-echo 'int __libgcc_eh_dummy;' > eh_dummy.c
-"$LFS_TOOLS/bin/$LFS_TGT-gcc" -c eh_dummy.c -o eh_dummy.o
-"$LFS_TOOLS/bin/$LFS_TGT-ar" rcs "$libgcc_dir/libgcc_eh.a" eh_dummy.o
-rm -f eh_dummy.c eh_dummy.o
+if [[ ! -f "$libgcc_dir/libgcc_eh.a" ]]; then
+  echo 'int __libgcc_eh_dummy;' > eh_dummy.c
+  "$LFS_TOOLS/bin/$LFS_TGT-gcc" -c eh_dummy.c -o eh_dummy.o
+  "$LFS_TOOLS/bin/$LFS_TGT-ar" rcs "$libgcc_dir/libgcc_eh.a" eh_dummy.o
+  rm -f eh_dummy.c eh_dummy.o
+fi
 
 touch "$STAMP"

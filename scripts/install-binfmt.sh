@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 注册/卸载 linx64 的 binfmt_misc 处理器（用于 LFS chroot）。
 # 需要 sudo。只影响 Linx ELF 的执行，可用 --uninstall 撤销。
 set -euo pipefail
@@ -8,7 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-QEMU="$GNU_LFS/build/qemu-static/qemu-linx64"
+QEMU="$TARGET_HOST_BUILD_ROOT/qemu-static/qemu-linx64"
 if [[ ! -x "$QEMU" && -x "$QEMU_USER" ]]; then
   QEMU="$QEMU_USER"
 fi
@@ -43,7 +44,7 @@ done
 
 # 非 root 且不是交互终端（或在 INSTALL_BINFMT_USE_USERNS=1 时），如果系统
 # 支持非特权 user namespace，就在私有 user+mount namespace 内注册
-# （只影响该 namespace，无需 sudo；chroot 动态自动化验证走这条路径）。
+# （只影响该 namespace，无需 sudo；自动化验证走这条路径）。
 # 交互终端下保持原语义：用 sudo 做系统级注册。
 if (( EUID != 0 )) && [[ "${INSTALL_BINFMT_IN_NS:-0}" != 1 ]] && \
    { [[ "${INSTALL_BINFMT_USE_USERNS:-0}" == 1 ]] || [[ ! -t 0 ]]; } && \
@@ -92,7 +93,7 @@ cat "$BINFMT_DIR/$NAME"
 if ((DO_TEST)); then
   HELLO="$BASELINE/hello/hello-linx64.elf"
   require_file "$HELLO"
-  TEST_ROOT="$GNU_LFS/build/chroot-test"
+  TEST_ROOT="$TARGET_HOST_BUILD_ROOT/chroot-test"
   rm -rf "$TEST_ROOT"
   mkdir -p "$TEST_ROOT/bin"
   cp "$HELLO" "$TEST_ROOT/bin/hello"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# Dynamic/PIE hello validation against shared glibc under qemu-user -L $LFS.
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# E2.3: dynamic/PIE hello against shared glibc, run under qemu-user -L $LFS.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

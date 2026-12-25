@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 目标锁：riscv64（RV64GC / lp64d，）
+# 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
+target:
+  name: "riscv64"
+  arch_label: "riscv64"
+  triplet: "riscv64-unknown-linux-gnu"
+  build_triplet: "x86_64-pc-linux-gnu"
+  kernel_arch: "riscv"
+  kernel_root: "src/targets/riscv64/linux-7.1.8"
+  dynamic_loader: "/lib/ld-linux-riscv64-lp64d.so.1"
+  elf_machine: "0xf3"
+  libdir: "/usr/lib"
+  slibdir: "/lib64/lp64d"
+  rtlddir: "/lib"
+  boot_firmware: "OpenSBI v1.6 + RISC-V EDK2 UEFI pflash (edk2-riscv-code.fd) + GRUB standalone riscv64-efi"
+  patch_dir: "patches/targets/riscv64"
+  layout: "isolated (build/targets/riscv64, logs/targets/riscv64)"
+  conformance: "L4"
+  scope: "full LFS 13.1-systemd (31 stages incl. chapter11-diskboot) + debugging/QEMU/systemd-boot + L4 UEFI+GRUB disk boot"

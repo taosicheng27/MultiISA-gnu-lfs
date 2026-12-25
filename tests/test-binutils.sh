@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 回归：GNU as/ld 与 clang/llvm-mc/lld 的差分 + 端到端运行。
 set -euo pipefail
 
@@ -7,7 +8,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../scripts/00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-TOOLS="$GNU_LFS/out/binutils/bin"
+TOOLS="$TARGET_OUT_ROOT/binutils/bin"
 AS="$TOOLS/linx64-unknown-linux-gnu-as"
 LD="$TOOLS/linx64-unknown-linux-gnu-ld"
 WORK="${WORK:-$(mktemp -d --tmpdir="$TMP_ROOT" linx-binutils-test.XXXXXX)}"

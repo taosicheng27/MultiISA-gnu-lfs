@@ -1,64 +1,48 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 构建 LinxISA GNU GCC（all-gcc：cc1 等）。
-# 输入：vendor/lfs13.1sd/gcc-16.2.0.tar.xz + patches/gcc/*.patch
-# 输出：build/gcc-linx/gcc/cc1
+# 输入：vendor/lfs13.1sd/gcc-16.2.0.tar.xz + patches/targets/linx64/gcc/*.patch（按序列叠加）
+# 输出：build/targets/linx64/host/gcc-linx/gcc/cc1
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-SRC="$GNU_LFS/src/gcc-16.2.0"
-BUILD="$GNU_LFS/build/gcc-linx"
+SRC="$TARGET_SRC_ROOT/gcc-16.2.0"
+BUILD="$TARGET_HOST_BUILD_ROOT/gcc-linx"
 LOG="$LOGS_ROOT/gcc-linx.log"
-FORCE=0
-for arg in "$@"; do
-  case "$arg" in
-    --force) FORCE=1 ;;
-    -h|--help) echo "usage: build-gcc.sh [--force]"; exit 0 ;;
-    *) die "unknown argument: $arg" ;;
-  esac
-done
-
-if (( FORCE == 0 )) && [[ ! -f "$BUILD/Makefile" && -x "$BUILD/gcc/cc1" ]]; then
-  log "reusing existing prebuilt cc1: $BUILD/gcc/cc1 (use --force to rebuild from source)"
-  exit 0
-fi
-if (( FORCE )); then
-  rm -rf "$BUILD"
-fi
-
-gcc_patches=()
-for patch_file in "$GNU_LFS"/patches/gcc/*.patch; do
-  [[ -f "$patch_file" ]] && gcc_patches+=("$patch_file")
-done
-((${#gcc_patches[@]} > 0)) || die "no GCC patches found under $GNU_LFS/patches/gcc"
+JOBS="${JOBS:-4}"
 
 require_file "$LFS_PACKAGES/gcc-16.2.0.tar.xz"
-require_file "$LFS_PACKAGES/gmp-6.3.0.tar.xz"
-require_file "$LFS_PACKAGES/mpfr-4.2.2.tar.xz"
-require_file "$LFS_PACKAGES/mpc-1.4.1.tar.xz"
-mkdir -p "$GNU_LFS/src" "$LOGS_ROOT"
+require_file "$TARGET_PATCH_DIR/gcc/0001-linx-skeleton.patch"
+mkdir -p "$TARGET_SRC_ROOT" "$LOGS_ROOT"
 
 if [[ ! -d "$SRC" ]]; then
   log "extracting gcc-16.2.0"
-  tar -xf "$LFS_PACKAGES/gcc-16.2.0.tar.xz" -C "$GNU_LFS/src"
+  tar -xf "$LFS_PACKAGES/gcc-16.2.0.tar.xz" -C "$TARGET_SRC_ROOT"
 fi
 
-for pkg_pair in "gmp:gmp-6.3.0.tar.xz:gmp-6.3.0" \
-                "mpfr:mpfr-4.2.2.tar.xz:mpfr-4.2.2" \
-                "mpc:mpc-1.4.1.tar.xz:mpc-1.4.1"; do
-  IFS=: read -r subdir tarball extracted <<<"$pkg_pair"
-  if [[ ! -d "$SRC/$subdir" ]]; then
-    log "extracting $tarball -> gcc-16.2.0/$subdir"
-    rm -rf "$SRC/$extracted"
-    tar -xf "$LFS_PACKAGES/$tarball" -C "$SRC"
-    mv "$SRC/$extracted" "$SRC/$subdir"
-  fi
-done
-
-apply_patch_series "gcc-16.2.0" "$SRC" "${gcc_patches[@]}"
+# Apply the Linx port patch series (0001 skeleton, then incremental fixes).
+# The series modifies files created by 0001, so a whole-series reverse dry-run
+# is not a valid idempotence check; detect the already-applied tree by markers.
+if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
+  log "MANUAL_DEV=1: skip GCC patch series, build hand-maintained $SRC"
+elif [[ -f "$SRC/gcc/config/linx/linx.h" && -f "$SRC/gcc/config/linx/linx-blockify.cc" ]]; then
+  log "gcc Linx patch series already applied"
+else
+  for patch_file in "$TARGET_PATCH_DIR"/gcc/*.patch; do
+    [[ -e "$patch_file" ]] || continue
+    if patch -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
+      log "applying $(basename "$patch_file")"
+      patch -Np1 -d "$SRC" <"$patch_file" >>"$LOG" 2>&1 \
+        || die "patch failed: $patch_file; see $LOG"
+    else
+      die "gcc patch does not apply: $patch_file"
+    fi
+  done
+fi
 
 if [[ ! -f "$BUILD/Makefile" ]]; then
   log "configuring"
@@ -71,14 +55,14 @@ if [[ ! -f "$BUILD/Makefile" ]]; then
       --disable-libssp --disable-libquadmath --disable-libgomp \
       --disable-libatomic --disable-libvtv --disable-libsanitizer \
       --without-isl --with-system-zlib \
-      --prefix="$GNU_LFS/out/gcc" \
+      --prefix="$TARGET_OUT_ROOT/gcc" \
       --enable-languages=c,lto \
       --program-transform-name=s'&^&linx64-unknown-linux-gnu-&' \
       --disable-year2038
   ) >>"$LOG" 2>&1 || die "configure failed; see $LOG"
 fi
 
-log "building all-gcc (-j$JOBS)"
+log "building all-gcc"
 make -C "$BUILD" -j"$JOBS" all-gcc >>"$LOG" 2>&1 \
   || die "build failed; see $LOG"
 

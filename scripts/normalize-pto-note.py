@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 """normalize-pto-note.py
 
 把 LinxISA ELF 中的 .note.pto.isa 规范化成唯一的 184 字节记录。

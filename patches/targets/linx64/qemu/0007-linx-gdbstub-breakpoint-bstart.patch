@@ -1,0 +1,83 @@
+From: taosicheng <taosicheng2001@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] target/linx: allow gdbstub software ebreak/c.ebreak at block header positions
+
+Permit software breakpoints placed directly on BSTART block entry instructions.
+
+Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+
+---
+--- a/target/linx/helper.c
++++ b/target/linx/helper.c
+@@ -24509,6 +24509,13 @@
+     const uint16_t hw = (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
+     const unsigned len = linx_insn_len(hw);
+ 
++    /* Software breakpoints may replace a block header; accept the trap
++     * instruction as a valid branch target so the CPU reaches it and raises
++     * SIGTRAP instead of failing BSTART target validation. */
++    if (len == 2 && hw == 0xc02c) {
++        return true;
++    }
++
+     if (len == 2) {
+         /* C.BSTART.STD / C.BSTART.FP: mask=0xc7ff, BrType in bits [13:11] */
+         if ((hw & 0xc7ff) == 0x0000 || (hw & 0xc7ff) == 0x0080) {
+@@ -24543,6 +24550,10 @@
+         const uint32_t insn = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
+                               ((uint32_t)buf[2] << 16) | ((uint32_t)buf[3] << 24);
+ 
++        if ((insn & 0xf0ffffffu) == 0x0010102bu) {
++            return true;
++        }
++
+         if (linx_is_legacy_ret_j_wrapper_target(env, pc)) {
+             return true;
+         }
+--- a/target/linx/cpu.c
++++ b/target/linx/cpu.c
+@@ -987,6 +987,10 @@
+     const uint16_t hw = (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
+     const unsigned len = linx_fetch_insn_len(cs, pc);
+ 
++    if (len == 2 && hw == 0xc02c) {
++        return true;
++    }
++
+     if (len == 2) {
+         if ((hw & 0xc7ff) == 0x0000 || (hw & 0xc7ff) == 0x0080) {
+             const uint8_t brtype = (hw >> 11) & 0x7;
+@@ -1016,6 +1020,9 @@
+         const uint32_t insn = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) |
+                               ((uint32_t)buf[2] << 16) |
+                               ((uint32_t)buf[3] << 24);
++        if ((insn & 0xf0ffffffu) == 0x0010102bu) {
++            return true;
++        }
+         if ((insn & 0x7f) == 0x11 || (insn & 0x7f) == 0x21) {
+             return true;
+         }
+--- a/target/linx/translate.c
++++ b/target/linx/translate.c
+@@ -924,6 +924,10 @@
+     }
+     hw = raw & 0xffffu;
+ 
++    if (len == 2 && hw == 0xc02c) {
++        return true;
++    }
++
+     if (len == 2) {
+         /* C.BSTART.STD / C.BSTART.FP: mask=0xc7ff, BrType in bits [13:11]. */
+         if ((hw & 0xc7ff) == 0x0000 || (hw & 0xc7ff) == 0x0080) {
+@@ -954,6 +958,10 @@
+     if (len == 4) {
+         const uint32_t insn = raw & UINT32_MAX;
+ 
++        if ((insn & 0xf0ffffffu) == 0x0010102bu) {
++            return true;
++        }
++
+         /* Generic BSTART split forms: low opcode 0x11/0x21 with simm25 target. */
+         if ((insn & 0x7f) == 0x11 || (insn & 0x7f) == 0x21) {
+             return true;

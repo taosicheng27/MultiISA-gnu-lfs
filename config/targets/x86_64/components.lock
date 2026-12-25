@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# 目标锁：x86-64
+# 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
+target:
+  name: "x86_64"
+  arch_label: "x86_64"
+  triplet: "x86_64-lfs-linux-gnu"
+  build_triplet: "x86_64-pc-linux-gnu"
+  kernel_arch: "x86"
+  kernel_root: "src/targets/x86_64/linux-7.1.8"
+  dynamic_loader: "/lib64/ld-linux-x86-64.so.2"
+  elf_machine: "0x3e"
+  patch_dir: "patches/targets/x86_64"
+  boot_firmware: "EDK2 OVMF x86_64 pflash (edk2-x86_64-code.fd) + GRUB standalone x86_64-efi"
+  layout: "isolated (build/targets/x86_64, logs/targets/x86_64)"
+  conformance: "L4"
+  scope: "full LFS 13.1-systemd (31 stages incl. chapter11-diskboot) + debugging/QEMU/systemd-boot + L4 UEFI+GRUB disk boot"

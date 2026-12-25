@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 6.2: binutils pass 2 (target binaries, built with the pass1 cross
 # toolchain).  Installs into $LFS/usr and is the assembler/linker used by
 # the native gcc-pass2 and the chapter 6 userland.
@@ -23,17 +24,7 @@ extract_tarball binutils-2.47.tar.xz
 SRC="$LFS_SRC/binutils-2.47"
 require_dir "$SRC"
 
-for patch_file in "$GNU_LFS_ROOT"/patches/binutils/*.patch; do
-  [[ -e "$patch_file" ]] || continue
-  if patch -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-    log "applying $(basename "$patch_file")"
-    patch -Np1 -d "$SRC" <"$patch_file"
-  elif patch -R -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-    log "already applied: $(basename "$patch_file")"
-  else
-    die "patch does not apply: $patch_file"
-  fi
-done
+lfs_apply_patches binutils "$SRC"
 
 BUILD="$LFS_BUILD/binutils-pass2"
 rm -rf "$BUILD"
@@ -65,7 +56,7 @@ log "build binutils pass2"
 make -j"$JOBS"
 
 log "install binutils pass2 into $LFS"
-make -j1 DESTDIR="$LFS" install
+make DESTDIR="$LFS" install
 
 require_file "$LFS/usr/bin/as"
 require_file "$LFS/usr/bin/ld"

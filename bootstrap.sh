@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# LinxISA GNU 工具链与 LFS 基础构建依赖双模式引导入口（V0.7.0）。
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# MultiISA-gnu-lfs 五指令集 GNU 工具链与 LFS 基础构建依赖双模式引导入口（V1.0.0）。
 #
 # 支持两种指定入口模式：
-#   1. --from-source   从官方锁定上游仓库（config/upstream-repos.tsv）与 39 个官方源码包
-#                      （config/external-sources.tsv）拉取并全量编译 P01~P10（零 P09 异构二进制）
-#   2. --from-release  从 config/versions.env 默认配置的 GitHub Release 基地址下载 4 个模块化
+#   1. --from-source   从官方锁定上游仓库（config/upstream-repos.tsv，含 LLVM/Linux/musl/QEMU/
+#                      SeaBIOS/OpenSBI/EDK2）与 61 个官方纯源码包（config/external-sources.tsv）
+#                      全量从源码编译构建依赖与虚拟固件（100% 零预编译二进制）
+#   2. --from-release  从 config/versions.env 配置的 GitHub Release 基地址下载 5 个模块化路径中性
 #                      依赖归档包与 SHA256SUMS，逐包校验 SHA-256 后解压至 vendor/ 与 src/
 set -euo pipefail
 
@@ -15,7 +17,7 @@ source "$ROOT/scripts/00-env.sh"
 
 usage() {
   cat <<'EOF'
-LinxISA GNU Toolchain & LFS Dependency Bootstrap (V0.7.0)
+MultiISA-gnu-lfs Dependency Bootstrap (V1.0.0)
 
 Usage:
   ./bootstrap.sh --from-source [--force]
@@ -23,10 +25,11 @@ Usage:
 
 Entry Modes (select exactly one):
   1) --from-source    Fetch pinned official upstream repositories & commits
-                      (config/upstream-repos.tsv) and 39 official tarballs
-                      (config/external-sources.tsv), compiling all baseline
-                      dependencies from source code into vendor/ and src/.
-  2) --from-release   Download the 4 modular prebuilt dependency archives and
+                      (config/upstream-repos.tsv) and 61 official source tarballs
+                      (config/external-sources.tsv), compiling all 5-ISA baseline
+                      dependencies (LLVM, 10x QEMU, SeaBIOS, OpenSBI, EDK2, Linx
+                      kernel/musl) purely from source into vendor/ and src/.
+  2) --from-release   Download the 5 modular prebuilt dependency archives and
                       SHA256SUMS from RELEASE_DEPS_BASE_URL in config/versions.env
                       and verify SHA-256 before unpacking into vendor/ and src/.
 
@@ -71,7 +74,7 @@ FORCE_ARGS=()
 (( FORCE )) && FORCE_ARGS+=(--force)
 
 if [[ "$MODE" == "source" ]]; then
-  log "== LinxISA Bootstrap Mode 1: Building all dependencies from pinned upstream sources =="
+  log "== MultiISA-gnu-lfs Bootstrap Mode 1: Building all 5-ISA dependencies from pinned upstream sources =="
   bash "$ROOT/scripts/bootstrap/00-fetch-sources.sh" "${FORCE_ARGS[@]}"
   bash "$ROOT/scripts/bootstrap/10-build-isa-json.sh"
   bash "$ROOT/scripts/bootstrap/20-build-llvm.sh" "${FORCE_ARGS[@]}"
@@ -81,28 +84,31 @@ if [[ "$MODE" == "source" ]]; then
   bash "$ROOT/scripts/bootstrap/50-build-hello.sh"
   bash "$ROOT/scripts/bootstrap/51-build-initramfs.sh"
   bash "$ROOT/scripts/bootstrap/60-build-qemu.sh" "${FORCE_ARGS[@]}"
+  bash "$ROOT/scripts/bootstrap/65-build-firmware.sh" "${FORCE_ARGS[@]}"
   bash "$ROOT/scripts/bootstrap/32-build-kernel-lfs.sh" "${FORCE_ARGS[@]}"
   cp -a "$UPSTREAM_REPOS_LOCK" "$BASELINE/bootstrap-provenance.tsv"
 else
-  log "== LinxISA Bootstrap Mode 2: Downloading 4 modular prebuilt archives from Release =="
+  log "== MultiISA-gnu-lfs Bootstrap Mode 2: Downloading 5 modular prebuilt archives from Release =="
   if [[ -z "${RELEASE_DEPS_BASE_URL:-}" || "$RELEASE_DEPS_BASE_URL" == *"PLACEHOLDER"* ]] || \
      [[ -z "${RELEASE_DEPS_SUMS_SHA256:-}" || "$RELEASE_DEPS_SUMS_SHA256" == *"PLACEHOLDER"* ]]; then
-    die "RELEASE_DEPS_BASE_URL / RELEASE_DEPS_SUMS_SHA256 in config/versions.env is still a placeholder ($RELEASE_DEPS_BASE_URL); populate the GitHub Release URL & SHA256SUMS digest after publishing, or run './bootstrap.sh --from-source'"
+    die "RELEASE_DEPS_BASE_URL / RELEASE_DEPS_SUMS_SHA256 in config/versions.env is still a placeholder ($RELEASE_DEPS_BASE_URL); populate the GitHub Release URL & SHA256SUMS digest after running 'make release-deps', or run './bootstrap.sh --from-source'"
   fi
   [[ "$RELEASE_DEPS_SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
     die "invalid RELEASE_DEPS_SUMS_SHA256 in config/versions.env: $RELEASE_DEPS_SUMS_SHA256"
 
   VER="$(tr -d '[:space:]' <"$ROOT/VERSION")"
+  PKG_PFX="${RELEASE_PKG_PREFIX:-multiisa-gnu-lfs}"
   BASE_URL="${RELEASE_DEPS_BASE_URL%/}"
-  SUMS_NAME="linx-gnu-lfs-${VER}-deps.SHA256SUMS"
+  SUMS_NAME="${PKG_PFX}-${VER}-deps.SHA256SUMS"
   EXPECTED_ARCS=(
-    "linx-gnu-lfs-${VER}-deps-lfs-system.tar.zst"
-    "linx-gnu-lfs-${VER}-deps-lfs-toolchain.tar.zst"
-    "linx-gnu-lfs-${VER}-deps-linx-sys.tar.zst"
-    "linx-gnu-lfs-${VER}-deps-linx-tools.tar.zst"
+    "${PKG_PFX}-${VER}-deps-host-tools.tar.zst"
+    "${PKG_PFX}-${VER}-deps-sys-firmware.tar.zst"
+    "${PKG_PFX}-${VER}-deps-lfs-toolchain.tar.zst"
+    "${PKG_PFX}-${VER}-deps-lfs-kernel-boot.tar.zst"
+    "${PKG_PFX}-${VER}-deps-lfs-system.tar.zst"
   )
 
-  DL_DIR="$(mktemp -d "$TMP_ROOT/linx-release-dl.XXXXXX")"
+  DL_DIR="$(mktemp -d "$TMP_ROOT/multiisa-release-dl.XXXXXX")"
   trap 'rm -rf "$DL_DIR"' EXIT
 
   log "downloading $BASE_URL/$SUMS_NAME"
@@ -120,13 +126,14 @@ else
   done
 
   (cd "$DL_DIR" && sha256sum -c "$SUMS_NAME") || die "SHA-256 verification failed for release archives"
-  log "all 4 modular release archives verified by SHA-256"
+  log "all 5 modular release archives verified by SHA-256"
 
   rm -rf "$ROOT/vendor/llvm" "$ROOT/vendor/qemu" "$ROOT/vendor/kernel" \
          "$ROOT/vendor/musl" "$ROOT/vendor/isa" "$ROOT/vendor/hello" \
-         "$ROOT/vendor/lfs13.1sd" "$ROOT/vendor/LICENSES" \
-         "$ROOT/vendor/bootstrap-provenance.tsv" "$ROOT/src/qemu-linx"
-  mkdir -p "$ROOT/vendor" "$ROOT/src"
+         "$ROOT/vendor/firmware" "$ROOT/vendor/lfs13.1sd" "$ROOT/vendor/LICENSES" \
+         "$ROOT/vendor/bootstrap-provenance.tsv" \
+         "$ROOT/src/targets/linx64/qemu-linx" "$ROOT/src/targets/linx64/linux-6.18.8-linx"
+  mkdir -p "$ROOT/vendor" "$ROOT/src/targets/linx64"
   for arc in "${EXPECTED_ARCS[@]}"; do
     log "extracting $arc"
     tar -C "$ROOT" -I zstd -xf "$DL_DIR/$arc"
@@ -139,4 +146,4 @@ fi
 log "== Verifying bootstrapped assets and PTO ISA note identity =="
 bash "$ROOT/scripts/check-assets.sh"
 python3 "$ROOT/scripts/check-note-identity.py"
-log "== LinxISA bootstrap ($MODE) completed successfully =="
+log "== MultiISA-gnu-lfs bootstrap ($MODE) completed successfully =="

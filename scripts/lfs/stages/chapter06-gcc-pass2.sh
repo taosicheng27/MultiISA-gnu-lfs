@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 6.3: gcc pass 2 (native linx compiler, built with the pass1 cross
 # compiler).  This is the first compiler that runs on linx itself; the
 # build is a Canadian cross, so CC_FOR_BUILD stays the host compiler.
@@ -32,23 +33,8 @@ require_file "$LFS/usr/bin/ld"
 # 0002 overlap in gcc/config/linx/linx.h, so individual reverse checks are
 # ambiguous; the series marker written by gcc-pass1 records that the whole
 # series is already in place.
-PATCH_MARKER="$SRC/.linx-gcc-patches-applied"
-if [[ ! -f "$PATCH_MARKER" ]]; then
-  for patch_file in "$GNU_LFS_ROOT"/patches/gcc/*.patch; do
-    [[ -e "$patch_file" ]] || continue
-    if patch -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-      log "applying $(basename "$patch_file")"
-      patch -Np1 -d "$SRC" <"$patch_file"
-    elif patch -R -Np1 --dry-run -d "$SRC" <"$patch_file" >/dev/null 2>&1; then
-      log "already applied: $(basename "$patch_file")"
-    else
-      die "gcc patch does not apply: $patch_file"
-    fi
-  done
-  touch "$PATCH_MARKER"
-else
-  log "gcc patch series already applied: $PATCH_MARKER"
-fi
+PATCH_MARKER="$SRC/$TARGET_GCC_PATCH_MARKER"
+lfs_apply_patches_marked gcc "$SRC" "$PATCH_MARKER"
 
 BUILD="$LFS_BUILD/gcc-pass2"
 rm -rf "$BUILD"
@@ -73,7 +59,7 @@ LDFLAGS="-pie" \
   --host="$LFS_TGT" \
   --target="$LFS_TGT" \
   --with-glibc-version=2.44 \
-  --with-sysroot="$LFS" \
+  --with-sysroot=/ \
   --with-build-sysroot="$LFS" \
   --with-native-system-header-dir=/usr/include \
   --with-gmp="$LFS/usr" \
@@ -100,7 +86,7 @@ log "build gcc pass2"
 make -j"$JOBS"
 
 log "install gcc pass2 into $LFS"
-make -j1 DESTDIR="$LFS" install
+make DESTDIR="$LFS" install
 
 require_file "$LFS/usr/bin/gcc"
 require_file "$LFS/usr/bin/g++"

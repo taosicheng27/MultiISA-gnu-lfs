@@ -1,4 +1,6 @@
-# LinxISA GNU Toolchain & LFS — Git Ignore Rules
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+# MultiISA-gnu-lfs — Git Ignore Rules
 # Only pure-text engineering scripts, patches, configurations, generators,
 # test suites, and documentation are tracked in Git.
 
@@ -11,7 +13,7 @@
 /build/
 /out/
 /images/
-/experiments/
+/manifest/
 
 # Python bytecode, editor swap/config files, and OS metadata
 __pycache__/
