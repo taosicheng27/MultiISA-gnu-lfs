@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] meson: skip libshared-unused-symbols test when tests are disabled
 
 Avoid pulling non-default test/fuzz targets into Ninja's default target on Meson < 1.4 when -Dtests=false.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/meson.build

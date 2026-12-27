@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 工作区外部路径隔离附加禁止词列表（每行一个标识符，# 开头为注释）。
-# scripts/check-policy.sh 会扫描全部脚本、配置与工具，确保不引用本列表中的外部目录标识。
+# 本文件作为本地多工作区隔离扩展钩子（默认留空）：在包含多个兄弟实验目录的宿主机上，
+# 可按需填入禁止跨目录引用的外部目录名，scripts/check-policy.sh 会自动扫描并拦截。

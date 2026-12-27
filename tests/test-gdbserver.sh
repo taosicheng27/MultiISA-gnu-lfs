@@ -16,7 +16,7 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" != 1 ]]; then
 fi
 
 GDB="${GDB:-$TARGET_OUT_ROOT/gdb/bin/gdb-multiarch}"
-KERNEL="${KERNEL:-$LFS/boot/vmlinux-6.18.8-linx}"
+KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
 if [[ -z "${IMAGE:-}" ]]; then
   if [[ -f "$TARGET_IMAGES_ROOT/lfs-linx.img" ]]; then
     IMAGE="$TARGET_IMAGES_ROOT/lfs-linx.img"

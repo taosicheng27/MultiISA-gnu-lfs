@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# MultiISA-gnu-lfs 五指令集 GNU 工具链与 LFS 基础构建依赖双模式引导入口（V1.0.0）。
+# MultiISA-gnu-lfs 五指令集 GNU 工具链与 LFS 基础构建依赖双模式引导入口（V1.1.0）。
 #
 # 支持两种指定入口模式：
-#   1. --from-source   从官方锁定上游仓库（config/upstream-repos.tsv，含 LLVM/Linux/musl/QEMU/
-#                      SeaBIOS/OpenSBI/EDK2）与 61 个官方纯源码包（config/external-sources.tsv）
-#                      全量从源码编译构建依赖与虚拟固件（100% 零预编译二进制）
+#   1. --from-source   从 8 个官方锁定上游仓库（config/upstream-repos.tsv，含 LLVM/musl/QEMU/
+#                      SeaBIOS/OpenSBI/EDK2）与 61 个官方纯源码包（config/external-sources.tsv，
+#                      含五架构统一 Linux 7.1.8）全量从源码编译构建依赖与虚拟固件（100% 零预编译二进制）
 #   2. --from-release  从 config/versions.env 配置的 GitHub Release 基地址下载 5 个模块化路径中性
 #                      依赖归档包与 SHA256SUMS，逐包校验 SHA-256 后解压至 vendor/ 与 src/
 set -euo pipefail
@@ -17,18 +17,19 @@ source "$ROOT/scripts/00-env.sh"
 
 usage() {
   cat <<'EOF'
-MultiISA-gnu-lfs Dependency Bootstrap (V1.0.0)
+MultiISA-gnu-lfs Dependency Bootstrap (V1.1.0)
 
 Usage:
   ./bootstrap.sh --from-source [--force]
   ./bootstrap.sh --from-release
 
 Entry Modes (select exactly one):
-  1) --from-source    Fetch pinned official upstream repositories & commits
+  1) --from-source    Fetch 8 pinned official upstream repositories & commits
                       (config/upstream-repos.tsv) and 61 official source tarballs
-                      (config/external-sources.tsv), compiling all 5-ISA baseline
-                      dependencies (LLVM, 10x QEMU, SeaBIOS, OpenSBI, EDK2, Linx
-                      kernel/musl) purely from source into vendor/ and src/.
+                      (config/external-sources.tsv, incl. unified Linux 7.1.8),
+                      compiling all 5-ISA baseline dependencies (LLVM, 10x QEMU,
+                      SeaBIOS, OpenSBI, EDK2, Linx 7.1.8 kernel/musl) purely from
+                      source into vendor/ and src/.
   2) --from-release   Download the 5 modular prebuilt dependency archives and
                       SHA256SUMS from RELEASE_DEPS_BASE_URL in config/versions.env
                       and verify SHA-256 before unpacking into vendor/ and src/.
@@ -132,7 +133,8 @@ else
          "$ROOT/vendor/musl" "$ROOT/vendor/isa" "$ROOT/vendor/hello" \
          "$ROOT/vendor/firmware" "$ROOT/vendor/lfs13.1sd" "$ROOT/vendor/LICENSES" \
          "$ROOT/vendor/bootstrap-provenance.tsv" \
-         "$ROOT/src/targets/linx64/qemu-linx" "$ROOT/src/targets/linx64/linux-6.18.8-linx"
+         "$ROOT/src/targets/linx64/qemu-linx" \
+         "$ROOT/src/targets/linx64/linux-7.1.8-linx"
   mkdir -p "$ROOT/vendor" "$ROOT/src/targets/linx64"
   for arc in "${EXPECTED_ARCS[@]}"; do
     log "extracting $arc"

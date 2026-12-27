@@ -83,10 +83,15 @@ def main() -> int:
                 failures.append(f"{pkg}: missing probe definition")
             else:
                 for p in [x for x in probe.split(";") if x]:
-                    path = resolve_probe(p, lfs, host)
-                    if not path.exists():
+                    base = host if p.startswith("host:") else lfs
+                    rel = p[len("host:"):] if p.startswith("host:") else p
+                    if "*" in rel:
+                        found = any(base.glob(rel))
+                    else:
+                        found = (base / rel).exists()
+                    if not found:
                         artifact_ok = False
-                        missing_probes.append(str(path.relative_to(ROOT)))
+                        missing_probes.append(str((base / rel).relative_to(ROOT)))
                 if missing_probes:
                     failures.append(f"{pkg}: missing artifact(s): {', '.join(missing_probes)}")
             if not source_ok:

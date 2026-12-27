@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-#双模式纯源码引导与基础依赖架构说明（V1.0.0）
+# 双模式纯源码引导与基础依赖架构说明（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **引导入口**：[`bootstrap.sh`](../bootstrap.sh)（阶段脚本位于 [`scripts/bootstrap/`](../scripts/bootstrap/)）
-- **锁定清单**：[`config/upstream-repos.tsv`](../config/upstream-repos.tsv)（9 个官方 Git 仓库 + EDK2 子模块）与 [`config/external-sources.tsv`](../config/external-sources.tsv)（61 个 SHA-256 锁定官方纯源码包）
+- **锁定清单**：[`config/upstream-repos.tsv`](../config/upstream-repos.tsv)（8 个官方 Git 仓库 + EDK2 子模块）与 [`config/external-sources.tsv`](../config/external-sources.tsv)（61 个 SHA-256 锁定官方纯源码包，含五架构统一 `linux-7.1.8.tar.xz`）
 
-本文记录 `MultiISA-gnu-lfs`（`V1.0.0`）五指令集全栈构建所需的基础工具链、模拟器、纯源码虚拟固件及 61 个 LFS 13.1-systemd / 内核 / GRUB / GDB 官方纯源码包的**双模式可复现引导架构**。Git 仓库仅跟踪纯文本配置、构建脚本、补丁与测试套件，不包含任何预编译二进制或源码压缩包。
+本文记录 `MultiISA-gnu-lfs`（`V1.1.0`）五指令集全栈构建所需的基础工具链、模拟器、纯源码虚拟固件及 61 个 LFS 13.1-systemd / 五架构统一内核 / GRUB / GDB 官方纯源码包的**双模式可复现引导架构**。Git 仓库仅跟踪纯文本配置、构建脚本、补丁与测试套件，不包含任何预编译二进制或源码压缩包。
 
 ---
 
@@ -20,28 +20,28 @@
 ./bootstrap.sh --from-release
 ```
 
-### GitHub Release 5 包模块化设计（`make release-deps`）
+### GitHub Release 5 包模块化设计（`make release-deps`，唯一线上发布资产）
 
-`make release-deps` 对所有产物执行宿主 ELF 调试符号剥离与流式路径泄漏审计（断言零宿主机路径残留），拆分为 **5 个独立语义化 `.tar.zst` 压缩包**与 `SHA256SUMS` 清单：
+GitHub Release 仅发布 `make release-deps` 生成的以下 **5 个独立语义化 `.tar.zst` 模块化引导依赖包**与 `multiisa-gnu-lfs-V1.1.0-deps.SHA256SUMS` 清单（共 6 个文件；所有产物均经宿主 ELF 调试符号剥离与流式路径泄漏审计，断言零宿主机路径残留，不上传预构建目标系统镜像分卷）：
 
 | 归档文件名 | 包含内容 |
 |---|---|
-| `multiisa-gnu-lfs-V1.0.0-deps-host-tools.tar.zst` | `vendor/llvm/`（5 后端 + Linx DWARF4）+ `vendor/qemu/`（10 个用户态/系统态模拟器 + optionrom）+ `vendor/LICENSES/` |
-| `multiisa-gnu-lfs-V1.0.0-deps-sys-firmware.tar.zst` | `vendor/{kernel,musl,isa,hello,firmware}/`（含纯源码编译的 SeaBIOS、OpenSBI、EDK2）+ `src/targets/linx64/{qemu-linx,linux-6.18.8-linx}/` |
-| `multiisa-gnu-lfs-V1.0.0-deps-lfs-toolchain.tar.zst` | `vendor/lfs13.1sd/` 核心 GNU 工具链与调试器源码包（`binutils`、`gcc`、`glibc`、`gdb`、`gmp`、`mpfr`、`mpc`） |
-| `multiisa-gnu-lfs-V1.0.0-deps-lfs-kernel-boot.tar.zst` | `vendor/lfs13.1sd/` 主流四架构内核与引导器源码包（`linux-7.1.8.tar.xz`、`grub-2.14.tar.xz`） |
-| `multiisa-gnu-lfs-V1.0.0-deps-lfs-system.tar.zst` | `vendor/lfs13.1sd/` 其余 52 个 LFS 系统与扩展生态源码包及 `md5sums`、`wget-list`、`check.sh` |
+| `multiisa-gnu-lfs-V1.1.0-deps-host-tools.tar.zst` | `vendor/llvm/`（5 后端 + Linx DWARF4）+ `vendor/qemu/`（10 个用户态/系统态模拟器 + optionrom）+ `vendor/LICENSES/` |
+| `multiisa-gnu-lfs-V1.1.0-deps-sys-firmware.tar.zst` | `vendor/{kernel,musl,isa,hello,firmware}/`（含纯源码编译的 SeaBIOS、OpenSBI、EDK2）+ `src/targets/linx64/{qemu-linx,linux-7.1.8-linx}/` |
+| `multiisa-gnu-lfs-V1.1.0-deps-lfs-toolchain.tar.zst` | `vendor/lfs13.1sd/` 核心 GNU 工具链与调试器源码包（`binutils`、`gcc`、`glibc`、`gdb`、`gmp`、`mpfr`、`mpc`） |
+| `multiisa-gnu-lfs-V1.1.0-deps-lfs-kernel-boot.tar.zst` | `vendor/lfs13.1sd/` 五架构统一内核与引导器源码包（`linux-7.1.8.tar.xz`、`grub-2.14.tar.xz`） |
+| `multiisa-gnu-lfs-V1.1.0-deps-lfs-system.tar.zst` | `vendor/lfs13.1sd/` 其余 52 个 LFS 系统与扩展生态源码包及 `md5sums`、`wget-list`、`check.sh` |
 
 ---
 
 ## 2. 上游纯源码引导构建矩阵
 
-| 组件类别 | 目标产物路径 | 官方公开上游仓库 | 锁定 Commit SHA | 构建脚本与关键机制 |
+| 组件类别 | 目标产物路径 | 官方公开上游来源 | 锁定 Commit SHA / SHA-256 | 构建脚本与关键机制 |
 |---|---|---|---|---|
-| **Linx UAPI 头文件** | `vendor/kernel/uapi-headers-6.18.8-linx/` | `LinxISA/linux.git` | `1055a743f16eaebfc371e0aabec8c861ab44858f` | `30-build-kernel-uapi.sh`（导出 985 个纯文本 UAPI 头文件） |
-| **Linx LFS 内核** | `vendor/kernel/lfs-6.18.8-linx/` | `LinxISA/linux.git` | `1055a743f16eaebfc371e0aabec8c861ab44858f` | `32-build-kernel-lfs.sh` + `patches/targets/linx64/kernel/0000..0019`（`CONFIG_LINX_INTC=n` + 原生 DWARF4 + `attempt_merge` 修复） |
+| **Linx UAPI 头文件** | `vendor/kernel/uapi-headers-7.1.8-linx/` | `kernel.org` `linux-7.1.8.tar.xz` | `ff01dcb449279d5b4cfccdb01fee639cf5ff1803...` | `30-build-kernel-uapi.sh` + `patches/targets/linx64/kernel-7.1.8/0001..0004` |
+| **Linx LFS 内核** | `vendor/kernel/lfs-7.1.8-linx/` | `kernel.org` `linux-7.1.8.tar.xz` | `ff01dcb449279d5b4cfccdb01fee639cf5ff1803...` | `32-build-kernel-lfs.sh` + `kernel-7.1.8/0001..0004`（`CONFIG_LINX_INTC=n` + 原生 DWARF4 + `attempt_merge` 修复） |
 | **5 后端 LLVM/Clang** | `vendor/llvm/` | `LinxISA/llvm-project.git` | `3d79447f635b00feb68f5a6acaa2dae31dc43b7a` | `20-build-llvm.sh` + `patches/bootstrap/llvm/0001..0002`（`X86;AArch64;RISCV;LoongArch` + `LinxISA`，原生支持 DWARF4） |
-| **基线内核与 Initramfs** | `vendor/kernel/{vmlinux,initramfs-*.cpio}` | `LinxISA/linux.git` | `1055a743f16eaebfc371e0aabec8c861ab44858f` | `31-build-kernel-baseline.sh` + `51-build-initramfs.sh` |
+| **基线内核与 Initramfs** | `vendor/kernel/{vmlinux,initramfs-*.cpio}` | `kernel.org` `linux-7.1.8.tar.xz` | `ff01dcb449279d5b4cfccdb01fee639cf5ff1803...` | `31-build-kernel-baseline.sh` + `51-build-initramfs.sh` |
 | **Linx musl 与冒烟 ELF** | `vendor/{musl,hello}/` | `LinxISA/musl.git` | `d99ce8f4a333ce2bbb009062ee16b858c824298d` | `40-build-musl.sh` + `50-build-hello.sh`（`0001-linx-musl-pto-0.58.6.patch`） |
 | **五架构 QEMU 10.2.50** | `vendor/qemu/bin/` + `src/targets/linx64/qemu-linx/` | `LinxISA/qemu.git` (+ `keycodemapdb`, `dtc`) | `bfd46ef40864cd3c0536c54722359e667babd8a1` | `60-build-qemu.sh` + `patches/targets/linx64/qemu/0000..0009`（剔除全部异构预编译固件与 vDSO blob，使用 Clang 从 `vdso.S` 纯汇编构建 4 架构 `vdso.so`） |
 | **LinxISA 机器规范表** | `vendor/isa/linxisa-v0.58.json` | `LinxISA/linx-isa.git` | `c7cb8d93edc7d32de17fa99165ee22ba53976260` | `10-build-isa-json.sh`（核验 773 形式与投影 SHA-256） |

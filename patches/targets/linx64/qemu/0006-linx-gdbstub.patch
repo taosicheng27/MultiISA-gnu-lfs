@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] target/linx: add gdbstub register XML and TB breakpoint invalidation support
 
 Implement target/linx/gdbstub.c, linx-core.xml, and persistent tgt_modified handling.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/target/linx/meson.build
@@ -270,8 +270,9 @@ Signed-off-by: taosicheng <taosicheng2001@gmail.com>
 +}
 --- /dev/null
 +++ b/gdb-xml/linx-core.xml
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,36 @@
 +<?xml version="1.0"?>
++<!-- SPDX-License-Identifier: FSFAP -->
 +<!-- Copyright (C) 2026 MultiISA-gnu-lfs Contributors.
 +
 +     Copying and distribution of this file, with or without modification,
@@ -308,7 +309,7 @@ Signed-off-by: taosicheng <taosicheng2001@gmail.com>
 +</feature>
 --- a/configs/targets/linx64-linux-user.mak
 +++ b/configs/targets/linx64-linux-user.mak
-@@ -2,3 +2,4 @@
+@@ -3,3 +3,4 @@
  TARGET_BASE_ARCH=linx
  TARGET_ABI_DIR=linx
  TARGET_LONG_BITS=64

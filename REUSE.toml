@@ -21,7 +21,7 @@ path = [
     "CITATION.cff",
 ]
 precedence = "override"
-SPDX-FileCopyrightText = "2026 taosicheng and MultiISA-gnu-lfs Contributors"
+SPDX-FileCopyrightText = "2026 Tao Sicheng and MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
@@ -101,7 +101,7 @@ SPDX-FileCopyrightText = "2026 systemd Contributors and MultiISA-gnu-lfs Contrib
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
 [[annotations]]
-path = ["patches/targets/linx64/kernel/*.patch"]
+path = ["patches/targets/linx64/kernel-7.1.8/*.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "GPL-2.0-only"
@@ -115,8 +115,8 @@ SPDX-License-Identifier = "GPL-2.0-or-later"
 [[annotations]]
 path = ["patches/targets/linx64/qemu/0006-linx-gdbstub.patch"]
 precedence = "override"
-SPDX-FileCopyrightText = "2026 Free Software Foundation, Inc. and MultiISA-gnu-lfs Contributors"
-SPDX-License-Identifier = "GPL-2.0-or-later AND FSFAP"
+SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "GPL-2.0-or-later AND LGPL-2.1-or-later AND FSFAP"
 
 [[annotations]]
 path = ["patches/targets/linx64/libcap/*.patch"]

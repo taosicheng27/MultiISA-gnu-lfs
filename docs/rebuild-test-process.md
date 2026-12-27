@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 重新编译与全量测试全过程（五指令集调用时序树，V1.0.0）
+# 重新编译与全量测试全过程（五指令集调用时序树，V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **工作区根目录**：`$WORKSPACE`（仓库扁平根目录，由脚本按相对路径自动推导，零宿主机硬编码路径）
 - **默认构建模式**：`MANUAL_DEV=0`（100% 纯源码官方压缩包 / 锁定 Git Commit + 三层规范化 `patches/` 补丁栈）
 - **构建并发策略**：`JOBS=${JOBS:-$(nproc)}` 自适应宿主 CPU 核心数（支持 `MAX_JOBS` 上限；引导阶段默认 `<= 8` 核且 `LLVM_PARALLEL_LINK_JOBS=1`；`glibc` 编译与全部 `make install` 强制 `-j1`）
@@ -48,12 +48,12 @@ $WORKSPACE/                                     # 仓库扁平根目录（Git �
 ├── config/
 │   ├── versions.env                            # 版本号、相对路径推导、自适应并发与上游核心版本
 │   ├── components.lock                         # 全局组件版本与 40 位上游 Commit 锁
-│   ├── upstream-repos.tsv                      # 9 个锁定 40 位 Commit 的上游 Git 仓库（含 SeaBIOS/OpenSBI/EDK2）
-│   ├── external-sources.tsv                    # 61 个官方纯源码包 HTTPS URL + 64 位 SHA-256 登记表
+│   ├── upstream-repos.tsv                      # 8 个锁定 40 位 Commit 的上游 Git 仓库（含 SeaBIOS/OpenSBI/EDK2）
+│   ├── external-sources.tsv                    # 61 个官方纯源码包 HTTPS URL + 64 位 SHA-256 登记表（含五架构统一 Linux 7.1.8）
 │   ├── lfs13.1-systemd-packages.tsv            # LFS 13.1-systemd 87 包完整度分类矩阵
 │   ├── lfs13.1-systemd-probes.tsv              # installed 软件包在目标 rootfs 中的产物探针
 │   ├── isa/linxisa-v0.58.json                  # LinxISA v0.58 机器可读指令规范（773 forms）
-│   ├── kernel/config-linx-fixed                # Linux 6.18.8-linx 纯文本内核基线配置
+│   ├── kernel/config-linx-fixed                # Linux 7.1.8-linx 纯文本内核基线配置
 │   └── targets/<t>/                            # t ∈ {linx64, x86_64, aarch64, riscv64, loongarch64}
 │       ├── target.env                          # 三元组、内核架构、动态加载器、QEMU 与固件参数
 │       ├── components.lock                     # 目标专属锁与 L4 符合性声明
@@ -61,7 +61,7 @@ $WORKSPACE/                                     # 仓库扁平根目录（Git �
 ├── patches/
 │   ├── bootstrap/{llvm,musl}/                  # 引导底座源码补丁（含 LLVM 原生 DWARF4 支持补丁 0002）
 │   ├── common/{gcc,glibc,systemd}/             # 五指令集共享交叉构建修复补丁
-│   └── targets/<t>/<component>/                # 目标专属补丁（linx64 含 binutils/gcc/glibc/gdb/kernel/qemu/libcap/systemd）
+│   └── targets/<t>/<component>/                # 目标专属补丁（linx64 含 binutils/gcc/glibc/gdb/kernel-7.1.8/qemu/libcap/systemd）
 ├── scripts/
 │   ├── 00-env.sh                               # 宿主机通用环境、目标变量加载、并发与 $WORKSPACE/tmp 护栏
 │   ├── bootstrap/                              # 纯源码引导分步脚本（00-fetch..60-build-qemu..65-build-firmware）
@@ -104,11 +104,11 @@ $WORKSPACE/                                     # 仓库扁平根目录（Git �
 ```text
 [1] 离线合规门禁与双模式基础依赖准备
   ├── make static-check
-  │   ├── scripts/check-policy.sh --static      # 校验路径隔离、零二进制源、SHA-256 格式、52 补丁头与 FSFE REUSE v3.2
+  │   ├── scripts/check-policy.sh --static      # 校验路径隔离、零二进制源、SHA-256 格式、36 补丁头与 FSFE REUSE v3.2
   │   ├── scripts/check-assets.sh --static      # 校验仓库内置纯文本配置与 JSON 规格完整性
   │   └── scripts/check-targets.sh              # 校验五目标三元组、构建目录、日志、stages 与锁完全隔离
   └── ./bootstrap.sh --from-source （或 ./bootstrap.sh --from-release）
-      ├── scripts/bootstrap/00-fetch-sources.sh # 拉取校验 9 个锁定 Commit 仓库与 61 个官方纯源码包
+      ├── scripts/bootstrap/00-fetch-sources.sh # 拉取校验 8 个锁定 Commit 仓库与 61 个官方纯源码包，准备 linux-7.1.8-linx
       ├── scripts/bootstrap/10-build-isa-json.sh# 同步机器可读指令目录至 vendor/isa/
       ├── scripts/bootstrap/20-build-llvm.sh    # 应用 bootstrap/llvm/0001..0002（含原生 DWARF4），构建 5 后端 Clang/LLD
       ├── scripts/bootstrap/30..51-*.sh         # 构建 Linx 内核头文件、基线内核、musl sysroot、hello 与 proof initramfs
@@ -131,7 +131,7 @@ $WORKSPACE/                                     # 仓库扁平根目录（Git �
       ├── chapter06-* (21 阶段)      -> 共享 glibc（含 rcrt1.o/static-pie）、15 个核心工具与 pass2 目标原生 GCC/G++
       ├── chapter07-chroot           -> 无特权 user/mount/pid namespace + binfmt_misc 动态 chroot 自检
       ├── chapter08-system           -> systemd 261.2 核心栈、共享 OpenSSL、网络/登录、Vim 9.2 及 15 个官方生态包
-      ├── chapter10-kernel           -> 目标内核（linx64 6.18.8-linx 含原生 DWARF4；主流四架构 Linux 7.1.8）+ QEMU 启动冒烟
+      ├── chapter10-kernel           -> 目标内核（五架构统一 Linux 7.1.8；linx64 7.1.8-linx 含原生 DWARF4）+ QEMU 启动冒烟
       ├── chapter10-image            -> 按需构建目标 gdb/gdbserver + rootfs 裁剪修复 + 4 GiB ext4 根镜像封装与冒烟
       └── chapter11-diskboot         -> L4 独立磁盘引导（主流四架构纯源码 GRUB 2.14 + EDK2 UEFI GPT 盘；linx64 MBR 引导盘）
 ```
@@ -163,7 +163,7 @@ Makefile: make lfs TARGET=<t> [RUN_LFS_ARGS="..."]
     ├── 按序读取 config/targets/<t>/lfs-stages.tsv（31 个阶段）
     │   ├── 已存在 $LFS_STAMPS/<stage>.done 且未置强制重跑 -> 幂等跳过
     │   ├── chapter10-kernel.sh
-    │   │   ├── linx64：使用 vendor/llvm/bin/clang（已含 0002 原生 DWARF4 支持）与 kernel/0000..0019 构建 vmlinux
+    │   │   ├── linx64：使用 vendor/llvm/bin/clang（已含 0002 原生 DWARF4 支持）与 kernel-7.1.8/0001..0004 构建 vmlinux
     │   │   └── 主流四架构：从 linux-7.1.8.tar.xz 构建 bzImage / Image / vmlinux.efi（EFI stub）
     │   ├── chapter10-image.sh
     │   │   ├── 自动触发 scripts/build-gdb-target.sh 与 scripts/build-gdbserver.sh

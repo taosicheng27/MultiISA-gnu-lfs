@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 10.x: kernel build (multi-target).
 #
-# linx64: linux-6.18.8-linx + linx_lfs_defconfig + clang/lld (INTC graduated,
-#   DWARF4 debug vmlinux, linx_pc_watch proof initrd smoke).
+# linx64: linux-7.1.8-linx (official linux-7.1.8 + kernel-7.1.8 patchset) +
+#   linx_lfs_defconfig + clang/lld (INTC graduated, DWARF4 debug vmlinux,
+#   linx_pc_watch proof initrd smoke).
 # Mainstream (x86_64/aarch64/riscv64/loongarch64): linux-7.1.8 extracted from
 #   the read-only 13.1 pool, <arch> defconfig + systemd/virtio/ext4 options,
 #   build bzImage/Image, boot smoke with a tiny static init cpio.
@@ -39,24 +40,10 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
 
   # vendor/llvm/bin/clang is built with 0002-linx-mc-asm-info-dwarf-debug.patch
   # and natively emits DWARF4 .debug_info sections without binary patching.
+  # Kernel patches in TARGET_KERNEL_PATCH_DIR were already applied idempotently
+  # by lfs_ensure_kernel_source above.
   KERNEL_LLVM_BIN="${KERNEL_LLVM_BIN:-$LLVM_BIN}"
   require_file "$KERNEL_LLVM_BIN/clang"
-
-  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
-    log "MANUAL_DEV=1: using hand-maintained kernel source (skip patches)"
-  else
-  for kernel_patch in "$TARGET_PATCH_DIR"/kernel/*.patch; do
-    [[ -e "$kernel_patch" ]] || continue
-    if patch -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
-      log "applying $(basename "$kernel_patch")"
-      patch -Np1 -d "$KERNEL_ROOT" <"$kernel_patch"
-    elif patch -R -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
-      log "already applied: $(basename "$kernel_patch")"
-    else
-      die "kernel patch does not apply: $kernel_patch"
-    fi
-  done
-  fi
 
   BUILD="${KERNEL_BUILD:-$LFS_BUILD/kernel-lfs}"
   rm -rf "$BUILD"
@@ -91,7 +78,7 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
   if grep -q '^#define CONFIG_LINX_INTC 1' "$BUILD/include/generated/autoconf.h" 2>/dev/null; then
     die "CONFIG_LINX_INTC is still enabled in the built kernel"
   fi
-  if ! readelf -S "$BUILD/vmlinux" 2>/dev/null | grep -q '\.debug_info'; then
+  if ! readelf -S "$BUILD/vmlinux" 2>/dev/null | grep '\.debug_info' >/dev/null; then
     die "vmlinux has no .debug_info section (CONFIG_DEBUG_INFO_DWARF4)"
   fi
   log "vmlinux size: $(stat -c '%s' "$BUILD/vmlinux") bytes (with DWARF4 debug info)"
@@ -137,16 +124,16 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
 
   log "install vmlinux into $LFS/boot and $TARGET_OUT_ROOT/kernel"
   mkdir -p "$LFS/boot" "$TARGET_OUT_ROOT/kernel"
-  cp "$BUILD/vmlinux" "$LFS/boot/vmlinux-6.18.8-linx"
-  cp "$BUILD/System.map" "$LFS/boot/System.map-6.18.8-linx"
-  cp "$BUILD/.config" "$LFS/boot/config-6.18.8-linx"
+  cp "$BUILD/vmlinux" "$LFS/$TARGET_KERNEL_BOOT_IMAGE"
+  cp "$BUILD/System.map" "$LFS/boot/System.map-$TARGET_KERNEL_VERSION"
+  cp "$BUILD/.config" "$LFS/boot/config-$TARGET_KERNEL_VERSION"
   cp "$BUILD/vmlinux" "$TARGET_OUT_ROOT/kernel/vmlinux"
   cp "$BUILD/System.map" "$TARGET_OUT_ROOT/kernel/System.map"
   cp "$BUILD/.config" "$TARGET_OUT_ROOT/kernel/config"
 
-  require_file "$LFS/boot/vmlinux-6.18.8-linx"
+  require_file "$LFS/$TARGET_KERNEL_BOOT_IMAGE"
   touch "$STAMP"
-  log "kernel ok: $LFS/boot/vmlinux-6.18.8-linx (INTC graduated, linx_lfs_defconfig)"
+  log "kernel ok: $LFS/$TARGET_KERNEL_BOOT_IMAGE (INTC graduated, linx_lfs_defconfig)"
   exit 0
 fi
 

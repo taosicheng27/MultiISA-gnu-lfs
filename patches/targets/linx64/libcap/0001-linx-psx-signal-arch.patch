@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] linx: add LinxISA architecture macro check in psx_calls.c
 
 Recognize __linx__ and __LINX__ in libcap psx signal handling.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/psx/psx_calls.c

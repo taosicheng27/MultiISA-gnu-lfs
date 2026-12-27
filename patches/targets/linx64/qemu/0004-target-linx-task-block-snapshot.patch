@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] target/linx: snapshot per-task user ACR block state across context switches
 
 Prevent user-mode block metadata cross-talk across concurrent Linux tasks.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/target/linx/cpu.h

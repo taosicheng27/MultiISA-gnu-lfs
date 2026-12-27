@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# Binutils `linx64` 移植技术说明（V1.0.0）
+# Binutils `linx64` 移植技术说明（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **上游基线**：GNU Binutils 2.47（`vendor/lfs13.1sd/binutils-2.47.tar.xz`）
 - **核心补丁**：[`patches/targets/linx64/binutils/0001-linx-port.patch`](../patches/targets/linx64/binutils/0001-linx-port.patch)（38 个文件）
 
@@ -55,7 +55,7 @@ clang  + GNU ld  + qemu-linx64  -> exit 42
 
 ## 4. 内核汇编与 `%tpcrel_hi` / `%tpcrel_lo` 地址对
 
-- Linux `6.18.8-linx` 内核 `arch/linx/**/*.S` 使用的块头、系统特权指令（`SSRGET/SSRSET/HL.SSRSET/SSRSWAP`、`ACRC/ACRE`、`ADDTPC`、`BWI`、`TLB.IALL`、`FENCE.I/D`、`MSET`）、间接访存与 PCR 访存全部覆盖。
+- Linux `7.1.8-linx` 内核 `arch/linx/**/*.S` 使用的块头、系统特权指令（`SSRGET/SSRSET/HL.SSRSET/SSRSWAP`、`ACRC/ACRE`、`ADDTPC`、`BWI`、`TLB.IALL`、`FENCE.I/D`、`MSET`）、间接访存与 PCR 访存全部覆盖。
 - `gas` 将 `%tpcrel_hi(...)`/`%pcrel_hi(...)` 编码为 `R_LINX_PCREL_HI20`，将 `%tpcrel_lo(...)`/`%pcrel_lo(...)` 编码为 `R_LINX_LO12`；GNU `ld` 在求解 `LO12` 时取配对 `HI20` 指令地址作为基准（对齐 LLD `RE_LINX_PC_INDIRECT` 语义）。
 
 ## 5. 指令语义与伪指令约定（QEMU 实测校准）

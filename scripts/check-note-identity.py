@@ -29,12 +29,12 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE = Path(os.environ.get("WORKSPACE") or ROOT)
 DEFAULT_CLANG = ROOT / "vendor/llvm/bin/clang"
 KERNEL_CANDIDATES = (
-    ROOT / "build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx",
-    ROOT / "vendor/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx",
+    ROOT / "build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx",
+    ROOT / "vendor/kernel/lfs-7.1.8-linx/vmlinux-7.1.8-linx",
     ROOT / "out/targets/linx64/kernel/vmlinux",
     ROOT / "vendor/kernel/vmlinux",
-    ROOT / "src/targets/linx64/linux-6.18.8-linx/fs/binfmt_elf.c",
-    ROOT / "patches/targets/linx64/kernel/0000-linx-pto-isa-0.58.6.patch",
+    ROOT / "src/targets/linx64/linux-7.1.8-linx/fs/binfmt_elf.c",
+    ROOT / "patches/targets/linx64/kernel-7.1.8/0004-linx-core-workarounds.patch",
 )
 DEFAULT_KERNEL = next((p for p in KERNEL_CANDIDATES if p.exists()), KERNEL_CANDIDATES[0])
 GLIBC_CANDIDATES = (

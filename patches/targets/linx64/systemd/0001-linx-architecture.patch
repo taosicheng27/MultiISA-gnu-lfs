@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] linx: add linx64 architecture recognition and GPT partition definitions
 
 Teach systemd architecture detection and partition tables about 64-bit LinxISA.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/meson.build

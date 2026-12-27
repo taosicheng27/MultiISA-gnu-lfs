@@ -55,11 +55,11 @@ else
 fi
 
 # ----------------------------------------------------------------------
-# UAPI-Headers: Kernel UAPI Headers (985 .h files, 100% Bit-for-Bit Identical)
+# UAPI-Headers: Kernel UAPI Headers (100% Bit-for-Bit Identical)
 # ----------------------------------------------------------------------
-echo "== [UAPI-Headers] Linux 6.18.8 UAPI Headers (uapi-headers-6.18.8-linx) =="
-if diff -ruN "$REF_VENDOR/kernel/uapi-headers-6.18.8-linx" "$NEW_VENDOR/kernel/uapi-headers-6.18.8-linx" >"$WORK_TMP/p01.diff"; then
-  cnt="$(find "$NEW_VENDOR/kernel/uapi-headers-6.18.8-linx" -type f -name '*.h' | wc -l)"
+echo "== [UAPI-Headers] Linux 7.1.8-linx UAPI Headers (uapi-headers-7.1.8-linx) =="
+if diff -ruN "$REF_VENDOR/kernel/uapi-headers-7.1.8-linx" "$NEW_VENDOR/kernel/uapi-headers-7.1.8-linx" >"$WORK_TMP/p01.diff"; then
+  cnt="$(find "$NEW_VENDOR/kernel/uapi-headers-7.1.8-linx" -type f -name '*.h' | wc -l)"
   pass "UAPI-Headers all $cnt UAPI .h files 100% byte-for-byte identical (diff -ruN = 0)"
 else
   head -n 30 "$WORK_TMP/p01.diff" >&2
@@ -262,21 +262,21 @@ PY
 done
 
 # ----------------------------------------------------------------------
-# Baseline-Kernel & LFS-Kernel: Baseline Kernel (vmlinux) & LFS Kernel (vmlinux-6.18.8-linx)
+# Baseline-Kernel & LFS-Kernel: Baseline Kernel (vmlinux) & LFS Kernel (vmlinux-7.1.8-linx)
 # ----------------------------------------------------------------------
-echo "== [Baseline-Kernel & LFS-Kernel] Linux 6.18.8 Baseline & LFS Kernel Binaries =="
-grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$REF_VENDOR/kernel/lfs-6.18.8-linx/config-6.18.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_ref.txt"
-grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$NEW_VENDOR/kernel/lfs-6.18.8-linx/config-6.18.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_new.txt"
+echo "== [Baseline-Kernel & LFS-Kernel] Linux 7.1.8-linx Baseline & LFS Kernel Binaries =="
+grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$REF_VENDOR/kernel/lfs-7.1.8-linx/config-7.1.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_ref.txt"
+grep -vE '^(#|$|CONFIG_(RUSTC_|PAHOLE_VERSION=|CC_VERSION_TEXT=))' "$NEW_VENDOR/kernel/lfs-7.1.8-linx/config-7.1.8-linx" | LC_ALL=C sort >"$WORK_TMP/kcfg_new.txt"
 if diff -u "$WORK_TMP/kcfg_ref.txt" "$WORK_TMP/kcfg_new.txt" >"$WORK_TMP/kcfg.diff"; then
   kcfg_cnt="$(wc -l <"$WORK_TMP/kcfg_new.txt")"
-  pass "LFS-Kernel config-6.18.8-linx all $kcfg_cnt functional Kconfig options 100% identical"
+  pass "LFS-Kernel config-7.1.8-linx all $kcfg_cnt functional Kconfig options 100% identical"
 else
   head -n 20 "$WORK_TMP/kcfg.diff" >&2
-  fail "LFS-Kernel config-6.18.8-linx differs from reference"
+  fail "LFS-Kernel config-7.1.8-linx differs from reference"
 fi
 
 for pair in "Baseline-Kernel:$NEW_VENDOR/kernel/vmlinux:$REF_VENDOR/kernel/vmlinux" \
-            "LFS-Kernel:$NEW_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx:$REF_VENDOR/kernel/lfs-6.18.8-linx/vmlinux-6.18.8-linx"; do
+            "LFS-Kernel:$NEW_VENDOR/kernel/lfs-7.1.8-linx/vmlinux-7.1.8-linx:$REF_VENDOR/kernel/lfs-7.1.8-linx/vmlinux-7.1.8-linx"; do
   IFS=: read -r pid knew kref <<<"$pair"
   note_new="$(python3 -c 'import importlib.util, pathlib, sys; spec=importlib.util.spec_from_file_location("cni", sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.parse_elf_note(pathlib.Path(sys.argv[2])))' "$ROOT/scripts/check-note-identity.py" "$knew")"
   note_ref="$(python3 -c 'import importlib.util, pathlib, sys; spec=importlib.util.spec_from_file_location("cni", sys.argv[1]); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.parse_elf_note(pathlib.Path(sys.argv[2])))' "$ROOT/scripts/check-note-identity.py" "$kref")"

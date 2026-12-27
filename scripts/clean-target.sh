@@ -10,7 +10,7 @@
 #   build/targets/<t>/lfs-build/chapter10-image/lfs-*.img
 #   build/targets/<t>/lfs-build/chapter11-diskboot/lfs-*-disk.img
 #   build/targets/<t>/lfs-build/chapter11-diskboot/rootfs-disk.img
-#   build/targets/linx64/lfs-build/chapter11-diskboot/vmlinux-6.18.8-linx（L4 内核副本）
+#   build/targets/linx64/lfs-build/chapter11-diskboot/vmlinux-7.1.8-linx（L4 内核副本）
 #   linx64: host/{qemu-static,qemu-system-gtk,host-tools} + host/gcc-linx/gcc/cc1
 #   其它目标: host/host-tools
 # 清理：

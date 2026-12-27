@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 项目组件体系与代码架构（V1.0.0）
+# 项目组件体系与代码架构（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **范围**：`$WORKSPACE` 仓库工程本体、只读纯源码引导基线、五指令集构建编排、核心移植模块、24 套回归验证与双层发布体系
 - **配套调用树**：完整重编译与全量测试调用关系详见 [`rebuild-test-process.md`](rebuild-test-process.md)
 
@@ -17,7 +17,7 @@
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │  发布与运维层                                                        │
-│  V1.0.0 双层路径中性归档（make release-deps / make release）与 L4 证据 │
+│  V1.1.0 双层路径中性归档（make release-deps / make release）与 L4 证据 │
 ├──────────────────────────────────────────────────────────────────────┤
 │  验证与 CI 层                                                        │
 │  tests/test-*.sh（24 套） scripts/ci.sh  scripts/conformance-matrix.sh│
@@ -32,7 +32,7 @@
 │  scripts/build-*.sh  tools/gen_linx_*.py  tools/isa_form_diff.py     │
 ├──────────────────────────────────────────────────────────────────────┤
 │  移植与补丁层                                                        │
-│  patches/{bootstrap,common,targets/<t>}/（共 52 个标准补丁）          │
+│  patches/{bootstrap,common,targets/<t>}/（共 36 个标准补丁）          │
 │  src/targets/<t>/{binutils,gcc,glibc,gdb,linux,qemu-linx}            │
 ├──────────────────────────────────────────────────────────────────────┤
 │  只读基线与源码池层（由 ./bootstrap.sh 纯源码构建或 Release 初始化） │
@@ -85,7 +85,7 @@ build/targets/<t>/lfs/lib/{libc.so.6,ld-*.so.1} + crt*.o
 chapter08-system (systemd/dbus/network/login/vim/psmisc + 15 个生态包)
    │
    ▼
-chapter10-kernel (linx64: 6.18.8-linx + patches/targets/linx64/kernel/*；主流四架构: 7.1.8)
+chapter10-kernel (五架构统一 Linux 7.1.8；linx64: 7.1.8-linx + patches/targets/linx64/kernel-7.1.8/*)
    │
    ▼
 chapter10-image → chapter11-diskboot (L4 独立根盘启动)
@@ -114,7 +114,7 @@ build/targets/linx64/host/qemu-static/qemu-linx64 & qemu-system-gtk/qemu-system-
 | `vendor/llvm/` | 5 后端 LLVM/Clang 23（含 `patches/bootstrap/llvm/0001..0002` 原生 DWARF4 支持） | `LLVM_BIN=$BASELINE/llvm/bin`，构建 QEMU vDSO、Linx 内核与 ISA 差分 oracle |
 | `vendor/qemu/` | 10 个纯源码构建的 QEMU 模拟器（5×`softmmu` + 5×`linux-user`）及 `model/linx` | 五架构用户态与系统态执行基线 |
 | `vendor/firmware/` | 纯源码构建的 SeaBIOS、OpenSBI `v1.6` 与四架构 TianoCore EDK2 UEFI 固件 | 主流四架构系统启动与 L4 独立磁盘 UEFI 引导固件 |
-| `vendor/kernel/` | 基线 `vmlinux`、`config-linx-fixed`、initramfs | 内核 ABI 与启动模型参考；发行内核由 `src/targets/linx64/linux-6.18.8-linx` 构建 |
+| `vendor/kernel/` | 基线 `vmlinux`、`config-linx-fixed`、initramfs | 内核 ABI 与启动模型参考；发行内核由 `src/targets/linx64/linux-7.1.8-linx` 构建 |
 | `vendor/isa/linxisa-v0.58.json` | v0.58.6 机读 ISA 目录（773 forms） | 生成器与形式差分的权威数据源 |
 | `vendor/musl/` | musl `libc.a` | 引导阶段静态验证库（主系统使用 glibc 2.44） |
 | `vendor/hello/` | `hello-linx64.elf` | 引导冒烟 ELF |
@@ -194,21 +194,20 @@ build/targets/linx64/host/qemu-static/qemu-linx64 & qemu-system-gtk/qemu-system-
 
 ### 2.4 内核组件
 
-- 工作树：`src/targets/linx64/linux-6.18.8-linx/`，基线 Linux 6.18.8 + Linx fork；补丁序列 `patches/targets/linx64/kernel/0000..0019`。
+- 工作树：`src/targets/linx64/linux-7.1.8-linx/`，由官方 `vendor/lfs13.1sd/linux-7.1.8.tar.xz` 解包并叠加模块化补丁序列 `patches/targets/linx64/kernel-7.1.8/0001..0004`。
 - `arch/linx/` 结构：
   - `boot/`：`loader.S`、`loader.lds.S`、`install.sh`、`Makefile`（镜像/loader 辅助）；
-  - `configs/`：`linx_lfs_defconfig`、`linx_v150_defconfig`；
+  - `configs/`：`linx_lfs_defconfig`（启用 `systemd` 依赖子系统与 `DWARF4` 调试信息）；
   - `kernel/`：`head.S`（启动/relocate/MMU 初始化）、`entry.S`（trap/syscall/块状态返回/用户进入）、`traps.c`、`irq.c`、`time.c`、`signal.c`、`ptrace.c`、`syscall_table.c`、`cpu.c`/`cpu_ops*.c`、`smp*.c`、`vdso.c` 等；
   - `mm/`：`init.c`、`fault.c`、`pageattr.c`、`tlbflush.c`、`context.c`、`extable.c`；
   - `lib/`：`memset.S`、`uaccess.S`、`delay.c`；
   - `include/asm/`：`block-def.h`、`block_head.h`、`syscall.h`、`ptrace.h`、`ssr.h`、`pgtable*.h`、`uaccess.h`、`unistd.h` 等；
   - `include/uapi/asm/`：`elf.h`、`signal.h`、`sigcontext.h`、`ucontext.h`、`ptrace.h`、`unistd.h`。
-- 补丁职责分组：
-  - `0001..0003`：UART/earlycon/INTC 驱动解耦与符号导出；
-  - `0004..0005`：禁用 MachineSink + `linx_lfs_defconfig`（systemd 所需配置 + DWARF4）；
-  - `0006..0015`：内核 ABI/稳定性修复（sbitmap、slub、cmpxchg、L.BSTART64 fixup、pageattr、unix_accept、i32 返回符号扩展、execveat fd、quiet debug/errno）；
-  - `0016..0018`：调试支持（25 字 GPR regset + `NT_LINX_BLOCKSTATE`、futex 内联汇编 `.previous` 修复、syscall restart 块头重入）；
-  - `0019`：`attempt_merge` 写回请求合并稳定性 workaround（提前缓存 `blk_discard_mergable(req)`，规避基线 Linx clang 将内联读取误编译为 `lbui [a0, 24]` 的代码生成缺陷）。
+- 补丁职责分组（`patches/targets/linx64/kernel-7.1.8/`）：
+  - `0001-linx-arch.patch`：`arch/linx/` 64 位架构层、`linx_lfs_defconfig`（含 systemd 选项与 `DWARF4`）、vDSO、页表拆分、25 字 GPR + `NT_LINX_BLOCKSTATE` `ptrace`、syscall 块头重启与 Clang `--disable-machine-sink`；
+  - `0002-linx-drivers.patch`：`timer-linx`、`irq-linx-{cpu-,}intc`、`linx_virt_uart` 驱动及 `tools/linxisa/initramfs/` 工具集；
+  - `0003-linx-kconfig-build.patch`：Kconfig/Makefile 接入（`LINX_INTC_DRIVER` 与 `SERIAL_EARLYCON` 解耦）、`EM_LINXISA`（`233`）与 `LINX_SEXT_RETURN` 宏；
+  - `0004-linx-core-workarounds.patch`：`fs/binfmt_elf.c` `.note.pto.isa`（`0.58.6`）校验、`block/blk-merge.c` `attempt_merge` 写回合并 `discard_mergable` 缓存及 `sbitmap`/`af_unix`/`lockref`/`execveat` i32 负返回符号扩展规避。
 - 构建入口：`scripts/lfs/stages/chapter10-kernel.sh`，直接使用 `vendor/llvm/bin/clang`（已通过源码补丁 `patches/bootstrap/llvm/0002` 原生启用 `MCAsmInfo::SupportsDebugInformation`）和 `ARCH=linx O=$LFS_BUILD/kernel-lfs`，验证 `.debug_info`、QEMU proof initrd 到用户态、安装到 `build/targets/linx64/lfs/boot/` 与 `out/targets/linx64/kernel/`。
 - LFS 生态扩展：`scripts/lfs/chapter08-extra-packages.sh` 在 `chapter08-system.sh` 末尾按独立 stamp 构建官方 LFS 13.1-systemd 的 15 个生态包（bc/bison/bzip2/e2fsprogs/flex/gdbm/iana-etc/less/lz4/mpdecimal/pkgconf/readline/sqlite/tzdata/zstd）；完整度矩阵与探针见 `config/lfs13.1-systemd-{packages,probes}.tsv`，审计入口 `scripts/lfs-completeness.py`。
 
@@ -260,7 +259,7 @@ build/targets/linx64/host/qemu-static/qemu-linx64 & qemu-system-gtk/qemu-system-
 
 - **测试脚本**：`tests/test-*.sh`（共 24 套），覆盖静态引导等价性、binutils、ISA 全形式/差异、profile、cc1、C++ EH、dynamic、static-pie、TLS、ELF64 自解析、chroot、PTO note、GDB、QEMU gdbstub、gdbserver、系统启动、LFS 生态、内核 selftests、`attempt_merge` 与冷启动稳定性。
 - **CI**：`scripts/ci.sh`（`make ci` / `make ci-quick` / `make ci-matrix`），串联策略、五目标冒烟、工具链/用户态/GDB 回归、五目标系统启动与 L4 独立磁盘阶段、`verify-evidence.py`、`lfs-completeness.py` 与 5×L0–L4 符合性矩阵。
-- **版本/发布**：当前 `PROJECT_VERSION=V1.0.0`；由 `scripts/make-release.sh` 提供模块化引导依赖归档包（`make release-deps`）与 95 MiB 分卷 `repro` / `target-<arch>` 发布包（`make release`、`make release-verify`，详见 [`release.md`](release.md)）。
+- **版本/发布**：当前 `PROJECT_VERSION=V1.1.0`；由 `scripts/make-release.sh` 提供模块化引导依赖归档包（`make release-deps`）与 95 MiB 分卷 `repro` / `target-<arch>` 发布包（`make release`、`make release-verify`，详见 [`release.md`](release.md)）。
 - **日志/清理**：`scripts/archive-logs.sh`、`scripts/clean-target.sh`、`scripts/clean-tmp.sh`、`scripts/check-disk-usage.sh`；`scripts/normalize-pto-note.py` / `check-note-identity.py` / `fix-glibc-note.py` 保障 note 一致性。
 
 ---
@@ -275,8 +274,8 @@ $WORKSPACE/
 ├── bootstrap.sh              # 双模式零二进制纯源码引导入口
 ├── config/
 │   ├── versions.env          # 版本、相对路径推导、自适应并发、TMP/LOGS 全局变量
-│   ├── components.lock       # 全局版本与 9 个上游仓库 40 位 Commit 锁
-│   ├── upstream-repos.tsv    # 9 个锁定 Commit 上游 Git 仓库（含 SeaBIOS/OpenSBI/EDK2）
+│   ├── components.lock       # 全局版本与 8 个上游仓库 40 位 Commit 锁
+│   ├── upstream-repos.tsv    # 8 个锁定 Commit 上游 Git 仓库（含 SeaBIOS/OpenSBI/EDK2）
 │   ├── external-sources.tsv  # 61 个官方纯源码压缩包 HTTPS + SHA-256 登记表
 │   ├── targets/<t>/          # 五目标 target.env / components.lock / lfs-stages.tsv（31 阶段）
 │   ├── lfs13.1-systemd-packages.tsv # LFS 13.1-systemd 87 包完整度矩阵
@@ -308,7 +307,7 @@ $WORKSPACE/
 - `config/versions.env`：按相对路径自动推导 `WORKSPACE`，统一定义 `LFS_PACKAGES`、`LLVM_BIN`、`QEMU_*`、`ISA_*`、自适应 `JOBS/MAX_JOBS`、`TMP_ROOT`、`LOGS_ROOT` 与上游核心版本。
 - `scripts/00-env.sh`（宿主侧构建与测试环境）：加载 `versions.env` 与目标 `target.env`，强制 `TMPDIR/TMP/TEMP` 位于 `$WORKSPACE/tmp`，加载 `qemu-test-lock.sh`。
 - `scripts/lfs/00-env.sh`（LFS 阶段隔离环境）：导出 `build/targets/<t>/` 对称目录契约，提供 `extract_tarball`、`lfs_use_config_sub`、`lfs_apply_patches`、`lfs_ensure_kernel_source`。
-- `scripts/check-policy.sh`：校验工作区路径隔离、零二进制下载源、SHA-256 格式、52 补丁标准头、FSFE REUSE v3.2 版权/许可证全覆盖与零宿主机路径泄漏。
+- `scripts/check-policy.sh`：校验工作区路径隔离、零二进制下载源、SHA-256 格式、36 补丁标准头、FSFE REUSE v3.2 版权/许可证全覆盖与零宿主机路径泄漏。
 - `scripts/check-assets.sh`：校验引导基线、61 个源码包完整性与 `.note.pto.isa` 身份一致性（`check-note-identity.py`）。
 
 ### 3.3 Makefile 与脚本编排
@@ -439,7 +438,7 @@ assembly text → gas(tc-linx.c) → objdump/ld → qemu
 
 ```text
 QEMU virt machine
-  -kernel build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx (ELF)
+  -kernel build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx (ELF)
   -drive virtio-blk → lfs-linx.img
   -append "console=ttyS0 earlycon ... root=/dev/vda rw init=/sbin/init"
         │
@@ -464,7 +463,7 @@ virtio-blk 挂载 ext4 root；virtio-net 提供 eth0（systemd-networkd + resolv
 #### 块 ISA 运行时状态
 
 - 内核 `entry.S`/`traps.c` 保存/恢复完整 EBARG 组（`SSR_EBARG_*`、BPC/TPC/TPC 等）以及块头信息；
-- 内核 `ptrace.c` + `patches/targets/linx64/kernel/0016` 提供 25 字 GPR regset（`[zero,sp,a0..a7,ra,s0..s8,x0..x3,pc]`）和 `NT_LINX_BLOCKSTATE` regset（`bpc/bpcn/ebarg/cstate`）；
+- 内核 `ptrace.c`（`patches/targets/linx64/kernel-7.1.8/0001-linx-arch.patch`）提供 25 字 GPR regset（`[zero,sp,a0..a7,ra,s0..s8,x0..x3,pc]`）和 `NT_LINX_BLOCKSTATE` regset（`bpc/bpcn/ebarg/cstate`）；
 - QEMU `target/linx/` 维护 TB 级块状态与调试暂停/恢复逻辑；`gdbstub` 注册 25 寄存器 `linx-core.xml`；
 - GDB 侧 `linx-tdep.c`/`linx-linux-nat.c`/`linux-linx-low.cc` 使用块状态实现 ebreak 断点、软件 single-step、ICALL 恢复与 backtrace。
 
@@ -499,14 +498,14 @@ env-check
 
 ```text
 第一层（make release-deps，供 ./bootstrap.sh --from-release 使用）：
-  vendor/{llvm,qemu,firmware,isa+kernel+musl+hello,lfs13.1sd} + src/targets/linx64/{qemu-linx,linux-6.18.8-linx}
-    ──► 路径中性审计 ──► multiisa-gnu-lfs-V1.0.0-deps-{host-tools,sys-firmware,lfs-toolchain,lfs-kernel-boot,lfs-system}.tar.zst
-                      + multiisa-gnu-lfs-V1.0.0-deps.SHA256SUMS
+  vendor/{llvm,qemu,firmware,isa+kernel+musl+hello,lfs13.1sd} + src/targets/linx64/{qemu-linx,linux-7.1.8-linx}
+    ──► 路径中性审计 ──► multiisa-gnu-lfs-V1.1.0-deps-{host-tools,sys-firmware,lfs-toolchain,lfs-kernel-boot,lfs-system}.tar.zst
+                      + multiisa-gnu-lfs-V1.1.0-deps.SHA256SUMS
 
 第二层（make release，完整离线复现与各架构 L4 镜像交付）：
-  git ls-files + vendor/ ──► multiisa-gnu-lfs-V1.0.0-repro.tar.zst.part-*（95 MiB 分卷）
-  各目标 L4 磁盘镜像 + 内核 + L4.done + 印章 ──► multiisa-gnu-lfs-V1.0.0-target-<arch>.tar.zst.part-*
-  + multiisa-gnu-lfs-V1.0.0-SHA256SUMS
+  git ls-files + vendor/ ──► multiisa-gnu-lfs-V1.1.0-repro.tar.zst.part-*（95 MiB 分卷）
+  各目标 L4 磁盘镜像 + 内核 + L4.done + 印章 ──► multiisa-gnu-lfs-V1.1.0-target-<arch>.tar.zst.part-*
+  + multiisa-gnu-lfs-V1.1.0-SHA256SUMS
 ```
 
 ---
@@ -529,7 +528,7 @@ env-check
 
 ### 4.3 新增运行时/调试能力
 
-- **内核机制**：在 `patches/targets/linx64/kernel/` 追加标准补丁，重新运行 `chapter10-kernel` + `chapter10-image` + 启动回归。
+- **内核机制**：在 `patches/targets/linx64/kernel-7.1.8/` 追加标准补丁，重新运行 `chapter10-kernel` + `chapter10-image` + 启动回归。
 - **QEMU 行为**：在 `patches/targets/linx64/qemu/` 追加补丁，保持 `scripts/bootstrap/60-build-qemu.sh` 与 `scripts/build-qemu-static.sh` 幂等应用。
 - **GDB/gdbserver**：在 `patches/targets/linx64/gdb/` 追加补丁，更新 `test-gdb.sh` / `test-gdbserver.sh` / `test-qemu-gdbstub.sh`。
 - **glibc**：在 `patches/targets/linx64/glibc/`（或跨架构 `patches/common/glibc/`）维护补丁；涉及 ABI/note 时同步 `normalize-pto-note.py` 与 `check-note-identity.py`。
@@ -547,7 +546,7 @@ env-check
 2. **标量软浮点定位**：当前 GCC `linx64` 聚焦 `msoft-float` 标量 Linux ABI；共享对象 GD/LD TLS、硬浮点 `fenv` 及 Vector/Tile/PTO 协处理代码生成留作后续扩展。
 3. **单核模型**：当前 `linx64` 内核 `CONFIG_SMP=n`，多核 FDT/IPI 与 KGDB 评估详见 [`stability-kernel-runtime.md`](stability-kernel-runtime.md)。
 4. **ISA `v0.59.2` Profile**：`v0.58` 773 形式 GNU 侧反汇编/汇编差异已全部清零；`v0.59.2` 当前已完成汇编层 193 个废弃形式拒绝门禁。
-5. **LFS Python/Perl 交叉扩展**：当前已安装 55/87 官方包（有效覆盖率 76.4%）；`libffi` `linx64` 端口与宿主机同版本构建 Python/Perl 接入详见 [`lfs-completeness.md`](lfs-completeness.md)。
+5. **LFS Python/Perl 交叉扩展**：当前已安装 56/87 官方包（有效覆盖率 76.7%，56/73）；`libffi` `linx64` 端口与宿主机同版本构建 Python/Perl 接入详见 [`lfs-completeness.md`](lfs-completeness.md)。
 
 ---
 
@@ -563,3 +562,6 @@ env-check
 - 工具链、内核与 `chroot` 专题笔记：[`binutils-port-notes.md`](binutils-port-notes.md)、[`kernel-intc-notes.md`](kernel-intc-notes.md)、[`chroot-binfmt-notes.md`](chroot-binfmt-notes.md)、[`manual-development.md`](manual-development.md)
 - L4 独立磁盘引导、稳定性与生态扩展：[`multi-target-l4-linx64.md`](multi-target-l4-linx64.md)、[`multi-target-l4-mainstream.md`](multi-target-l4-mainstream.md)、[`stability-kernel-runtime.md`](stability-kernel-runtime.md)、[`lfs-ecosystem.md`](lfs-ecosystem.md)、[`lfs-completeness.md`](lfs-completeness.md)
 - 补丁栈与阶段脚本规范：[`../patches/README.md`](../patches/README.md)、[`../scripts/lfs/stages/README.md`](../scripts/lfs/stages/README.md)
+- 五架构 L4 磁盘引导全链路源码剖析：[`qemu-linx64-mbr-disk-boot.md`](qemu-linx64-mbr-disk-boot.md)、[`qemu-x86_64-ovmf-grub-boot.md`](qemu-x86_64-ovmf-grub-boot.md)、[`qemu-aarch64-aavmf-grub-boot.md`](qemu-aarch64-aavmf-grub-boot.md)、[`qemu-riscv64-opensbi-uefi-grub-boot.md`](qemu-riscv64-opensbi-uefi-grub-boot.md)、[`qemu-loongarch64-edk2-grub-efistub-boot.md`](qemu-loongarch64-edk2-grub-efistub-boot.md)
+- 五架构 QEMU 设备可编程数据结构详解：[`qemu-linx64-device-programmable-structures.md`](qemu-linx64-device-programmable-structures.md)、[`qemu-x86_64-device-programmable-structures.md`](qemu-x86_64-device-programmable-structures.md)、[`qemu-aarch64-device-programmable-structures.md`](qemu-aarch64-device-programmable-structures.md)、[`qemu-riscv64-device-programmable-structures.md`](qemu-riscv64-device-programmable-structures.md)、[`qemu-loongarch64-device-programmable-structures.md`](qemu-loongarch64-device-programmable-structures.md)
+- 模拟器、指令集与 GNU 工具链设计哲学对比：[`qemu-architecture.md`](qemu-architecture.md)、[`five-isa-design-philosophy.md`](five-isa-design-philosophy.md)、[`gnu-toolchain-design-philosophy.md`](gnu-toolchain-design-philosophy.md)、[`qemu-bochs-gem5-design-philosophy.md`](qemu-bochs-gem5-design-philosophy.md)、[`qemu-bochs-gem5-oop-architecture.md`](qemu-bochs-gem5-oop-architecture.md)

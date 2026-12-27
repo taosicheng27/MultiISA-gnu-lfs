@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 生成路径中性的 MultiISA-gnu-lfs 发布归档包（默认读取 VERSION = V1.0.0）。
+# 生成路径中性的 MultiISA-gnu-lfs 发布归档包（默认读取 VERSION = V1.1.0）。
 #
 #   1) --deps-only（供 ./bootstrap.sh --from-release 使用，适配 GitHub Release 单包体积上限）：
 #        生成 5 个独立语义化 `.tar.zst` 组件包 + `SHA256SUMS`，全部通过流式路径中性二进制泄漏审计：
 #          - multiisa-gnu-lfs-<VER>-deps-host-tools.tar.zst      (vendor/llvm + vendor/qemu + vendor/LICENSES)
-#          - multiisa-gnu-lfs-<VER>-deps-sys-firmware.tar.zst    (vendor/{kernel,musl,isa,hello,firmware} + src/targets/linx64/{qemu-linx,linux-6.18.8-linx})
+#          - multiisa-gnu-lfs-<VER>-deps-sys-firmware.tar.zst    (vendor/{kernel,musl,isa,hello,firmware} + src/targets/linx64/{qemu-linx,linux-7.1.8-linx})
 #          - multiisa-gnu-lfs-<VER>-deps-lfs-toolchain.tar.zst   (vendor/lfs13.1sd 核心工具链与 GDB 7 包)
 #          - multiisa-gnu-lfs-<VER>-deps-lfs-kernel-boot.tar.zst (vendor/lfs13.1sd linux-7.1.8 + grub-2.14)
 #          - multiisa-gnu-lfs-<VER>-deps-lfs-system.tar.zst      (vendor/lfs13.1sd 其余 52 个系统与生态包 + md5sums/wget-list)
@@ -23,7 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-DEFAULT_VER="V1.0.0"
+DEFAULT_VER="V1.1.0"
 if [[ -f "$GNU_LFS_ROOT/VERSION" ]]; then
   DEFAULT_VER="$(tr -d '[:space:]' <"$GNU_LFS_ROOT/VERSION")"
 fi
@@ -193,7 +193,7 @@ stage_linx_kernel_src() {
   local dst="$1"
   require_dir "$KERNEL_SRC"
   mkdir -p "$dst/arch" "$dst/tools/testing/selftests"
-  for e in "$KERNEL_SRC"/* "$KERNEL_SRC"/.linx-patches-applied; do
+  for e in "$KERNEL_SRC"/* "$KERNEL_SRC"/.linx-patches-applied "$KERNEL_SRC"/.linx-kernel-patchset-*.applied; do
     [[ -e "$e" ]] || continue
     local name
     name="$(basename "$e")"
@@ -230,7 +230,7 @@ if (( DEPS_ONLY )); then
   pack_det_tar_zst "$S1" "$A1" "$ZSTD_LEVEL"
   rm -rf "$S1"
 
-  # 2. deps-sys-firmware: vendor/{kernel,musl,isa,hello,firmware} + provenance + src/targets/linx64/{qemu-linx,linux-6.18.8-linx}
+  # 2. deps-sys-firmware: vendor/{kernel,musl,isa,hello,firmware} + provenance + src/targets/linx64/{qemu-linx,linux-7.1.8-linx}
   S2="$STAGE/sys-firmware"
   copy_compliance_licenses "$S2"
   mkdir -p "$S2/src/targets/linx64"
@@ -240,7 +240,7 @@ if (( DEPS_ONLY )); then
   cp -a "$UPSTREAM_REPOS_LOCK" "$S2/vendor/bootstrap-provenance.tsv"
   cp -a "$QEMU_SRC_TREE" "$S2/src/targets/linx64/qemu-linx"
   rm -rf "$S2/src/targets/linx64/qemu-linx/.git" "$S2/src/targets/linx64/qemu-linx/subprojects/.wraplock"
-  stage_linx_kernel_src "$S2/src/targets/linx64/linux-6.18.8-linx"
+  stage_linx_kernel_src "$S2/src/targets/linx64/linux-7.1.8-linx"
   A2="$OUT_DIR/${PKG_PREFIX}-${VERSION}-deps-sys-firmware.tar.zst"
   pack_det_tar_zst "$S2" "$A2" "$ZSTD_LEVEL"
   rm -rf "$S2"
@@ -342,7 +342,7 @@ cp -a "$QEMU_SRC_TREE" "$STAGE/repro/src/targets/linx64/qemu-linx"
 rm -rf "$STAGE/repro/src/targets/linx64/qemu-linx/.git"
 
 if [[ -d "$KERNEL_SRC" ]]; then
-  stage_linx_kernel_src "$STAGE/repro/src/targets/linx64/linux-6.18.8-linx"
+  stage_linx_kernel_src "$STAGE/repro/src/targets/linx64/linux-7.1.8-linx"
 fi
 
 declare -a BUILT_TARGET_BUNDLES=()

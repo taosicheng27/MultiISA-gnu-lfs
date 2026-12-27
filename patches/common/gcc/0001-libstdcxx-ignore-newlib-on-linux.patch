@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] libstdc++: ignore --with-newlib flag when target triple is *-*-linux*
 
 Prevent target libstdc++-v3 from selecting os/newlib headers after GCC pass1 --with-newlib bootstrap.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/libstdc++-v3/configure b/libstdc++-v3/configure

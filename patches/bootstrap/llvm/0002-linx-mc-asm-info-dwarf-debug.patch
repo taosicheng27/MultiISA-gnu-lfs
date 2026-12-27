@@ -1,11 +1,11 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] [LinxISA] Enable SupportsDebugInformation in LinxISAMCAsmInfo
 
 Enable DWARF section emission (.debug_info/.debug_line/.debug_frame) when compiling
 with -g / -gdwarf-4 on linx64, eliminating binary post-patching for DWARF4 kernel builds.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/llvm/lib/Target/LinxISA/MCTargetDesc/LinxISAMCAsmInfo.cpp b/llvm/lib/Target/LinxISA/MCTargetDesc/LinxISAMCAsmInfo.cpp

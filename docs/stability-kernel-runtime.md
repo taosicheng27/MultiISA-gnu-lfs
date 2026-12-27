@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 内核与系统运行时稳定性加固报告（V1.0.0）
+# 内核与系统运行时稳定性加固报告（V1.1.0）
 
-> - **适用版本**：[`V1.0.0`](../VERSION)
+> - **适用版本**：[`V1.1.0`](../VERSION)
 > - **主题范围**：记录 `linx64` 块设备层 `attempt_merge` 写回内核 Oops 复现与根因修复、QEMU 系统测试 `flock` 串行隔离与重试机制、`linx64` SMP/IPI/KGDB/EFI 能力探针评估，以及主流四架构 UEFI 与 `riscv64` 引导固件路线评估。
 > 相关入口：[`scripts/qemu-test-lock.sh`](../scripts/qemu-test-lock.sh)、
 > [`scripts/run-test-logged.sh`](../scripts/run-test-logged.sh)、
@@ -46,7 +46,7 @@ LINX_DIE msg=Oops tpc=0xffffffff8032861c bpc=0xffffffff80328602
 ```bash
 qemu-system-linx64 -display none -serial file:... -monitor none \
   -machine virt -m 512M -smp 1 \
-  -kernel build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx \
+  -kernel build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx \
   -drive if=none,id=vd0,file=build/targets/linx64/lfs-build/chapter10-image/lfs-linx.img,format=raw,snapshot=on \
   -device virtio-blk-device,drive=vd0 \
   -append 'lpj=1000000 loglevel=2 console=ttyS0 earlycon panic=-1 root=/dev/vda rw init=/usr/bin/bash -- -c "mkdir -p /tmp/io; i=0; while [ $i -lt 400 ]; do dd if=/dev/zero of=/tmp/io/f$i bs=4096 count=1 2>/dev/null; i=$((i+1)); done; sync; echo ATTEMPT_MERGE_IO_DONE; poweroff -f"' \
@@ -81,8 +81,7 @@ line 793 的 `blk_discard_mergable(req)` 内联后本应读取 `req->cmd_flags`�
 
 ### 1.3 修复（内核源码 workaround）
 
-新增补丁：
-`patches/targets/linx64/kernel/0019-linx-attempt-merge-discard-mergable-cache.patch`
+新增补丁（`V1.0.0` `0019`，现已合入 `V1.1.0` `patches/targets/linx64/kernel-7.1.8/0004-linx-core-workarounds.patch`）：
 
 ```c
 const bool discard_mergable = blk_discard_mergable(req);
@@ -104,7 +103,7 @@ make attempt-merge-test      # guest 400x4KiB 写回 + sync 回归
 
 ### 1.4 验证结果
 
-- 修复后内核：`build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx`，
+- 修复后内核：`build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`（已在 `Linux 7.1.8-linx` 基线上同步继承该修复并通过 `make attempt-merge-probe` 与 `make attempt-merge-test` **4/4** 复验；下方保留首次定位时的基线测量记录），
   SHA256 `abc5f8fd33d0a708166e76494658a179b9a19aadfff63a39cacdbdf8cf0ee2b8`
   （`chapter10-kernel` 重建 PASS，421s）；
 - `make attempt-merge-probe`：`status: OK`，`pattern_lbui_a0_24: 0`（`blk-merge.o` 与

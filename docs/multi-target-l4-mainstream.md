@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 多目标 L4（主流四架构）：纯源码 UEFI + GRUB 2.14 独立根盘启动（V1.0.0）
+# 多目标 L4（主流四架构）：纯源码 UEFI + GRUB 2.14 独立根盘启动（V1.1.0）
 
 - **状态**：**完成** —— `x86_64` / `aarch64` / `riscv64` / `loongarch64` 全部达成 **L4**（100% 纯源码固件与引导器构建）
 - **核心入口**：[`scripts/bootstrap/65-build-firmware.sh`](../scripts/bootstrap/65-build-firmware.sh)、[`scripts/build-edk2-firmware.sh`](../scripts/build-edk2-firmware.sh)、[`scripts/build-grub-efi.sh`](../scripts/build-grub-efi.sh)、[`scripts/lfs/stages/chapter11-diskboot-uefi.sh`](../scripts/lfs/stages/chapter11-diskboot-uefi.sh)

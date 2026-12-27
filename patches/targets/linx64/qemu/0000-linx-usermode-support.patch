@@ -4,15 +4,16 @@ Subject: [PATCH] linx: add linx64-linux-user support and offline blob-free meson
 
 Baseline prerequisite patch from the LinxISA 0.58.6 bring-up release for QEMU linux-user, adapted for offline builds without foreign prebuilt vdso/firmware blobs.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/configs/targets/linx64-linux-user.mak b/configs/targets/linx64-linux-user.mak
 new file mode 100644
-index 0000000000..af59070c09
+index 0000000000..7441f0b7e7
 --- /dev/null
 +++ b/configs/targets/linx64-linux-user.mak
-@@ -0,0 +1,4 @@
+@@ -0,0 +1,5 @@
++# SPDX-License-Identifier: GPL-2.0-or-later
 +TARGET_ARCH=linx64
 +TARGET_BASE_ARCH=linx
 +TARGET_ABI_DIR=linx

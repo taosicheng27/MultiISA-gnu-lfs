@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] linx: add LinxISA 64-bit GCC backend, blockify pass, and libgcc soft-fp
 
 Implement gcc/config/linx backend, linx-blockify machine-reorg pass, soft-fp libgcc, and libstdc++ target support.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/config.sub b/config.sub

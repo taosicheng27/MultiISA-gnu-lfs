@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 多目标 L4（`linx64`）：独立磁盘引导与 QEMU `virt` 磁盘引导 ROM 验证（V1.0.0）
+# 多目标 L4（`linx64`）：独立磁盘引导与 QEMU `virt` 磁盘引导 ROM 验证（V1.1.0）
 
 - **状态**：**完成** —— `linx64` 达成 **L4**（无 `-kernel` 独立虚拟磁盘根分区启动）
 - **核心入口**：[`patches/targets/linx64/qemu/0009-linx-disk-boot.patch`](../patches/targets/linx64/qemu/0009-linx-disk-boot.patch)、[`scripts/lfs/stages/chapter11-diskboot.sh`](../scripts/lfs/stages/chapter11-diskboot.sh)
@@ -13,7 +13,7 @@
 经探测与代码核验，当前 LinxISA 虚拟平台具有以下客观边界：
 - QEMU `linx64` `virt` 机器无 UEFI / TianoCore EDK2 或传统 BIOS 固件（`-bios default` 无 `-kernel` 与启动盘时拒绝启动）；
 - 上游 GNU GRUB 2.14 尚无 `linx64` 架构移植；
-- Linux `6.18.8-linx` 当前配置为 `CONFIG_EFI=n`，无 PE/COFF EFI stub 入口。
+- Linux `7.1.8-linx` 当前配置为 `CONFIG_EFI=n`，无 PE/COFF EFI stub 入口。
 
 为此，工程在 QEMU `linx64` `virt` 机器中实现了 **内置 MBR 磁盘引导 ROM**（固化于 [`0009-linx-disk-boot.patch`](../patches/targets/linx64/qemu/0009-linx-disk-boot.patch)）：当命令行不传 `-kernel` 时，`virt` 板级初始化自动读取首块 `virtio-blk` 磁盘（`vd0`）的 MBR 分区表，从 **分区 1（type `0xea`）加载裸 ELF64 内核**至物理内存并设置入口地址，随后挂载 **分区 2（type `0x83`，4 GiB ext4）作为根文件系统 `/dev/vda2`** 完成 `systemd 261.2` 多用户冷启动。
 
@@ -29,7 +29,7 @@
 ### 2.2 第 31 阶段 `scripts/lfs/stages/chapter11-diskboot.sh`
 1. **固件能力探测**：执行无盘无 `-kernel` 探测并将输出归档至 `logs/targets/linx64/lfs/chapter11-diskboot-firmware.log`；
 2. **双分区 MBR 启动盘封装**（`build/targets/linx64/lfs-build/chapter11-diskboot/lfs-linx-disk.img`）：
-   - **分区 1（LBA 2048，64 MiB，type `0xea`）**：写入剥离调试符号后的 `vmlinux-6.18.8-linx` 裸 ELF 内核；
+   - **分区 1（LBA 2048，64 MiB，type `0xea`）**：写入剥离调试符号后的 `vmlinux-7.1.8-linx` 裸 ELF 内核；
    - **分区 2（LBA 133120，4 GiB，type `0x83`）**：复制第 10 章 `lfs-linx.img` 根文件系统，使用 `debugfs` 将 `/etc/fstab` 根挂载项更新为 `/dev/vda2 / ext4 defaults 0 0` 并运行 `e2fsck -fn` 完整性校验；
    - 逐项校验 MBR `0x55aa` 魔数、分区 1 `\x7fELF` 魔数与分区 2 `ext4` 超级块魔数 `0xef53`。
 3. **无 `-kernel` 冷启动闭环验证**：

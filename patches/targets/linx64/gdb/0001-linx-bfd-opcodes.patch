@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] gdb/bfd/opcodes: add LinxISA (linx64) BFD, opcodes, and disassembler support
 
 Port LinxISA v0.58.6 BFD, ELF64 relocations, and table-driven disassembler to GDB 18.1.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/bfd/Makefile.am

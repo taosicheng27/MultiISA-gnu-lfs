@@ -79,7 +79,7 @@ if [[ ! -f "$BUILD/Makefile" ]]; then
     cd "$BUILD"
     PATH="$LFS/tools/bin:$PATH" \
     "$SRC/configure" \
-      --build=x86_64-pc-linux-gnu \
+      --build="$TARGET_BUILD_TRIPLET" \
       --host="$LFS_TGT" --target="$LFS_TGT" \
       --prefix="$OUT" \
       --disable-nls --disable-werror --disable-sim --disable-gdbserver \

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# LFS 10.x: bootable ext4 root image for Linx (no GRUB; QEMU -kernel loads
-# build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx directly).
+# LFS 10.x: bootable ext4 root image (multi-target; for linx64 QEMU -kernel
+# loads $LFS/$TARGET_KERNEL_BOOT_IMAGE, i.e. boot/vmlinux-7.1.8-linx).
 #
 # Inputs:
 #   - $LFS (chapter10-kernel done, systemd base system installed)
-#   - $LFS/boot/vmlinux-6.18.8-linx
+#   - $LFS/$TARGET_KERNEL_BOOT_IMAGE
 #   - $TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64 (patched QEMU system)
 #
 # Steps:

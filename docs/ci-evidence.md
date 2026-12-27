@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 五目标矩阵 CI 与证据链校验说明（V1.0.0）
+# 五目标矩阵 CI 与证据链校验说明（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **核心入口**：[`scripts/ci.sh`](../scripts/ci.sh)、[`scripts/verify-evidence.py`](../scripts/verify-evidence.py)、[`Makefile`](../Makefile)
 - **配套参考**：[符合性矩阵](conformance-matrix.md)、[重新编译与全量测试调用树](rebuild-test-process.md)、[发布包制作与还原](release.md)
 

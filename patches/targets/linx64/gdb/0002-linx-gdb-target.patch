@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] gdb: add LinxISA (linx64-linux) target architecture tdep and unwinder
 
 Implement gdb/linx-tdep.c and gdb/linx-linux-tdep.c with 25-register ABI, breakpoints, and DWARF/fallback unwinding.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/gdb/Makefile.in

@@ -20,7 +20,7 @@ assignees: ""
 
 ## 环境信息
 
-- 版本/标签：`V1.0.0` 或 commit hash
+- 版本/标签：`V1.1.0` 或 commit hash
 - 目标架构（`TARGET`）：`linx64` / `x86_64` / `aarch64` / `riscv64` / `loongarch64`
 - 宿主机系统与内核版本：
 - `JOBS` / 内存容量：

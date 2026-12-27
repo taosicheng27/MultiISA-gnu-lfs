@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Tue, 22 Dec 2026 00:00:00 +0800
 Subject: [PATCH] linx: add glibc 2.44 sysdeps/linx overlay
 
 Rebase and adapt the LinxISA/glibc (commit 34132ac798fb0f1bff7ddee112081bb8d1d9d9bd) sysdeps/linx overlay onto upstream glibc 2.44.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/Makeconfig b/Makeconfig
@@ -556,17 +556,19 @@ index 0000000..dd73c34
 +#endif
 diff --git a/sysdeps/linx/bsd-_setjmp.c b/sysdeps/linx/bsd-_setjmp.c
 new file mode 100644
-index 0000000..32f4944
+index 0000000..9317a0e
 --- /dev/null
 +++ b/sysdeps/linx/bsd-_setjmp.c
-@@ -0,0 +1 @@
+@@ -0,0 +1,2 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* _setjmp is implemented in setjmp.S.  */
 diff --git a/sysdeps/linx/bsd-setjmp.c b/sysdeps/linx/bsd-setjmp.c
 new file mode 100644
-index 0000000..45fd802
+index 0000000..796871b
 --- /dev/null
 +++ b/sysdeps/linx/bsd-setjmp.c
-@@ -0,0 +1 @@
+@@ -0,0 +1,2 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/* setjmp is implemented in setjmp.S.  */
 diff --git a/sysdeps/linx/dl-machine.h b/sysdeps/linx/dl-machine.h
 new file mode 100644

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+blank_issues_enabled: true
+contact_links:
+  - name: "Security Vulnerability Report (Private)"
+    url: "https://github.com/taosicheng27/MultiISA-gnu-lfs/security/advisories/new"
+    about: "请通过私密安全通告或 SECURITY.md 中的维护者邮箱报告潜在安全漏洞，勿提交公开 Issue。"

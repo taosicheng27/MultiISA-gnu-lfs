@@ -46,7 +46,7 @@ libffi	3.8.0	libffi-3.8.0.tar.gz	blocked	libffi 3.8.0 上游拒绝 linx64（无 
 libpipeline	1.5.8	libpipeline-1.5.8.tar.gz	missing	未构建；man-db 依赖（man-db 未启用）
 libtool	2.6.2	libtool-2.6.2.tar.xz	blocked	Perl 脚本，依赖目标 Perl 运行时
 libxcrypt	4.5.2	libxcrypt-4.5.2.tar.xz	installed	基础 LFS 13.1-systemd 包
-linux	7.1.8	linux-7.1.8.tar.xz	not-applicable	linx64 使用 linux-6.18.8-linx；linux-7.1.8 由主流四架构使用
+linux	7.1.8	linux-7.1.8.tar.xz	installed	五目标统一官方基线；linx64 叠加 patches/targets/linx64/kernel-7.1.8/
 lz4	1.10.0	lz4-1.10.0.tar.gz	installed	LFS 扩展生态包
 m4	1.4.21	m4-1.4.21.tar.xz	installed	基础 LFS 13.1-systemd 包
 make	4.4.1	make-4.4.1.tar.gz	installed	基础 LFS 13.1-systemd 包

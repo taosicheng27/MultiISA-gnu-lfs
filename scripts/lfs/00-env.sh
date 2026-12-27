@@ -30,6 +30,9 @@ source "$TARGET_ENV"
 export TARGET_NAME TARGET_ARCH_LABEL TARGET_TRIPLET TARGET_BUILD_TRIPLET
 export TARGET_KERNEL_ARCH TARGET_KERNEL_ROOT TARGET_MIN_KERNEL
 export TARGET_KERNEL_VERSION TARGET_KERNEL_CONFIG TARGET_KERNEL_ARTIFACT
+export TARGET_KERNEL_BASE_VERSION="${TARGET_KERNEL_BASE_VERSION:-$TARGET_KERNEL_VERSION}"
+export TARGET_KERNEL_PATCHSET="${TARGET_KERNEL_PATCHSET:-}"
+export TARGET_KERNEL_PATCH_DIR="${TARGET_KERNEL_PATCH_DIR:-}"
 export TARGET_KERNEL_BOOT_IMAGE TARGET_IMAGE_FILE TARGET_MESON_CPU_FAMILY
 export TARGET_DYNAMIC_LOADER TARGET_DYNAMIC_LOADER_PATH TARGET_ELF_MACHINE
 export TARGET_LIBDIR TARGET_SLIBDIR TARGET_RTLDDIR TARGET_LIBC_SO_PATH
@@ -123,11 +126,53 @@ require_exec() { [[ -x "$1" ]] || die "missing executable: $1"; }
 # shellcheck source=../qemu-test-lock.sh
 source "$GNU_LFS_ROOT/scripts/qemu-test-lock.sh"
 
-# 确保完整内核源码树可用：非 linx 目标按需从只读 13.1 包池解包到
-# src/targets/<t>/linux-<ver>；linx64 使用已维护的可写源码树。
+# 应用目标内核补丁集（官方源码 + 补丁模式）。首次应用后写 marker，
+# 避免后续阶段对新增 arch/linx 文件重复判定。补丁集目录由 target.env
+# 的 TARGET_KERNEL_PATCH_DIR 指定；未设置时不自动打补丁。
+lfs_apply_kernel_patchset() {
+  local root="$1"
+  local patch_dir="${TARGET_KERNEL_PATCH_DIR:-}"
+  [[ -n "$patch_dir" && -d "$patch_dir" ]] || return 0
+  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
+    log "MANUAL_DEV=1: using hand-maintained kernel source (skip patchset)"
+    return 0
+  fi
+  local marker="$root/.linx-kernel-patchset-${TARGET_KERNEL_VERSION}.applied"
+  if [[ -f "$marker" ]]; then
+    return 0
+  fi
+  local patch_file base
+  for patch_file in "$patch_dir"/*.patch; do
+    [[ -e "$patch_file" ]] || continue
+    base="$(basename "$patch_file")"
+    if patch -Np1 --dry-run -d "$root" <"$patch_file" >/dev/null 2>&1; then
+      log "applying kernel patch $base"
+      patch -Np1 -d "$root" <"$patch_file"
+    elif patch -R -Np1 --dry-run -d "$root" <"$patch_file" >/dev/null 2>&1; then
+      log "already applied: $base"
+    elif [[ "$base" == 0001-linx-arch.patch && -f "$root/arch/linx/Kconfig" ]]; then
+      log "already present: arch/linx"
+    else
+      die "kernel patch does not apply: $patch_file"
+    fi
+  done
+  # patch(1) 不保留新文件的可执行位；恢复 vDSO/工具脚本权限。
+  if [[ -d "$root/arch/linx" ]]; then
+    find "$root/arch/linx" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  if [[ -d "$root/tools/linxisa" ]]; then
+    find "$root/tools/linxisa" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  touch "$marker"
+}
+
+# 确保完整内核源码树可用：按 TARGET_KERNEL_BASE_VERSION（缺省为
+# TARGET_KERNEL_VERSION）从只读 13.1 包池解包到 src/targets/<t>/...，
+# 再按 TARGET_KERNEL_PATCH_DIR 应用目标补丁集。
 lfs_ensure_kernel_source() {
   local root="$1"
   if [[ -f "$root/Makefile" ]]; then
+    lfs_apply_kernel_patchset "$root"
     return 0
   fi
   case "$root" in
@@ -137,18 +182,22 @@ lfs_ensure_kernel_source() {
   if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
     die "manual kernel source missing: $root"
   fi
-  local tarball="$LFS_SOURCES/linux-${TARGET_KERNEL_VERSION}.tar.xz"
+  local base_version="${TARGET_KERNEL_BASE_VERSION:-$TARGET_KERNEL_VERSION}"
+  local tarball="$LFS_SOURCES/linux-${base_version}.tar.xz"
+  local parent_dir extracted
   require_file "$tarball"
-  mkdir -p "$(dirname "$root")"
+  parent_dir="$(dirname "$root")"
+  mkdir -p "$parent_dir"
   log "extracting $(basename "$tarball") -> $root"
   rm -rf "$root"
-  tar -xf "$tarball" -C "$(dirname "$root")"
-  local extracted="$(dirname "$root")/linux-${TARGET_KERNEL_VERSION}"
+  tar -xf "$tarball" -C "$parent_dir"
+  extracted="$parent_dir/linux-${base_version}"
   [[ -d "$extracted" ]] || die "unexpected tarball layout: $tarball"
   if [[ "$extracted" != "$root" ]]; then
     mv "$extracted" "$root"
   fi
   [[ -f "$root/Makefile" ]] || die "kernel source incomplete: $root"
+  lfs_apply_kernel_patchset "$root"
 }
 
 # LFS 书中的包解压到 $LFS_SRC/<name>；只允许从 13.1 包池取源码。
@@ -209,7 +258,7 @@ lfs_use_config_sub() {
   fi
   return 0
 }
-# 兼容旧调用名（Linx 阶段脚本既有引用）。
+# Linx 阶段脚本便捷别名。
 lfs_use_linx_config_sub() { lfs_use_config_sub "$@"; }
 
 # 应用补丁序列：先应用 <TARGET_PATCH_DIR>/<component>，后应用 patches/common/<component>。

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 工作区目录布局、清理治理与保留级别说明（V1.0.0）
+# 工作区目录布局、清理治理与保留级别说明（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **相关脚本**：[`scripts/clean-target.sh`](../scripts/clean-target.sh)、[`scripts/clean-tmp.sh`](../scripts/clean-tmp.sh)、[`scripts/check-disk-usage.sh`](../scripts/check-disk-usage.sh)、[`scripts/archive-logs.sh`](../scripts/archive-logs.sh)
 - **配套参考**：[五指令集目录治理规范](directory-governance.md)、[双模式基础依赖引导](bootstrap-dependencies.md)、[发布包制作与还原](release.md)
 
@@ -14,16 +14,16 @@
 
 | 顶层路径 | Git 状态 | 核心职责 | 保留级别 |
 |---|---|---|---|
-| `config/`、`patches/`、`scripts/`、`tools/`、`tests/`、`docs/`、`examples/` | **已跟踪** | 五架构配置锁、52 个标准补丁、构建/引导/测试脚本、ISA 生成器与技术文档 | **A 级（版本库权威资产）** |
+| `config/`、`patches/`、`scripts/`、`tools/`、`tests/`、`docs/`、`examples/` | **已跟踪** | 五架构配置锁、36 个标准补丁、构建/引导/测试脚本、ISA 生成器与技术文档 | **A 级（版本库权威资产）** |
 | `vendor/` | `gitignored` | 只读基础依赖根：`llvm/`（5 后端 Clang/LLD）、`qemu/`（10 个模拟器）、`firmware/`（纯源码 SeaBIOS/OpenSBI/EDK2）、`isa/`、`kernel/`、`musl/`、`hello/`、`lfs13.1sd/`（61 个官方纯源码包） | **A/B 级（可由 `./bootstrap.sh` 重建）** |
 | `build/targets/<t>/` | `gitignored` | 各目标交叉工具链与 sysroot（`lfs/`）、阶段构建缓存（`lfs-build/`）、印章（`lfs-stamps/`）、宿主辅助工具（`host/`）与 `L4.done` 证据 | **B/C 级（支持 `make clean-target` 瘦身）** |
-| `src/targets/<t>/` | `gitignored` | 已应用补丁的组件工作源码树（如 `linux-6.18.8-linx`、`qemu-linx`） | **B/C 级（可由官方源码+补丁重建）** |
+| `src/targets/<t>/` | `gitignored` | 已应用补丁的组件工作源码树（如 `linux-7.1.8-linx`、`qemu-linx`） | **B/C 级（可由官方源码+补丁重建）** |
 | `out/targets/<t>/` | `gitignored` | 宿主机侧独立构建产物（`binutils`、`gdb`、`gdbserver`、`gdb-target`、`kernel`） | **B/C 级（可由 `make <tool>` 重建）** |
 | `images/targets/<t>/` | `gitignored` | 指向目标 4 GiB ext4 根镜像与 L4 独立磁盘镜像的便捷符号链接 | **C 级（符号链接）** |
 | `logs/` | `gitignored` | 统一日志目录：`logs/targets/<t>/{lfs,tests}/` 及 JSON/TSV 审计报告 | **B 级（运行与验收证据）** |
 | `tmp/` | `gitignored` | 唯一合法临时目录（`TMPDIR=$WORKSPACE/tmp`，严禁写入系统 `/tmp`） | **C 级（`make clean-tmp` 随时清空）** |
 | `release/` | `gitignored` | `make release-deps` 模块化依赖包与 `make release` 95 MiB 分卷发布包 | **B 级（发布交付产物）** |
-| `manifest/` | `gitignored` | `make release` 生成的本地发布分卷元数据清单（`release-V1.0.0.tsv`） | **C 级（发布辅助清单）** |
+| `manifest/` | `gitignored` | `make release` 生成的本地发布分卷元数据清单（`release-V1.1.0.tsv`） | **C 级（发布辅助清单）** |
 
 ---
 

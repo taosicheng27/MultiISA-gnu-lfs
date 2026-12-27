@@ -4,6 +4,25 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [V1.1.0] - 2026-12-26
+
+### Added
+
+- **15 篇源码级体系结构与设计哲学专题文档（`docs/`）**：
+  - 迁入并完成单仓路径与 `BSD-3-Clause` REUSE 合规标准化的 **5 篇五架构 L4 磁盘引导全链路源码剖析**（`qemu-linx64-mbr-disk-boot.md`、`qemu-x86_64-ovmf-grub-boot.md`、`qemu-aarch64-aavmf-grub-boot.md`、`qemu-riscv64-opensbi-uefi-grub-boot.md`、`qemu-loongarch64-edk2-grub-efistub-boot.md`）；
+  - 新增 **5 篇五架构 QEMU 场景设备可编程数据结构详解**（`qemu-{linx64,x86_64,aarch64,riscv64,loongarch64}-device-programmable-structures.md`）；
+  - 新增 **5 篇指令集、GNU 工具链与模拟器架构设计哲学对比文档**（`qemu-architecture.md`、`five-isa-design-philosophy.md`、`gnu-toolchain-design-philosophy.md`、`qemu-bochs-gem5-design-philosophy.md`、`qemu-bochs-gem5-oop-architecture.md`）。
+- **LFS 13.1-systemd 官方内核统一纳入完整度矩阵**：`linx64` 迁入官方 `linux-7.1.8.tar.xz` 后，`config/lfs13.1-systemd-packages.tsv` 中 `linux 7.1.8` 升级为 `installed`，LFS 官方包总安装数达 **56/87（64.4%）**，有效覆盖率提升至 **76.7%（56/73）**。
+
+### Changed
+
+- **五指令集与双模式引导 100% 统一至官方 `linux-7.1.8.tar.xz`**：
+  - 从 `config/upstream-repos.tsv` 中彻底移除唯一的 `6.18.8` 分支外部内核 Git 仓库（`LinxISA/linux.git`，锁定仓库数由 9 个精简至 **8 个**）；引导阶段 UAPI 头文件、轻量级基线 `vmlinux`、`initramfs`、主流四架构 `vdso.S` 头文件及五目标 LFS 第 5/10 章全部统一从 `vendor/lfs13.1sd/linux-7.1.8.tar.xz` 构建；
+  - 将原 `linx64` 20 个 `6.18.8` 内核补丁模块化收敛重构为 4 个路径中性标准 `git format-patch`（`patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`，全仓补丁总数由 52 收敛至 **36**），并基于 `7.1.8-linx` 重新生成 `config/kernel/config-linx-fixed`；
+  - 按 `linux-7.1.8-linx` UAPI 头文件增量重建 `linx64` `chapter05-{linux-headers,glibc,libstdcxx}`、`chapter06-{glibc-shared,gcc-pass2}`、`chapter10-{kernel,image}` 与 `chapter11-diskboot`，完成全栈回归与 5×L4 证据链复验。
+
+[V1.1.0]: https://github.com/taosicheng27/MultiISA-gnu-lfs/releases/tag/V1.1.0
+
 ## [V1.0.0] - 2026-12-25
 
 ### Added

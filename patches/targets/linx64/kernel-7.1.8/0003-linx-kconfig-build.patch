@@ -1,0 +1,257 @@
+From d989c3cecb4426476cc28b5cdd7747599231d9db Mon Sep 17 00:00:00 2001
+From: LinxISA Project <noreply@linxisa.org>
+Date: Sat, 26 Dec 2026 00:00:00 +0800
+Subject: [PATCH 3/4] kbuild/uapi: wire up LinxISA drivers, ELF machine IDs and
+ clang helpers
+
+Wire LinxISA timer, irqchip (CONFIG_LINX_INTC_DRIVER decoupled from
+early bring-up bypass), and virt-uart earlycon into Kconfig/Makefiles,
+register EM_LINXISA (233) in UAPI ELF headers, and define
+LINX_SEXT_RETURN for Clang i32 sign-extension ABI compliance.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+ drivers/clocksource/Kconfig    | 10 ++++++++++
+ drivers/clocksource/Makefile   |  1 +
+ drivers/irqchip/Kconfig        | 25 +++++++++++++++++++++++++
+ drivers/irqchip/Makefile       |  2 ++
+ drivers/tty/serial/Kconfig     | 19 +++++++++++++++++++
+ drivers/tty/serial/Makefile    |  1 +
+ include/linux/compiler_types.h | 17 +++++++++++++++++
+ include/linux/cpuhotplug.h     |  3 +++
+ include/uapi/linux/audit.h     |  1 +
+ include/uapi/linux/elf-em.h    |  3 +++
+ scripts/Makefile.clang         |  1 +
+ scripts/head-object-list.txt   |  1 +
+ 12 files changed, 84 insertions(+)
+
+diff --git a/drivers/clocksource/Kconfig b/drivers/clocksource/Kconfig
+index d9c76dd..4d7d2df 100644
+--- a/drivers/clocksource/Kconfig
++++ b/drivers/clocksource/Kconfig
+@@ -663,6 +663,16 @@ config RISCV_TIMER
+ 	  is accessed via both the SBI and the rdcycle instruction.  This is
+ 	  required for all RISC-V systems.
+ 
++config LINX_TIMER
++	bool "Timer for the LINX platform"
++	depends on GENERIC_SCHED_CLOCK
++	select TIMER_PROBE
++	select TIMER_OF
++	help
++	  This enables the per-hart timer built into all LINX systems, which
++	  is accessed via both the SBI and the rdcycle instruction.  This is
++	  required for all LINX systems.
++
+ config CLINT_TIMER
+ 	bool "CLINT Timer for the RISC-V platform" if COMPILE_TEST
+ 	depends on GENERIC_SCHED_CLOCK && RISCV
+diff --git a/drivers/clocksource/Makefile b/drivers/clocksource/Makefile
+index b46376a..f531257 100644
+--- a/drivers/clocksource/Makefile
++++ b/drivers/clocksource/Makefile
+@@ -83,6 +83,7 @@ obj-$(CONFIG_INGENIC_TIMER)		+= ingenic-timer.o
+ obj-$(CONFIG_CLKSRC_ST_LPC)		+= clksrc_st_lpc.o
+ obj-$(CONFIG_X86_NUMACHIP)		+= numachip.o
+ obj-$(CONFIG_RISCV_TIMER)		+= timer-riscv.o
++obj-$(CONFIG_LINX_TIMER)		+= timer-linx.o
+ obj-$(CONFIG_CLINT_TIMER)		+= timer-clint.o
+ obj-$(CONFIG_CSKY_MP_TIMER)		+= timer-mp-csky.o
+ obj-$(CONFIG_GX6605S_TIMER)		+= timer-gx6605s.o
+diff --git a/drivers/irqchip/Kconfig b/drivers/irqchip/Kconfig
+index e755a2a..bcff22c 100644
+--- a/drivers/irqchip/Kconfig
++++ b/drivers/irqchip/Kconfig
+@@ -807,6 +807,31 @@ config MCHP_EIC
+ 	help
+ 	  Support for Microchip External Interrupt Controller.
+ 
++config LINX_INTC_DRIVER
++	bool
++	default y
++	depends on RISCV
++	select IRQ_DOMAIN_HIERARCHY
++	select IRQ_MSI_IOMMU
++	help
++	   Build the LinxISA interrupt controller drivers. This is independent
++	   of CONFIG_LINX_INTC, which gates the bring-up init bypass.
++
++config LINX_INTC
++	bool "Huawei LinxISA Interrupt Controller"
++	depends on RISCV
++	select IRQ_DOMAIN_HIERARCHY
++	select IRQ_MSI_IOMMU
++	help
++	   This enables support for the LINX-INTC chip found in Huawei
++	   LinxISA systems. The LINX-INTC consists of three major units:
++	   LXIR, LXIC and IRQ-IF. LXIR collects device interrupts and routes
++	   them to each core's LXIC. LXIC prioritizes interrupts and delivers
++	   them to LinxCore.
++
++	   Note: CONFIG_LINX_INTC also gates the bring-up init bypass in
++	   init/main.c. The irqchip drivers are built by LINX_INTC_DRIVER.
++
+ config SOPHGO_SG2042_MSI
+ 	bool "Sophgo SG2042 MSI Controller"
+ 	depends on ARCH_SOPHGO || COMPILE_TEST
+diff --git a/drivers/irqchip/Makefile b/drivers/irqchip/Makefile
+index 26aa3b6..a3b99d1 100644
+--- a/drivers/irqchip/Makefile
++++ b/drivers/irqchip/Makefile
+@@ -103,6 +103,8 @@ obj-$(CONFIG_QCOM_MPM)			+= irq-qcom-mpm.o
+ obj-$(CONFIG_CSKY_MPINTC)		+= irq-csky-mpintc.o
+ obj-$(CONFIG_CSKY_APB_INTC)		+= irq-csky-apb-intc.o
+ obj-$(CONFIG_RISCV_INTC)		+= irq-riscv-intc.o
++obj-$(CONFIG_LINX_INTC_DRIVER)		+= irq-linx-cpu-intc.o
++obj-$(CONFIG_LINX_INTC_DRIVER)		+= irq-linx-intc.o
+ obj-$(CONFIG_RISCV_APLIC)		+= irq-riscv-aplic-main.o irq-riscv-aplic-direct.o
+ obj-$(CONFIG_RISCV_APLIC_MSI)		+= irq-riscv-aplic-msi.o
+ obj-$(CONFIG_RISCV_IMSIC)		+= irq-riscv-imsic-state.o irq-riscv-imsic-early.o irq-riscv-imsic-platform.o
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+index ec284ac..84d7041 100644
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -18,6 +18,25 @@ source "drivers/tty/serial/8250/Kconfig"
+ 
+ comment "Non-8250 serial port support"
+ 
++config SERIAL_LINX_VIRT_UART
++	tristate "LinxISA QEMU virt UART support"
++	depends on RISCV || COMPILE_TEST
++	select SERIAL_CORE
++	help
++	  Support for the simple UART device provided by the LinxISA QEMU "virt"
++	  machine. The device exposes a single DATA register and a STATUS register
++	  with TX_READY/RX_READY bits, and is described in DT with:
++	    compatible = "linx,virt-uart"
++
++config SERIAL_LINX_VIRT_UART_CONSOLE
++	bool "Support for console on LinxISA virt UART"
++	depends on SERIAL_LINX_VIRT_UART=y
++	select SERIAL_CORE_CONSOLE
++	select SERIAL_EARLYCON
++	help
++	  Say Y here to use the LinxISA QEMU virt UART as the system console
++	  (e.g. pass "console=ttyS0" on the kernel command line).
++
+ config SERIAL_AMBA_PL010
+ 	tristate "ARM AMBA PL010 serial port support"
+ 	depends on ARM_AMBA || COMPILE_TEST
+diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+index bba7b21..43a08a5 100644
+--- a/drivers/tty/serial/Makefile
++++ b/drivers/tty/serial/Makefile
+@@ -24,6 +24,7 @@ obj-$(CONFIG_SERIAL_21285) += 21285.o
+ # Now bring in any enabled 8250/16450/16550 type drivers.
+ obj-y += 8250/
+ 
++obj-$(CONFIG_SERIAL_LINX_VIRT_UART)	+= linx_virt_uart.o
+ obj-$(CONFIG_SERIAL_ALTERA_JTAGUART)	+= altera_jtaguart.o
+ obj-$(CONFIG_SERIAL_ALTERA_UART)	+= altera_uart.o
+ obj-$(CONFIG_SERIAL_AMBA_PL010)		+= amba-pl010.o
+diff --git a/include/linux/compiler_types.h b/include/linux/compiler_types.h
+index 3699665..0ba3f53 100644
+--- a/include/linux/compiler_types.h
++++ b/include/linux/compiler_types.h
+@@ -452,6 +452,23 @@ struct ftrace_likely_data {
+  */
+ #define __cpuidle __noinstr_section(".cpuidle.text")
+ 
++/*
++ * LinxISA clang workaround (baseline LLVM 23): int returns of negative
++ * constants are zero-extended to 64 bits instead of sign-extended as the
++ * linx64 ABI requires.  Use this wrapper for direct -errno returns whose
++ * callers may compare the result against negative values.
++ */
++#if defined(__LINX__) && defined(__clang__) && !defined(__CHECKER__)
++# define LINX_SEXT_RETURN(v)						\
++	({ 								\
++		int __linx_ret = (v);					\
++		asm volatile("addw %0, zero, -> %0" : "+r"(__linx_ret)); \
++		__linx_ret;						\
++	})
++#else
++# define LINX_SEXT_RETURN(v)	(v)
++#endif
++
+ #endif /* __KERNEL__ */
+ 
+ #endif /* __ASSEMBLY__ */
+diff --git a/include/linux/cpuhotplug.h b/include/linux/cpuhotplug.h
+index 22ba327..3b572df 100644
+--- a/include/linux/cpuhotplug.h
++++ b/include/linux/cpuhotplug.h
+@@ -146,6 +146,8 @@ enum cpuhp_state {
+ 	CPUHP_AP_IRQ_ACLINT_SSWI_STARTING,
+ 	CPUHP_AP_IRQ_RISCV_IMSIC_STARTING,
+ 	CPUHP_AP_IRQ_RISCV_SBI_IPI_STARTING,
++	CPUHP_AP_IRQ_LINX_CPU_INTC_STARTING,
++	CPUHP_AP_IRQ_LINX_INTC_STARTING,
+ 	CPUHP_AP_ARM_MVEBU_COHERENCY,
+ 	CPUHP_AP_PERF_X86_AMD_UNCORE_STARTING,
+ 	CPUHP_AP_PERF_X86_STARTING,
+@@ -173,6 +175,7 @@ enum cpuhp_state {
+ 	CPUHP_AP_REALTEK_TIMER_STARTING,
+ 	CPUHP_AP_RISCV_TIMER_STARTING,
+ 	CPUHP_AP_CLINT_TIMER_STARTING,
++	CPUHP_AP_LINX_TIMER_STARTING,
+ 	CPUHP_AP_CSKY_TIMER_STARTING,
+ 	CPUHP_AP_TI_GP_TIMER_STARTING,
+ 	CPUHP_AP_HYPERV_TIMER_STARTING,
+diff --git a/include/uapi/linux/audit.h b/include/uapi/linux/audit.h
+index e8f5ce6..a763470 100644
+--- a/include/uapi/linux/audit.h
++++ b/include/uapi/linux/audit.h
+@@ -449,6 +449,7 @@ enum {
+ #define AUDIT_ARCH_XTENSA	(EM_XTENSA)
+ #define AUDIT_ARCH_LOONGARCH32	(EM_LOONGARCH|__AUDIT_ARCH_LE)
+ #define AUDIT_ARCH_LOONGARCH64	(EM_LOONGARCH|__AUDIT_ARCH_64BIT|__AUDIT_ARCH_LE)
++#define AUDIT_ARCH_LINX64	(EM_LINXISA | __AUDIT_ARCH_64BIT | __AUDIT_ARCH_LE)
+ 
+ #define AUDIT_PERM_EXEC		1
+ #define AUDIT_PERM_WRITE	2
+diff --git a/include/uapi/linux/elf-em.h b/include/uapi/linux/elf-em.h
+index ef38c2b..d26370e 100644
+--- a/include/uapi/linux/elf-em.h
++++ b/include/uapi/linux/elf-em.h
+@@ -44,6 +44,7 @@
+ #define EM_NDS32	167	/* Andes Technology compact code size
+ 				   embedded RISC processor family */
+ #define EM_AARCH64	183	/* ARM 64 bit */
++#define EM_LINXISA	233	/* Linx ISA */
+ #define EM_TILEPRO	188	/* Tilera TILEPro */
+ #define EM_MICROBLAZE	189	/* Xilinx MicroBlaze */
+ #define EM_TILEGX	191	/* Tilera TILE-Gx */
+@@ -52,6 +53,8 @@
+ #define EM_BPF		247	/* Linux BPF - in-kernel virtual machine */
+ #define EM_CSKY		252	/* C-SKY */
+ #define EM_LOONGARCH	258	/* LoongArch */
++#define EM_LINX		260
++#define EM_LINX_V5	261
+ #define EM_FRV		0x5441	/* Fujitsu FR-V */
+ 
+ /*
+diff --git a/scripts/Makefile.clang b/scripts/Makefile.clang
+index b67636b..2695eab 100644
+--- a/scripts/Makefile.clang
++++ b/scripts/Makefile.clang
+@@ -5,6 +5,7 @@ CLANG_TARGET_FLAGS_arm		:= arm-linux-gnueabi
+ CLANG_TARGET_FLAGS_arm64	:= aarch64-linux-gnu
+ CLANG_TARGET_FLAGS_hexagon	:= hexagon-linux-musl
+ CLANG_TARGET_FLAGS_loongarch	:= loongarch64-linux-gnusf
++CLANG_TARGET_FLAGS_linx	:= linx64-unknown-linux-gnu
+ CLANG_TARGET_FLAGS_m68k		:= m68k-linux-gnu
+ CLANG_TARGET_FLAGS_mips		:= mipsel-linux-gnu
+ CLANG_TARGET_FLAGS_powerpc	:= powerpc64le-linux-gnu
+diff --git a/scripts/head-object-list.txt b/scripts/head-object-list.txt
+index 7274dfc..5d96bc8 100644
+--- a/scripts/head-object-list.txt
++++ b/scripts/head-object-list.txt
+@@ -17,6 +17,7 @@ arch/arm/kernel/head-nommu.o
+ arch/arm/kernel/head.o
+ arch/csky/kernel/head.o
+ arch/hexagon/kernel/head.o
++arch/linx/kernel/head.o
+ arch/loongarch/kernel/head.o
+ arch/m68k/68000/head.o
+ arch/m68k/coldfire/head.o

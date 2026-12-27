@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # 手工源码开发调试模式说明（`MANUAL_DEV=1`，可选）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **默认生产模式**：`MANUAL_DEV=0`（100% 从 `vendor/lfs13.1sd/` 官方原版源码压缩包解包，并自动按序应用 `patches/targets/<target>/` 与 `patches/common/` 规范化补丁栈）
 
 在编译器后端、C 标准库、GDB 调试器或 QEMU 模拟器的高频迭代调试期，开发者可显式开启 `MANUAL_DEV=1`，直接基于 `$WORKSPACE/src/targets/<target>/` 下手工修改的组件源码树进行增量编译，并在验证收敛后将其导出为标准 `git format-patch` 补丁写回 `patches/`。

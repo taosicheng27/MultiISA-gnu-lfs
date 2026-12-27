@@ -3,9 +3,9 @@
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # LFS 13.1-systemd extended ecosystem packages (15 official source packages).
 #
-# Adds a portable, high-value subset of the official LFS 13.1-systemd package
-# list that was previously missing from the linx64 rootfs:
-#   bc, bison, bzip2, e2fsprogs, flex, gdbm, iana-etc, less, libffi,
+# Adds a portable, high-value subset of 15 official LFS 13.1-systemd packages
+# across all five target architectures:
+#   bc, bison, bzip2, e2fsprogs, flex, gdbm, iana-etc, less,
 #   lz4, mpdecimal, pkgconf, readline, sqlite, tzdata, zstd
 #
 # Every package is guarded by its own stamp under

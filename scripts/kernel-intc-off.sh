@@ -20,18 +20,18 @@ for arg in "$@"; do
   esac
 done
 
-KERNEL_ROOT="${KERNEL_ROOT:-$TARGET_SRC_ROOT/linux-6.18.8-linx}"
-# 内核是 13.1 规则的唯一例外：LFS linux-7.1.8 没有 arch/linx，内核工作树位于 src/targets/linx64/linux-6.18.8-linx。
-# 约定：基线只读，必须先复制可写副本到 src/targets/<target>/ 再打补丁。
+KERNEL_ROOT="${KERNEL_ROOT:-$TARGET_KERNEL_ROOT}"
+# 五架构统一基于官方 linux-7.1.8.tar.xz，linx64 可写内核工作树位于 src/targets/linx64/linux-7.1.8-linx。
+# 约定：基线只读，必须先解包可写副本到 src/targets/<target>/ 再打补丁。
 if [[ ! -d "$KERNEL_ROOT" ]]; then
-  die "kernel source not found: $KERNEL_ROOT（内核工作树应位于 src/targets/linx64/linux-6.18.8-linx）"
+  die "kernel source not found: $KERNEL_ROOT（内核工作树应位于 src/targets/linx64/linux-7.1.8-linx）"
 fi
 case "$KERNEL_ROOT" in
   "$LINX_ISA"/*|"$BASELINE"/*)
     die "refusing to patch read-only vendor kernel: $KERNEL_ROOT" ;;
 esac
 BASE_CONFIG="$KERNEL_BASELINE/config-linx-fixed"
-OUT="$TARGET_BUILD_ROOT/kernel-intc-off"
+OUT="$LFS_BUILD/kernel-intc-off"
 LOG="$LOGS_ROOT/kernel-intc-off-build.log"
 BOOT_LOG="$LOGS_ROOT/kernel-intc-off-boot.log"
 
@@ -41,18 +41,20 @@ mkdir -p "$OUT" "$LOGS_ROOT"
 : >"$LOG"
 log "kernel root: $KERNEL_ROOT"
 
-for kernel_patch in "$TARGET_PATCH_DIR"/kernel/*.patch; do
-  [[ -e "$kernel_patch" ]] || continue
-  if patch -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
-    log "applying $(basename "$kernel_patch")"
-    patch -Np1 -d "$KERNEL_ROOT" <"$kernel_patch" >>"$LOG" 2>&1 ||
-      die "failed to apply $kernel_patch"
-  elif patch -R -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
-    log "already applied: $(basename "$kernel_patch")"
-  else
-    die "kernel patch does not apply: $kernel_patch"
-  fi
-done
+if [[ ! -f "$KERNEL_ROOT/.linx-kernel-patchset-${TARGET_KERNEL_VERSION}.applied" ]]; then
+  for kernel_patch in "${TARGET_KERNEL_PATCH_DIR:-$TARGET_PATCH_DIR/kernel-7.1.8}"/*.patch; do
+    [[ -e "$kernel_patch" ]] || continue
+    if patch -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
+      log "applying $(basename "$kernel_patch")"
+      patch -Np1 -d "$KERNEL_ROOT" <"$kernel_patch" >>"$LOG" 2>&1 ||
+        die "failed to apply $kernel_patch"
+    elif patch -R -Np1 --dry-run -d "$KERNEL_ROOT" <"$kernel_patch" >/dev/null 2>&1; then
+      log "already applied: $(basename "$kernel_patch")"
+    else
+      die "kernel patch does not apply: $kernel_patch"
+    fi
+  done
+fi
 if ((FRESH)); then
   log "removing $OUT"
   rm -rf "$OUT"

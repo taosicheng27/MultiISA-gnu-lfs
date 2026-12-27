@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# LFS 13.1-systemd 生态扩展与标准 `/etc` 规范说明（V1.0.0）
+# LFS 13.1-systemd 生态扩展与标准 `/etc` 规范说明（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **核心入口**：[`config/lfs13.1-systemd-packages.tsv`](../config/lfs13.1-systemd-packages.tsv)、[`config/lfs13.1-systemd-probes.tsv`](../config/lfs13.1-systemd-probes.tsv)、[`scripts/lfs/chapter08-extra-packages.sh`](../scripts/lfs/chapter08-extra-packages.sh)、[`scripts/lfs-completeness.py`](../scripts/lfs-completeness.py)、[`tests/test-lfs-ecosystem.sh`](../tests/test-lfs-ecosystem.sh)
 - **完整度审计表**：[`lfs-completeness.md`](lfs-completeness.md)
 
@@ -12,11 +12,11 @@
 
 以官方 **LFS 13.1-systemd** 软件包清单（共 87 个核心与用户态源码包，不含补丁与纯 HTML 文档包）为基准，工程在基础系统栈之上扩展了 15 个官方生态包、完备的标准 `/etc` 系统配置及自动化探针审计：
 
-| 指标 | 当前达成（`V1.0.0`） |
+| 指标 | 当前达成（`V1.1.0`） |
 |---|---|
-| 官方 LFS 软件包已构建安装（`installed`） | **55 / 87**（另额外集成 `gdb-18.1` 全栈调试器） |
-| 总体覆盖率（`installed / 87`） | **63.2%** |
-| 有效覆盖率（排除 `not-applicable` 15 项） | **76.4%**（55 / 72） |
+| 官方 LFS 软件包已构建安装（`installed`） | **56 / 87**（含五架构统一 `linux-7.1.8`，另额外集成 `gdb-18.1` 全栈调试器） |
+| 总体覆盖率（`installed / 87`） | **64.4%** |
+| 有效覆盖率（排除 `not-applicable` 14 项） | **76.7%**（56 / 73） |
 | 官方纯源码包 SHA-256 锁定登记数 | **61 个**（见 [`config/external-sources.tsv`](../config/external-sources.tsv)） |
 | 客户机生态冒烟测试（`make lfs-ecosystem-test`） | **26 / 26 PASS** |
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从锁定 LinxISA/linux 内核树 tools/linxisa/initramfs/ 源码（trap_init.c、busybox.c、sig_tramp.c）
+# 引导构建步骤：从 Linux 7.1.8-linx 内核树 tools/linxisa/initramfs/ 源码（trap_init.c、busybox.c、sig_tramp.c）
 #          编译并打包生成 Initramfs（initramfs-userspace-proof.cpio 与 initramfs-interactive.cpio）。
 set -euo pipefail
 

@@ -31,10 +31,12 @@ LICENSES/.
      adaptation of the sysdeps/linx overlay from LinxISA/glibc onto upstream
      glibc 2.44; original upstream copyright headers are preserved.
 
-4. Linux Kernel 6.18.8 (LinxISA/linux) and Linux Kernel 7.1.8 (Mainstream)
-   - Source: https://github.com/LinxISA/linux and https://www.kernel.org/
-   - Pinned commit: 1055a743f16eaebfc371e0aabec8c861ab44858f (6.18.8-linx)
-   - Used by: patches/targets/linx64/kernel/0000..0019-*.patch and
+4. Linux Kernel 7.1.8 (Five-ISA Unified Baseline & LinxISA arch/linx Port)
+   - Source: https://www.kernel.org/ (official linux-7.1.8.tar.xz) and
+     https://github.com/LinxISA/linux (upstream LinxISA arch/linx port adapted
+     to Linux 7.1.8)
+   - Reference upstream port commit: 1055a743f16eaebfc371e0aabec8c861ab44858f
+   - Used by: patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch and
      config/kernel/config-linx-fixed
    - License: GPL-2.0-only (LICENSES/GPL-2.0-only.txt)
 
@@ -47,10 +49,12 @@ LICENSES/.
      - keycodemapdb: f5772a62ec52591ff6870b7e8ef32482371f22c6
      - dtc: b6910bec11614980a21e46fbccc35934b671bd81
    - Used by: patches/targets/linx64/qemu/0000..0009-*.patch
-   - License: GPL-2.0-or-later (LICENSES/GPL-2.0-or-later.txt), with GDB target
-     XML descriptor gdb-xml/linx-core.xml in 0006-linx-gdbstub.patch under the
-     FSF All-Permissive License (FSFAP, LICENSES/FSFAP.txt); upstream dtc is
-     dual-licensed under GPL-2.0-or-later OR BSD-2-Clause.
+   - License: GPL-2.0-or-later (LICENSES/GPL-2.0-or-later.txt), with
+     target/linx/gdbstub.c in 0006-linx-gdbstub.patch under LGPL-2.1-or-later
+     (LICENSES/LGPL-2.1-or-later.txt) and GDB target XML descriptor
+     gdb-xml/linx-core.xml under the FSF All-Permissive License (FSFAP,
+     LICENSES/FSFAP.txt); upstream dtc is dual-licensed under
+     GPL-2.0-or-later OR BSD-2-Clause.
    - Note: patches/targets/linx64/qemu/0000-linx-usermode-support.patch
      originates from the official LinxISA v0.58.6 bring-up baseline (adapted
      for offline blob-free builds) and is included as a baseline patch.

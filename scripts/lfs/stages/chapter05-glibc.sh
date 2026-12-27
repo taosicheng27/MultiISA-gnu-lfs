@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# LFS 5.5: Glibc (Linx overlay on 13.1's glibc-2.44), static bring-up.
+# LFS 5.5: Glibc (glibc-2.44 with patches/targets/linx64/glibc/ on linx64).
 #
-# The overlay comes from the reference fork (sysdeps/linx plus
-# sysdeps/unix/sysv/linux/linx) with the PTO ISA note bumped to 0.58.6 and
-# GCC-specific build flags.  This first closure builds a static libc
-# (--disable-shared): the backend has no PIC/GOT lowering yet.
+# On linx64, patches/targets/linx64/glibc/0001-linx-overlay.patch adds
+# sysdeps/linx and sysdeps/unix/sysv/linux/linx (with PTO ISA 0.58.6 note);
+# Chapter 5 builds a static libc (--disable-shared) for pass-1 bootstrap,
+# followed by the full shared + static-PIE glibc in chapter06-glibc-shared.sh.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -84,9 +84,8 @@ CC="$LFS_TGT-gcc" libc_cv_have_libgcc_s=no \
   "${glibc_extra[@]}"
 
 log "build glibc"
-# glibc's generated headers (libc-modules.h & co.) have ordering races in
-# parallel builds on new ports; the reference fork hit the same and retried
-# serially.  Build glibc single-threaded.
+# glibc's generated headers (libc-modules.h & co.) can exhibit dependency
+# ordering races under parallel make during initial bootstrap; build serially.
 # CXX= keeps support/Makefile on the C variant of links-dso-program: the
 # pass-1 compiler is C-only, and configure would otherwise pick the host g++.
 make -j1 CXX=

@@ -31,6 +31,5 @@ patches/common/<component>/<NNNN>-<slug>.patch
   `libshared-unused-symbols` 测试目标，避免宿主机 Meson < 1.4 将非默认的
   `test-*` / `fuzz-*` 可执行文件拉入 Ninja 默认构建图。
 
-linx64 的补丁位于 `patches/targets/linx64/<component>/`，其它目标在
-`patches/targets/<target>/<component>/`（统一目录治理，旧 `patches/<component>/`
-已删除）。
+`linx64` 的架构专属补丁位于 `patches/targets/linx64/<component>/`，其余目标位于
+`patches/targets/<target>/<component>/`（五指令集统一三层补丁布局）。

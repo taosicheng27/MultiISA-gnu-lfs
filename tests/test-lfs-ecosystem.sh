@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../scripts/00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-KERNEL="${KERNEL:-$LFS/boot/vmlinux-6.18.8-linx}"
+KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
 if [[ -z "${IMAGE:-}" ]]; then
   if [[ -f "$TARGET_IMAGES_ROOT/lfs-linx.img" ]]; then
     IMAGE="$TARGET_IMAGES_ROOT/lfs-linx.img"

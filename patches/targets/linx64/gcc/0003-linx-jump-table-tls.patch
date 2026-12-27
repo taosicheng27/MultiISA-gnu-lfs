@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] gcc/linx: implement PC-relative switch jump tables and local/initial-exec TLS
 
 Emit 64-bit PC-relative .text switch jump tables with C.BSTART.STD IND and SSR-0 TP local/initial-exec TLS.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/gcc/config/linx/linx-blockify.cc b/gcc/config/linx/linx-blockify.cc

@@ -13,7 +13,7 @@ source "$ROOT/scripts/00-env.sh"
 [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]] ||
   { echo "SKIP: linx64-specific capability probe (target=$TARGET_NAME)"; exit 0; }
 
-KERNEL="${KERNEL:-$LFS/boot/vmlinux-6.18.8-linx}"
+KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
 QEMU_BIN="${QEMU_SYSTEM_BIN:-$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64}"
 [[ -x "$QEMU_BIN" ]] || QEMU_BIN="$QEMU_SYSTEM"
 CFG="$LFS/boot/config-$TARGET_KERNEL_VERSION"

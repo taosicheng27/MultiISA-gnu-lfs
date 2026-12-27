@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] gdb/linx: implement block-structured ISA software single-stepping
 
 Add set_gdbarch_get_next_pcs and NT_LINX_BLOCKSTATE BPC synchronization for native and remote single-stepping.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/gdb/linx-tdep.c

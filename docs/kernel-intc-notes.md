@@ -4,14 +4,14 @@
 
 目标：让 Linux `6.18.8-linx` 内核走 `do_basic_setup()` 正常 `initcall` 驱动初始化路径，摆脱早期 bring-up 阶段 `CONFIG_LINX_INTC=y` 的手工初始化旁路，从而支撑 `systemd 261.2` 与完整 LFS 用户态运行。
 
-> 说明：本文归档 `CONFIG_LINX_INTC=n` 毕业过程中的编译/启动排障根因与补丁设计（对应 `patches/targets/linx64/kernel/0001..0005`）；当前统一多目标构建入口见 [`building.md`](building.md) 与 `scripts/lfs/stages/chapter10-kernel.sh`。
+> 说明：本文归档早期 `6.18.8-linx` bring-up 阶段 `CONFIG_LINX_INTC=n` 毕业过程中的编译/启动排障根因与补丁设计（该系列修复在 `V1.1.0` 中已完整整合进基于官方 `linux-7.1.8.tar.xz` 的 `patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`，当前工作树为 `src/targets/linx64/linux-7.1.8-linx`、内核映像为 `build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`）；统一多目标构建入口见 [`building.md`](building.md) 与 `scripts/lfs/stages/chapter10-kernel.sh`。
 
 ## 环境
 
-- 基线内核：`vendor/kernel/vmlinux`（原始基线内核）与 `src/targets/linx64/linux-6.18.8-linx`（可写工作树，@ `1055a74`，6.18.8）
+- 基线内核：`vendor/kernel/vmlinux`（轻量级基线内核）与 `src/targets/linx64/linux-7.1.8-linx`（`V1.1.0` 统一可写工作树；本技术笔记记录最初在早期 bring-up 基线上定位 `CONFIG_LINX_INTC=n` 问题的排障过程，所有修复现已整合入 `patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`）
 - 配置：复制 `config/kernel/config-linx-fixed`，把 `CONFIG_LINX_INTC=y` 改为
   `# CONFIG_LINX_INTC is not set`
-- 构建：`src/targets/linx64/linux-6.18.8-linx/tools/bringup/run_linux_vmlinux_build_clean.sh`，clang 23 + lld
+- 构建：`scripts/kernel-intc-off.sh`（使用 `vendor/llvm/bin/clang` 23 + `ld.lld` 直接调用内核 `make`）
 - 启动：`qemu-system-linx64 -machine virt -kernel vmlinux -initrd proof-initrd`
 - 成功判据：串口出现 `linx_pc_watch: pc=0x10000` 和 `pc=0x10002`
 
@@ -41,19 +41,17 @@ drivers/tty/serial/linx_virt_uart.c:170:14: error: redefinition of 'linx_vuart_p
 +#if defined(CONFIG_SERIAL_LINX_VIRT_UART)
 ```
 
-补丁：`patches/targets/linx64/kernel/0001-linx-vuart-intc-independent.patch`
+归入补丁：`patches/targets/linx64/kernel-7.1.8/0002-linx-drivers.patch`（`include/linux/linx_vuart.h`）
 
 说明：fallback 只在“不构建 UART 驱动”时需要；只要
 `CONFIG_SERIAL_LINX_VIRT_UART=y`，就应该使用真实声明，与 INTC 无关。
 
 ## 第 2 次：构建基础设施问题（provenance/git）
 
-第一次修复后，`tools/bringup/run_linux_vmlinux_build_clean.sh` 的 provenance
-helper 要求内核源码是 git 仓库（`git rev-parse HEAD`）；我们用 tar 复制的
-可写源码树没有 `.git`，因此构建在编译前就退出了：
+第一次修复后，上游早期 bring-up 辅助脚本要求内核源码树自身是带 `.git` 的仓库（`git rev-parse HEAD`）；本工程从官方源码归档解包的可写源码树不包含 `.git`，否则会报错：
 
 ```text
-error: git rev-parse HEAD failed for .../src/targets/linx64/linux-6.18.8-linx:
+error: git rev-parse HEAD failed for .../src/targets/linx64/linux-7.1.8-linx:
 fatal: not a git repository
 ```
 
@@ -102,7 +100,7 @@ fatal: not a git repository
   `select SERIAL_EARLYCON`**；`SERIAL_EARLYCON` 是隐藏符号，手写
   `.config` 会被 `syncconfig` 丢弃，因此 earlycon 代码根本没编译。
 
-修复：`patches/targets/linx64/kernel/0002-linx-vuart-select-earlycon.patch`
+修复（已合入 `patches/targets/linx64/kernel-7.1.8/0003-linx-kconfig-build.patch`）：
 
 ```diff
  config SERIAL_LINX_VIRT_UART_CONSOLE
@@ -142,7 +140,7 @@ Kernel panic - not syncing: No interrupt controller found.
 1. `init/main.c` 的 bring-up 旁路；
 2. Linx irqchip 驱动的构建开关。
 
-修复：`patches/targets/linx64/kernel/0003-linx-intc-driver-symbol.patch`
+修复（已合入 `patches/targets/linx64/kernel-7.1.8/0003-linx-kconfig-build.patch`）：
 
 - 新增隐藏符号 `CONFIG_LINX_INTC_DRIVER`（`default y`，`depends on RISCV`）；
 - `drivers/irqchip/Makefile` 改用 `CONFIG_LINX_INTC_DRIVER`；
@@ -269,7 +267,7 @@ Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000000b
 - 这也解释了第 8 次 blacklist 后 oops 后移：其它函数/全局存在同类
   ADDTPC/LO12 错配，跳过一个 initcall 仍会在别处触发坏 `%s` 指针。
 
-**修复**：`patches/targets/linx64/kernel/0004-linx-disable-machine-sink.patch`
+**修复**（已合入 `patches/targets/linx64/kernel-7.1.8/0001-linx-arch.patch` `arch/linx/Makefile`）：
 
 ```diff
 +ifeq ($(CONFIG_CC_IS_CLANG),y)
@@ -283,7 +281,7 @@ Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000000b
 本身不拆地址对，只在 clang 构建时禁用。）
 
 **验证**：
-- `llvm-objdump -d build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx`检查禁用后的
+- `llvm-objdump -d build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx` 检查禁用后的
   `sysctl_core_net_init`：`addtpc 2162, ->t; addi t#1, 1584, ->s0` 等地址对
   成对出现在同一块内，不再出现 `netns_core_table - 0x16` 的错配地址。
 - 用 proof initrd 启动（`LINX_DEBUG_PC_WATCH=0x10000,0x10002`）：
@@ -296,7 +294,7 @@ Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000000b
   - 本次启动仍可见非致命告警 `blk-mq: failed to allocate request map`（8 行），
     不影响到达用户态；后续镜像/块设备阶段再处理。
 
-**systemd 所需配置**：`patches/targets/linx64/kernel/0005-linx-lfs-defconfig.patch`
+**systemd 所需配置**（已合入 `patches/targets/linx64/kernel-7.1.8/0001-linx-arch.patch`）：
 新增 `arch/linx/configs/linx_lfs_defconfig`（由实验配置经
 `make savedefconfig` 生成，98 行），`make ... linx_lfs_defconfig` 解析后确认：
 `CONFIG_LINX_INTC=n`、`CONFIG_LINX_INTC_DRIVER=y`、`CONFIG_SERIAL_EARLYCON=y`；
@@ -307,15 +305,13 @@ Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000000b
 `NET_9P/NET_9P_VIRTIO`、`DEVTMPFS[_MOUNT]`、`TMPFS/9P_FS` 等均为 `=y`。
 
 **阶段脚本**：`scripts/lfs/stages/chapter10-kernel.sh`：
-应用 `patches/targets/linx64/kernel/*.patch`（幂等）→ `linx_lfs_defconfig` → 校验配置 →
-`KALLSYMS_EXTRA_PASS=128 make -j2 vmlinux`（`LLVM=$LLVM_BIN/`，`HOSTCC=cc`
+应用 `patches/targets/linx64/kernel-7.1.8/*.patch`（幂等）→ `linx_lfs_defconfig` → 校验配置 →
+`KALLSYMS_EXTRA_PASS=128 make -j"$JOBS" vmlinux`（`LLVM=$LLVM_BIN/`，`HOSTCC=cc`
 `HOSTCXX=c++`）→ QEMU system + proof initrd 启动烟测（60s，检查无 Oops/
 paging request/`sysctl table check failed`，且出现 pc_watch 0x10000/0x10002）
-→ 安装 `build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx`、`System.map-6.18.8-linx`、
-`config-6.18.8-linx`（并复制到 `out/kernel/`）→ stamp
-`build/targets/linx64/lfs-stamps/chapter10-kernel.done`。本次运行结果：`PASS`（日志
-`$LOGS_ROOT/lfs/chapter10-kernel.log`、启动日志
-`$LOGS_ROOT/lfs/chapter10-kernel-boot.log`；QEMU 60s timeout exit 124 为预期）。
+→ 安装 `build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`、`System.map-7.1.8-linx`、
+`config-7.1.8-linx`（并复制到 `out/targets/linx64/kernel/`）→ stamp
+`build/targets/linx64/lfs-stamps/chapter10-kernel.done`。
 
 **注意**：`make` 需传 `HOSTCC=cc HOSTCXX=c++`，否则 `LLVM=` 会让
 `scripts/basic/fixdep` 等 host 工具用目标 clang 编译，失败于 glibc 的
@@ -323,10 +319,8 @@ paging request/`sysctl table check failed`，且出现 pc_watch 0x10000/0x10002�
 
 ## 构建基础设施说明
 
-- 可写内核源码副本：`src/targets/linx64/linux-6.18.8-linx`（从 baseline 复制，排除
-  `build-linx-fixed`/`.git`）。
-- 补丁：`patches/targets/linx64/kernel/0001..0014-*.patch`（UART/earlycon/INTC_DRIVER/
-  MachineSink/linx_lfs_defconfig/sbitmap/slub/cmpxchg/L.BSTART64/pageattr/unix_accept/lockref/i32 返回符号扩展）。
+- 可写内核源码副本：`src/targets/linx64/linux-7.1.8-linx`（由官方 `vendor/lfs13.1sd/linux-7.1.8.tar.xz` 解包并应用补丁）。
+- 补丁：`patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`（`0001` `arch/linx` 架构层与 `MachineSink`/`linx_lfs_defconfig`/页表拆分；`0002` `timer`/`irqchip`/`virt_uart` 驱动；`0003` Kconfig `LINX_INTC_DRIVER`/`SERIAL_EARLYCON` 与 `LINX_SEXT_RETURN`；`0004` `sbitmap`/`lockref`/`blk-merge`/i32 返回符号扩展规避）。
 - 构建目录：`build/targets/linx64/lfs-build/kernel-lfs`（`O=`，由 `chapter10-kernel`
   阶段脚本使用）。
 - 配置来源：`arch/linx/configs/linx_lfs_defconfig`（`savedefconfig` 生成），
@@ -371,13 +365,10 @@ QEMU 把该异常记为 `bi=0`、`report_bpc=tpc=0x10ffa`（ICALL 头），并�
 （含 sbitmap/slub 修复）启动输出 `hello linx`，`LINX_EXIT_INIT code=0`，无
 `user fault`/SIGSEGV（随后因 init 退出按 `panic=-1` 正常 panic，属预期）。
 
-**内核侧同时固化**：
-- `patches/targets/linx64/kernel/0006-linx-sbitmap-negative-shift.patch`：`sbitmap_init_node`
-  把 Linx i32 零扩展 ABI 造成的 `shift=0xffffffff` 视为自动哨兵。
-- `patches/targets/linx64/kernel/0007-linx-slub-disable-lockless-fastpath.patch`：slub 快速路径
-  判断同时识别编译器目标宏 `__LINX__`（内核不定义 `CONFIG_LINX`）。
-- `chapter10-kernel.sh` 已按 `patches/targets/linx64/kernel/*.patch` 应用 0006/0007 并重跑，
-  刷新 `build/targets/linx64/lfs/boot/vmlinux-6.18.8-linx`。
+**内核侧同时固化**（均已收敛进 `patches/targets/linx64/kernel-7.1.8/0004-linx-core-workarounds.patch`）：
+- `lib/sbitmap.c`：`sbitmap_init_node` 把 Linx i32 零扩展 ABI 造成的 `shift=0xffffffff` 视为自动哨兵。
+- `mm/slub.c`：slub 快速路径判断同时识别编译器目标宏 `__LINX__`。
+- `chapter10-kernel.sh` 按 `patches/targets/linx64/kernel-7.1.8/*.patch` 应用补丁并生成 `build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`。
 
 ## 11. i32 负返回值零扩展缺陷与热路径规避
 
@@ -389,10 +380,10 @@ QEMU 把该异常记为 `bi=0`、`report_bpc=tpc=0x10ffa`（ICALL 头），并�
 `setc.lti/gei/eqi/nei` 比较负数（而不是 `c.sext.w`/`srliw`/`addw` 归一化后），
 会把错误值当作正数，导致错误分支丢失。
 
-**已修复热点（0012）**：`lockref_put_return()` 改 `long`、`fast_dput()` 的
-`ret` 改 `long`（见 `patches/targets/linx64/kernel/0012-linx-lockref-put-return-i64.patch`）。
+**已修复热点**：`lockref_put_return()` 改 `long`、`fast_dput()` 的
+`ret` 改 `long`（见 `patches/targets/linx64/kernel-7.1.8/0004-linx-core-workarounds.patch`）。
 
-**其余热路径规避（0013）**：`patches/targets/linx64/kernel/0013-linx-i32-return-signext-workaround.patch`
+**其余热路径规避**：`patches/targets/linx64/kernel-7.1.8/0003-linx-kconfig-build.patch` 与 `0004-linx-core-workarounds.patch`
 在 `include/linux/compiler_types.h` 增加 `LINX_SEXT_RETURN(v)`（`__LINX__ &&
 __clang__` 下为 `int __linx_ret=(v); asm volatile("addw %0, zero, -> %0" : "+r"(__linx_ret)); __linx_ret;`，
 其它编译器为空操作），并应用到：

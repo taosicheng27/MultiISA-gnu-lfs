@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] hw/linx/virt: add built-in MBR partition-1 ELF kernel disk boot ROM
 
 Support standalone L4 disk boot without -kernel by loading raw ELF kernel from vd0 MBR partition 1.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/hw/linx/virt.c

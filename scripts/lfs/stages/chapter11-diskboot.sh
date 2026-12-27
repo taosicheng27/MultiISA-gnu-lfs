@@ -38,7 +38,7 @@ fi
   die "chapter11-diskboot is the linx64 L4 path (target=$TARGET_NAME)"
 require_file "$LFS_STAMPS/chapter10-kernel.done"
 require_file "$LFS_STAMPS/chapter10-image.done"
-require_file "$LFS/boot/vmlinux-6.18.8-linx"
+require_file "$LFS/$TARGET_KERNEL_BOOT_IMAGE"
 require_file "$LFS_BUILD/chapter10-image/lfs-linx.img"
 if [[ -z "${QEMU_SYSTEM_BIN:-}" ]]; then
   if [[ -x "$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64" ]]; then
@@ -87,8 +87,8 @@ grep -q 'missing -kernel.*no boot disk' "$FW_LOG" ||
 log "firmware probe: no Linx UEFI/BIOS/GRUB; using virt disk boot ROM"
 
 # --- 1. prepare stripped kernel ELF and rootfs copy with /dev/vda2 fstab ----
-KERNEL="$DISK_DIR/vmlinux-6.18.8-linx"
-cp "$LFS/boot/vmlinux-6.18.8-linx" "$KERNEL"
+KERNEL="$DISK_DIR/vmlinux-$TARGET_KERNEL_VERSION"
+cp "$LFS/$TARGET_KERNEL_BOOT_IMAGE" "$KERNEL"
 "$LFS_TOOLS/bin/$LFS_TGT-strip" --strip-debug "$KERNEL"
 [[ "$(stat -c '%s' "$KERNEL")" -le $((BOOT_PART_MB * 1024 * 1024)) ]] ||
   die "kernel ELF ($(stat -c '%s' "$KERNEL") bytes) exceeds ${BOOT_PART_MB}M boot partition"

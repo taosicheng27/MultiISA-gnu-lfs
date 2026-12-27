@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 构建、运行与复现指南：五指令集 GNU 工具链与 LFS 13.1-systemd（V1.0.0）
+# 构建、运行与复现指南：五指令集 GNU 工具链与 LFS 13.1-systemd（V1.1.0）
 
-- **工程版本**：[`V1.0.0`](../VERSION)
+- **工程版本**：[`V1.1.0`](../VERSION)
 - **支持目标架构**：`linx64`（默认）、`x86_64`、`aarch64`、`riscv64`、`loongarch64`
 - **开源许可证**：[`BSD-3-Clause`](../LICENSE)（第三方上游组件许可证与归属声明见 [`../NOTICE`](../NOTICE) 与 [`../LICENSES/`](../LICENSES/)）
 - **配套参考**：[双模式基础依赖引导](bootstrap-dependencies.md)、[重新编译与全量测试调用树](rebuild-test-process.md)、[发布包制作与还原](release.md)
@@ -52,7 +52,7 @@ sudo apt-get install -y libgtk-3-dev libpixman-1-dev shellcheck
 | GNU GCC（C / C++） | 16.2.0 | `patches/common/gcc/` + `patches/targets/linx64/gcc/` | `make gcc-test`（31 项）、`make tls-test`（11 项）、`make cxx-eh-test`（3 项） |
 | GNU C Library（glibc） | 2.44 | `patches/common/glibc/` + `patches/targets/linx64/glibc/` | `make dynamic-test`（3 项）、`make static-pie-test`（5 项）、`make pto-note-test`（26 项） |
 | GNU GDB 调试栈 | 18.1 | `patches/targets/linx64/gdb/` + `patches/targets/linx64/qemu/0006..0008` | `make gdb-test`（10 项）、`make qemu-gdbstub-test`（3 项）、`make gdbserver-test TARGET=<t>`（13 项） |
-| Linux 内核 | `linx64`：6.18.8-linx；主流四架构：7.1.8 | `patches/targets/linx64/kernel/0000..0019` | `make kernel-selftests-test`（4 项）、`make attempt-merge-test`（4 项）、`make stability-test`（3 项） |
+| Linux 内核 | 五架构统一 `7.1.8`（`linx64`：`7.1.8-linx`） | `patches/targets/linx64/kernel-7.1.8/0001..0004` | `make kernel-selftests-test`（4 项）、`make attempt-merge-test`（4 项）、`make stability-test`（3 项） |
 | LFS 13.1-systemd & GRUB | systemd 261.2 / GRUB 2.14 / 61 个官方纯源码包 | `patches/targets/linx64/{libcap,systemd,qemu/0009}` | `make systemd-boot-test TARGET=<t>`（20 项）、`make lfs-ecosystem-test TARGET=<t>`（26 项）、`make matrix` |
 
 ---
@@ -67,7 +67,7 @@ cd "$WORKSPACE"
 # 先运行无需网络的离线静态合规与五目标隔离门禁
 make static-check
 
-# 入口 A（100% 纯源码构建）：拉取 9 个锁定 Commit 仓库与 61 个官方纯源码包，全量编译 LLVM/QEMU/固件/基线
+# 入口 A（100% 纯源码构建）：拉取 8 个锁定 Commit 仓库与 61 个官方纯源码包，全量编译 LLVM/QEMU/固件/基线
 ./bootstrap.sh --from-source
 
 # 入口 B（预构建依赖快速初始化）：从 GitHub Release 下载并核验 5 个模块化路径中性依赖包
@@ -158,7 +158,7 @@ source config/versions.env
 cd "$WORKSPACE"
 make matrix              # 生成并核验 5 目标 × L0–L4 符合性矩阵（docs/conformance-matrix.md）
 make verify-evidence     # 核验五目标 L4 镜像哈希、软链、31 印章与启动日志证据链
-make release-deps        # 打包 5 个模块化引导依赖归档包
-make release             # 打包 95 MiB 分卷 repro 复现包与各目标 L4 镜像包
+make release-deps        # 打包 5 个模块化引导依赖归档包（GitHub Release 唯一线上发布资产）
+make release             # （可选，仅供本地离线归档/跨机搬运）打包 95 MiB 分卷 repro 与各目标 L4 镜像包
 make release-verify      # 校验 SHA256SUMS 与归档路径中性
 ```

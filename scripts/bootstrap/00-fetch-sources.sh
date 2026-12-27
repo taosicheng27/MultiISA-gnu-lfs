@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从官方公开仓库检出并校验锁定 40 位 Commit 的上游源码（LLVM / Linux / musl / QEMU /
-#          SeaBIOS / OpenSBI / EDK2），按 config/external-sources.tsv 下载校验全部 61 个官方纯源码包，
-#          并准备可写源码树 src/targets/linx64/{linux-6.18.8-linx,qemu-linx} 与 src/firmware/{seabios,opensbi,edk2}。
+# 引导构建步骤：从 8 个官方公开仓库检出并校验锁定 40 位 Commit 的上游源码（LLVM / musl / QEMU /
+#          SeaBIOS / OpenSBI / EDK2 及其子项目），按 config/external-sources.tsv 下载校验全部 61 个
+#          官方纯源码包（含五架构统一 linux-7.1.8.tar.xz），叠加 kernel-7.1.8 补丁准备可写源码树
+#          src/targets/linx64/{linux-7.1.8-linx,qemu-linx} 与 src/firmware/{seabios,opensbi,edk2}。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -111,9 +112,36 @@ fetch_pinned_repo() {
   log "verified $comp_id @ $actual"
 }
 
-for cid in llvm-project linux musl qemu seabios opensbi edk2; do
+for cid in llvm-project musl qemu seabios opensbi edk2; do
   fetch_pinned_repo "$cid"
 done
+
+log "== [00] Preparing unified Linux 7.1.8 + LinxISA kernel-7.1.8 bootstrap tree =="
+LINUX_TARBALL="$LFS_PACKAGES/linux-7.1.8.tar.xz"
+require_file "$LINUX_TARBALL"
+LINUX_BOOT_TREE="$BOOT_REPO/kernel/linux"
+if (( FORCE )) || [[ ! -f "$LINUX_BOOT_TREE/.linx-kernel-patchset-7.1.8-linx.applied" ]]; then
+  rm -rf "$LINUX_BOOT_TREE" "$BOOT_REPO/kernel/linux-7.1.8"
+  mkdir -p "$BOOT_REPO/kernel"
+  tar -xf "$LINUX_TARBALL" -C "$BOOT_REPO/kernel"
+  [[ -d "$BOOT_REPO/kernel/linux-7.1.8" ]] || die "unexpected tarball layout: $LINUX_TARBALL"
+  mv "$BOOT_REPO/kernel/linux-7.1.8" "$LINUX_BOOT_TREE"
+  kernel_patches=()
+  for kp in "$ROOT"/patches/targets/linx64/kernel-7.1.8/*.patch; do
+    [[ -f "$kp" ]] && kernel_patches+=("$kp")
+  done
+  (( ${#kernel_patches[@]} > 0 )) || die "missing patches under patches/targets/linx64/kernel-7.1.8"
+  apply_patch_series "linux-7.1.8-linx" "$LINUX_BOOT_TREE" "${kernel_patches[@]}"
+  if [[ -d "$LINUX_BOOT_TREE/arch/linx" ]]; then
+    find "$LINUX_BOOT_TREE/arch/linx" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  if [[ -d "$LINUX_BOOT_TREE/tools/linxisa" ]]; then
+    find "$LINUX_BOOT_TREE/tools/linxisa" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  touch "$LINUX_BOOT_TREE/.linx-kernel-patchset-7.1.8-linx.applied"
+else
+  log "reusing patched Linux 7.1.8-linx bootstrap tree: $LINUX_BOOT_TREE"
+fi
 
 purge_qemu_foreign_blobs "$BOOT_REPO/emulator/qemu"
 
@@ -142,7 +170,7 @@ mkdir -p "$(dirname "$KERNEL_SRC")" "$FIRMWARE_SRC_ROOT"
 rm -rf "$KERNEL_SRC"
 mkdir -p "$KERNEL_SRC"
 tar -C "$BOOT_REPO/kernel/linux" --exclude='.git' -cf - . | tar -C "$KERNEL_SRC" -xf -
-log "staged clean Linx kernel source tree: $KERNEL_SRC"
+log "staged clean Linx 7.1.8-linx kernel source tree: $KERNEL_SRC"
 
 QEMU_DST="$GNU_LFS/src/targets/linx64/qemu-linx"
 rm -rf "$QEMU_DST"

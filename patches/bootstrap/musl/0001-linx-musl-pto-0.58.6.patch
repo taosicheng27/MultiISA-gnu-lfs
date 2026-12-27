@@ -4,7 +4,7 @@ Subject: [PATCH] linx: align musl dynamic loader and tools with PTO ISA 0.58.6
 
 Baseline prerequisite patch aligning musl PTO ISA note checks with release 0.58.6.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 diff --git a/ldso/dynlink.c b/ldso/dynlink.c

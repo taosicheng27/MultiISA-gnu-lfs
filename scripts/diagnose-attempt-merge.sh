@@ -21,7 +21,7 @@ source "$ROOT/scripts/00-env.sh"
 REQUIRE_FIXED=0
 [[ "${1:-}" == "--require-fixed" ]] && REQUIRE_FIXED=1
 
-KERNEL="${KERNEL:-$LFS/boot/vmlinux-6.18.8-linx}"
+KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
 if [[ -z "${OBJDUMP:-}" ]]; then
   if [[ -x "$TARGET_OUT_ROOT/binutils/bin/$LFS_TGT-objdump" ]]; then
     OBJDUMP="$TARGET_OUT_ROOT/binutils/bin/$LFS_TGT-objdump"
@@ -54,7 +54,7 @@ has_lbui_a0=0
 grep -Eq 'ldi[[:space:]]+\[s0, 96\],.*->a0' "$WORK/fn-only.dis" && has_load_a0=1
 grep -Eq 'lbui[[:space:]]+\[a0, 24\]' "$WORK/fn-only.dis" && has_lbui_a0=1
 patch_present=0
-if [[ -f "$GNU_LFS_ROOT/patches/targets/linx64/kernel/0019-linx-attempt-merge-discard-mergable-cache.patch" ]]; then
+if [[ -f "${TARGET_KERNEL_PATCH_DIR:-$GNU_LFS_ROOT/patches/targets/linx64/kernel-7.1.8}/0004-linx-core-workarounds.patch" ]]; then
   patch_present=1
 fi
 

@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# LinxISA 64-bit ELF psABI 工程规范（V1.0.0）
+# LinxISA 64-bit ELF psABI 工程规范（V1.1.0）
 
-- 状态：**工程规范**，用于 GCC / Binutils / glibc / GDB 四方对齐。当前实现（`V1.0.0`）已通过 GCC/Binutils/glibc/GDB/LFS 全链路回归。
-- 基线：LinxISA v0.58.6；LLVM fork `3d79447`；Linux `arch/linx` `1055a74`；musl `arch/linx64`；glibc Linx fork `34132ac`。
+- 状态：**工程规范**，用于 GCC / Binutils / glibc / GDB 四方对齐。当前实现（`V1.1.0`）已通过 GCC/Binutils/glibc/GDB/LFS 全链路回归。
+- 基线：LinxISA v0.58.6；LLVM fork `3d79447`；Linux `7.1.8-linx`（`arch/linx`）；musl `arch/linx64`；glibc Linx fork `34132ac`。
 - 原则：**以 LLVM 后端代码、Linux UAPI 与仓内回归测试为准**，本规范与工具链实现严格保持同步。
 - 参考：
   - `config/isa/linxisa-v0.58.json`（部署副本 `vendor/isa/linxisa-v0.58.json`）
-  - 上游锁定参考源码（见 `config/upstream-repos.tsv`）：`LinxISA/llvm-project`（`3d79447`：`llvm/lib/Target/LinxISA/`、`lld/ELF/Arch/LinxISA.cpp`）、`LinxISA/linux`（`1055a74`：`arch/linx/include/uapi/asm/`、`fs/binfmt_elf.c`）、`LinxISA/musl`（`d99ce8f`：`arch/linx64/`）
-  - 本工作区构建工作树：`src/targets/linx64/linux-6.18.8-linx/arch/linx/`、`patches/targets/linx64/glibc/`
+  - 上游锁定参考源码（见 `config/upstream-repos.tsv` 与 `config/external-sources.tsv`）：`LinxISA/llvm-project`（`3d79447`：`llvm/lib/Target/LinxISA/`、`lld/ELF/Arch/LinxISA.cpp`）、官方 `linux-7.1.8.tar.xz` + `patches/targets/linx64/kernel-7.1.8/`（`arch/linx/include/uapi/asm/`、`fs/binfmt_elf.c`）、`LinxISA/musl`（`d99ce8f`：`arch/linx64/`）
+  - 本工作区构建工作树：`src/targets/linx64/linux-7.1.8-linx/arch/linx/`、`patches/targets/linx64/glibc/`
 
 ---
 
@@ -388,7 +388,7 @@ GCC/binutils/glibc 必须共同通过：
 
 ## 12. 当前 ABI 闭环范围与后续扩展边界
 
-- **已闭环契约（`V1.0.0`）**：
+- **已闭环契约（`V1.1.0`）**：
   - 结构体/联合体统一 `byval`/`sret` 传递，`varargs` 全栈槽布局与 Clang 双向混链兼容；
   - `e_flags = 0`、动态加载器 `/lib/ld-linux-linx64.so.1`、184 字节规范 `.note.pto.isa`；
   - `SSR 0` 线程指针（`TLS_DTV_AT_TP`）与 `local-exec`/`initial-exec` 多线程 TLS；
@@ -415,9 +415,9 @@ ELF relocs:    llvm/include/llvm/BinaryFormat/ELFRelocs/LinxISA.def
 musl:          arch/linx64/
 
 本仓库补丁与可写工作树:
-Kernel note:   src/targets/linx64/linux-6.18.8-linx/fs/binfmt_elf.c
-Kernel syscall:src/targets/linx64/linux-6.18.8-linx/arch/linx/include/asm/syscall.h
-Kernel entry:  src/targets/linx64/linux-6.18.8-linx/arch/linx/kernel/entry.S
+Kernel note:   src/targets/linx64/linux-7.1.8-linx/fs/binfmt_elf.c
+Kernel syscall:src/targets/linx64/linux-7.1.8-linx/arch/linx/include/asm/syscall.h
+Kernel entry:  src/targets/linx64/linux-7.1.8-linx/arch/linx/kernel/entry.S
 GCC backend:   patches/targets/linx64/gcc/0001..0003-*.patch
 glibc port:    patches/targets/linx64/glibc/0001..0004-*.patch
 GDB port:      patches/targets/linx64/gdb/0001..0005-*.patch

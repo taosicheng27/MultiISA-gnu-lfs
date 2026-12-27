@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 五指令集目录治理与隔离规范（V1.0.0）
+# 五指令集目录治理与隔离规范（V1.1.0）
 
-- **适用版本**：[`V1.0.0`](../VERSION)
+- **适用版本**：[`V1.1.0`](../VERSION)
 - **校验入口**：[`scripts/check-targets.sh`](../scripts/check-targets.sh)（`make targets-check` / `make static-check`）
 - **配套参考**：[工作区目录布局与清理治理](workspace-layout.md)、[符合性矩阵](conformance-matrix.md)
 

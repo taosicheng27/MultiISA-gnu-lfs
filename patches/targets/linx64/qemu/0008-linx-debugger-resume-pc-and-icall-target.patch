@@ -1,10 +1,10 @@
-From: taosicheng <taosicheng2001@gmail.com>
+From: Tao Sicheng <taosicheng2001@gmail.com>
 Date: Fri, 25 Dec 2026 00:00:00 +0800
 Subject: [PATCH] target/linx: preserve resume PC and ICALL target across gdbstub traps
 
 Use EBARG_TPC for user-mode breakpoint resume and restore saved SETC.TGT across ICALL header traps.
 
-Signed-off-by: taosicheng <taosicheng2001@gmail.com>
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
 
 ---
 --- a/target/linx/helper.c

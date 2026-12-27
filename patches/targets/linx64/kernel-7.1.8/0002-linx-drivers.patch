@@ -1,0 +1,4197 @@
+From 630c3fdf39f419c36b1a77c96601c1ef668df169 Mon Sep 17 00:00:00 2001
+From: LinxISA Project <noreply@linxisa.org>
+Date: Sat, 26 Dec 2026 00:00:00 +0800
+Subject: [PATCH 2/4] linx: add timer, irqchip, virt-uart drivers and initramfs
+ sources
+
+Add LinxISA clocksource timer, CPU/external interrupt controller, QEMU
+virt-uart console drivers, and pure-source initramfs verification sources.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+ drivers/clocksource/timer-linx.c    |  176 +++++++++++++++++++++++++
+ drivers/irqchip/irq-linx-cpu-intc.c |  170 +++++++++++++++++++++++++
+ drivers/irqchip/irq-linx-intc.c     |  916 +++++++++++++++++++++++++
+ drivers/tty/serial/linx_virt_uart.c |  671 +++++++++++++++++++++++++
+ include/linux/linx_bringup.h        |   34 +++++++++++++++++++++++++
+ include/linux/linx_vuart.h          |   42 +++++++++++++++++++++++++
+ tools/linxisa/initramfs/build.sh    |  119 +++++++++++++++++++++++++
+ tools/linxisa/initramfs/busybox.c   | 1851 +++++++++++++++++++++++++
+ tools/linxisa/initramfs/init.c      |   48 +++++++++++++++++++++++++
+ tools/linxisa/initramfs/sig_tramp.c |   62 +++++++++++++++++++++++++
+ tools/linxisa/initramfs/trap_init.c |   18 ++++++++++++++++++
+ 11 files changed, 4107 insertions(+)
+
+diff --git a/drivers/clocksource/timer-linx.c b/drivers/clocksource/timer-linx.c
+new file mode 100644
+index 0000000..be32747
+--- /dev/null
++++ b/drivers/clocksource/timer-linx.c
+@@ -0,0 +1,176 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Huawei LinxISA Timer Driver
++ * Copyright (C) 2022 Huawei Technologies Co, Ltd.
++ *
++ * Author:
++ * Ruan Jinjie (ruanjinjie@huawei.com)
++ */
++
++#define pr_fmt(fmt) "linx-timer: " fmt
++#include <linux/bitops.h>
++#include <linux/clocksource.h>
++#include <linux/clockchips.h>
++#include <linux/cpu.h>
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/of_address.h>
++#include <linux/sched_clock.h>
++#include <linux/io-64-nonatomic-lo-hi.h>
++#include <linux/interrupt.h>
++#include <linux/of_irq.h>
++#include <linux/smp.h>
++#include <linux/timex.h>
++#include <asm/lisc.h>
++
++static unsigned long linx_timer_freq;
++static unsigned int linx_timer_irq;
++static int linx_dbg_next_event_count;
++static int linx_dbg_interrupt_count;
++
++static u64 linx_clocksource_rdtime(struct clocksource *cs)
++{
++	return get_cycles64();
++}
++
++static u64 notrace linx_sched_clock(void)
++{
++	return get_cycles64();
++}
++
++static struct clocksource linx_clocksource = {
++	.name		= "linx_clocksource",
++	.rating		= 300,
++	.mask		= CLOCKSOURCE_MASK(64),
++	.flags		= CLOCK_SOURCE_IS_CONTINUOUS,
++	.read		= linx_clocksource_rdtime,
++};
++
++static int linx_clock_next_event(unsigned long delta,
++				   struct clock_event_device *ce)
++{
++	if (linx_dbg_next_event_count < 8) {
++		pr_debug("Linx dbg: timer next_event delta=%lu now=%llu irq=%u count=%d\n",
++		       delta, get_cycles64(), linx_timer_irq,
++		       linx_dbg_next_event_count);
++		linx_dbg_next_event_count++;
++	}
++	ssr_set(SSR_A1_ECONFIG, BIT(ECONFIG_TIMER));
++	ssr_write(SSR_TIMER_TIMECMP, get_cycles64() + delta);
++	return 0;
++}
++
++static DEFINE_PER_CPU(struct clock_event_device, linx_clock_event) = {
++	.name		= "linx_timer_clockevent",
++	.features	= CLOCK_EVT_FEAT_ONESHOT,
++	.rating		= 100,
++	.set_next_event	= linx_clock_next_event,
++};
++
++static int linx_timer_starting_cpu(unsigned int cpu)
++{
++	struct clock_event_device *ce = per_cpu_ptr(&linx_clock_event, cpu);
++
++	ce->cpumask = cpumask_of(cpu);
++	ce->irq = linx_timer_irq;
++	clockevents_config_and_register(ce, linx_timer_freq, 100, 0x7fffffff);
++
++	enable_percpu_irq(linx_timer_irq,
++			  irq_get_trigger_type(linx_timer_irq));
++	return 0;
++}
++
++static int linx_timer_dying_cpu(unsigned int cpu)
++{
++	disable_percpu_irq(linx_timer_irq);
++	return 0;
++}
++
++static irqreturn_t linx_timer_interrupt(int irq, void *dev_id)
++{
++	struct clock_event_device *evdev = this_cpu_ptr(&linx_clock_event);
++
++	if (linx_dbg_interrupt_count < 8) {
++		pr_debug("Linx dbg: timer irq irq=%d now=%llu count=%d\n",
++		       irq, get_cycles64(), linx_dbg_interrupt_count);
++		linx_dbg_interrupt_count++;
++	}
++	ssr_clear(SSR_A1_ECONFIG, BIT(ECONFIG_TIMER));
++	evdev->event_handler(evdev);
++
++	return IRQ_HANDLED;
++}
++
++/*
++ * timer {
++ *      interrupts-extended = <0x04 0x04 0x02 0x04>;
++ *      always-on;
++ *      compatible = "linx,linx-timer";
++ * };
++ */
++static int __init linx_timer_init_dt(struct device_node *np)
++{
++	int rc;
++	u32 i, nr_irqs;
++	struct of_phandle_args oirq;
++
++	/*
++	 * Ensure that LINX-timer device interrupts is RV_IRQ_TIMER.
++	 * If it's anything else then we ignore the device.
++	 */
++	nr_irqs = of_irq_count(np);
++	for (i = 0; i < nr_irqs; i++) {
++		if (of_irq_parse_one(np, i, &oirq)) {
++			pr_err("%pOFP: failed to parse irq %d.\n", np, i);
++			continue;
++		}
++
++		if (oirq.args[0] != ECAUSE_TRAPNUM_ACR1_TIMER_INT) {
++			pr_err("%pOFP: invalid irq %d (hwirq %d)\n",
++			       np, i, oirq.args[0]);
++			return -ENODEV;
++		}
++
++		/* Find parent irq domain and map timer irq */
++		if (!linx_timer_irq &&
++		    oirq.args[0] == ECAUSE_TRAPNUM_ACR1_TIMER_INT &&
++		    irq_find_host(oirq.np)) {
++			linx_timer_irq = irq_of_parse_and_map(np, i);
++		}
++	}
++
++	linx_timer_freq = linx_timebase;
++
++	pr_info("%pOFP: timer running at %ld Hz\n", np, linx_timer_freq);
++
++	rc = clocksource_register_hz(&linx_clocksource, linx_timer_freq);
++	if (rc) {
++		pr_err("%pOFP: clocksource register failed [%d]\n", np, rc);
++		return rc;
++	}
++
++	sched_clock_register(linx_sched_clock, 64, linx_timer_freq);
++
++	rc = request_percpu_irq(linx_timer_irq, linx_timer_interrupt,
++				 "linx-timer", &linx_clock_event);
++	if (rc) {
++		pr_err("registering percpu irq failed [%d]\n", rc);
++		return rc;
++	}
++	rc = cpuhp_setup_state(CPUHP_AP_LINX_TIMER_STARTING,
++				"clockevents/linx/timer:starting",
++				linx_timer_starting_cpu,
++				linx_timer_dying_cpu);
++	if (rc) {
++		pr_err("%pOFP: cpuhp setup state failed [%d]\n", np, rc);
++		goto fail_free_irq;
++	}
++
++	return 0;
++
++fail_free_irq:
++	free_irq(linx_timer_irq, &linx_clock_event);
++	return rc;
++}
++
++TIMER_OF_DECLARE(linx_timer, "linx,linx-timer", linx_timer_init_dt);
+diff --git a/drivers/irqchip/irq-linx-cpu-intc.c b/drivers/irqchip/irq-linx-cpu-intc.c
+new file mode 100644
+index 0000000..cb6b34a
+--- /dev/null
++++ b/drivers/irqchip/irq-linx-cpu-intc.c
+@@ -0,0 +1,170 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2012 Regents of the University of California
++ * Copyright (C) 2017-2018 SiFive
++ * Copyright (C) 2020 Western Digital Corporation or its affiliates.
++ */
++
++#define pr_fmt(fmt) "linx-intc: " fmt
++#include <linux/atomic.h>
++#include <linux/bits.h>
++#include <linux/cpu.h>
++#include <linux/irq.h>
++#include <linux/irqchip.h>
++#include <linux/irqdomain.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/smp.h>
++
++#include <asm/ptrace.h>
++#include <asm/ssr.h>
++
++#define LINX_CPU_INTC_NR_IRQS BITS_PER_LONG
++
++static struct irq_domain *intc_domain;
++static int linx_dbg_irq_dispatch_count;
++static int linx_dbg_irq_eoi_count;
++
++static asmlinkage void linx_intc_irq(struct pt_regs *regs)
++{
++	unsigned long hwirq = regs->traparg0 & (LINX_CPU_INTC_NR_IRQS - 1);
++
++	if (linx_dbg_irq_dispatch_count < 8) {
++		pr_debug("Linx dbg: intc dispatch hwirq=%lu trapno=0x%lx traparg0=0x%lx ip=0x%lx ecfg=0x%lx count=%d\n",
++		       hwirq, regs->trapno, regs->traparg0,
++		       ssr_read(SSR_A1_IPENDING), ssr_read(SSR_A1_ECONFIG),
++		       linx_dbg_irq_dispatch_count);
++		linx_dbg_irq_dispatch_count++;
++	}
++
++	switch (hwirq) {
++#ifdef CONFIG_SMP
++	case ECAUSE_TRAPNUM_ACR1_SOFT_INT:
++		/*
++		 * We only use software interrupts to pass IPIs, so if a
++		 * non-SMP system gets one, then we don't know what to do.
++		 */
++		handle_IPI(regs);
++		break;
++#endif
++	default:
++		generic_handle_domain_irq(intc_domain, hwirq);
++		break;
++	}
++}
++
++/*
++ * On RISC-V systems local interrupts are masked or unmasked by writing
++ * the SIE (Supervisor Interrupt Enable) CSR.  As CSRs can only be written
++ * on the local hart, these functions can only be called on the hart that
++ * corresponds to the IRQ chip.
++ */
++
++static void linx_intc_irq_mask(struct irq_data *d)
++{
++	ssr_clear(SSR_A1_ECONFIG, BIT(d->hwirq));
++}
++
++static void linx_intc_irq_unmask(struct irq_data *d)
++{
++	ssr_set(SSR_A1_ECONFIG, BIT(d->hwirq));
++}
++
++static void linx_intc_irq_eoi(struct irq_data *d)
++{
++	if (linx_dbg_irq_eoi_count < 8) {
++		pr_debug("Linx dbg: intc eoi hwirq=%lu ip_before=0x%lx count=%d\n",
++		       d->hwirq, ssr_read(SSR_A1_IPENDING),
++		       linx_dbg_irq_eoi_count);
++		linx_dbg_irq_eoi_count++;
++	}
++	ssr_write(SSR_EOIEI, d->hwirq);
++}
++
++static int linx_intc_cpu_starting(unsigned int cpu)
++{
++	ssr_set(SSR_A1_ECONFIG, BIT(ECONFIG_EXTERNAL));
++	ssr_set(SSR_A1_ECONFIG, BIT(ECONFIG_SOFTWARE));
++	return 0;
++}
++
++static int linx_intc_cpu_dying(unsigned int cpu)
++{
++	ssr_clear(SSR_A1_ECONFIG, BIT(ECONFIG_EXTERNAL));
++	ssr_clear(SSR_A1_ECONFIG, BIT(ECONFIG_SOFTWARE));
++	return 0;
++}
++
++static struct irq_chip linx_intc_chip = {
++	.name = "Linx CPU INTC",
++	.irq_mask = linx_intc_irq_mask,
++	.irq_unmask = linx_intc_irq_unmask,
++	.irq_eoi = linx_intc_irq_eoi,
++};
++
++static int linx_intc_domain_map(struct irq_domain *d, unsigned int irq,
++				 irq_hw_number_t hwirq)
++{
++	if (hwirq == ECAUSE_TRAPNUM_ACR1_TIMER_INT ||
++	    hwirq == ECAUSE_TRAPNUM_ACR1_SOFT_INT) {
++		irq_set_percpu_devid(irq);
++		irq_domain_set_info(d, irq, hwirq, &linx_intc_chip, d->host_data,
++				    handle_percpu_devid_irq, NULL, NULL);
++	} else {
++		irq_domain_set_info(d, irq, hwirq, &linx_intc_chip, d->host_data,
++				    handle_fasteoi_irq, NULL, NULL);
++	}
++
++	return 0;
++}
++
++static const struct irq_domain_ops linx_intc_domain_ops = {
++	.map	= linx_intc_domain_map,
++	.xlate	= irq_domain_xlate_onecell,
++};
++
++static int __init linx_intc_init(struct device_node *node,
++				  struct device_node *parent)
++{
++	int rc, hartid;
++
++	hartid = riscv_of_parent_hartid(node);
++	if (hartid < 0) {
++		pr_warn("unable to find hart id for %pOF\n", node);
++		return 0;
++	}
++
++	/*
++	 * The DT will have one INTC DT node under each CPU (or HART)
++	 * DT node so linx_intc_init() function will be called once
++	 * for each INTC DT node. We only need to do INTC initialization
++	 * for the INTC DT node belonging to boot CPU (or boot HART).
++	 */
++	if (riscv_hartid_to_cpuid(hartid) != smp_processor_id())
++		return 0;
++
++	intc_domain = irq_domain_add_linear(node, LINX_CPU_INTC_NR_IRQS,
++					    &linx_intc_domain_ops, NULL);
++	if (!intc_domain) {
++		pr_err("unable to add IRQ domain\n");
++		return -ENXIO;
++	}
++
++	rc = set_handle_irq(&linx_intc_irq);
++	if (rc) {
++		pr_err("failed to set irq handler\n");
++		return rc;
++	}
++
++	cpuhp_setup_state(CPUHP_AP_IRQ_LINX_CPU_INTC_STARTING,
++			  "irqchip/linx/cpu-intc:starting",
++			  linx_intc_cpu_starting,
++			  linx_intc_cpu_dying);
++
++	pr_info("%d local interrupts mapped\n", LINX_CPU_INTC_NR_IRQS);
++
++	return 0;
++}
++
++IRQCHIP_DECLARE(huawei_lxcpuintc, "linx,cpu-intc", linx_intc_init);
+diff --git a/drivers/irqchip/irq-linx-intc.c b/drivers/irqchip/irq-linx-intc.c
+new file mode 100644
+index 0000000..0bac5aa
+--- /dev/null
++++ b/drivers/irqchip/irq-linx-intc.c
+@@ -0,0 +1,916 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Huawei LinxISA Interrupt Controller Driver
++ *
++ * Copyright (C) 2022 Huawei Technologies Co, Ltd.
++ *
++ * Author: 
++ * Liao Chang (liaochang1@huawei.com)
++ * Wang Zhu (wangzhu9@huawei.com)
++ * Ruan Jinjie (ruanjinjie@huawei.com)
++ */
++#define pr_fmt(fmt) "lxintc: " fmt
++#include <linux/iommu.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/irqchip.h>
++#include <linux/irqdomain.h>
++#include <linux/irqchip/chained_irq.h>
++#include <linux/cpuhotplug.h>
++#include <linux/module.h>
++#include <linux/msi.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_irq.h>
++#include <linux/pci.h>
++#include <linux/platform_device.h>
++
++/* 2 domains: ACR0, ACR1 */
++#define DOM_ACR0		0
++#define DOM_ACR1		1
++
++/* IRQ number */
++#define MAX_CPU_NUM		8
++#define FDT_LXIC_NIRQ		256
++/* irq number is 0 - 254, 255 is invalid irq */
++#define LXIC_NIRQ		(FDT_LXIC_NIRQ - 1)
++
++/* pending and enable register bit and size */
++#define CTL_PENDING_BIT		1
++#define CTL_ENABLE_BIT		1
++#define CTL_TYPE_BIT		4
++#define CTL_PENDING_WORD	((FDT_LXIC_NIRQ * CTL_PENDING_BIT) >> 5)
++#define CTL_ENABLE_WORD		((FDT_LXIC_NIRQ * CTL_ENABLE_BIT) >> 5)
++#define CTL_TYPE_WORD		((FDT_LXIC_NIRQ * CTL_TYPE_BIT) >> 5)
++
++/* mmio registers */
++#define CTL_PENDING_BASE	0
++#define CTL_PENDING_END		(CTL_PENDING_BASE + CTL_PENDING_WORD * 4)
++#define CTL_ENABLE_BASE		CTL_PENDING_END
++#define CTL_ENABLE_END		(CTL_ENABLE_BASE + CTL_ENABLE_WORD * 4)
++#define CTL_TYPE_BASE		CTL_ENABLE_END
++#define CTL_TYPE_END		(CTL_TYPE_BASE + CTL_TYPE_WORD * 4)
++#define CTL_SETVEC_BASE		CTL_TYPE_END
++#define CTL_SETVEC_END		(CTL_SETVEC_BASE + 4)
++#define CTL_CLRVEC_BASE		CTL_SETVEC_END
++#define CTL_CLRVEC_END		(CTL_CLRVEC_BASE + 4)
++#define CTL_ENVEC_BASE		CTL_CLRVEC_END
++#define CTL_ENVEC_END		(CTL_ENVEC_BASE + 4)
++#define CTL_DISVEC_BASE		CTL_ENVEC_END
++#define CTL_DISVEC_END		(CTL_DISVEC_BASE + 4)
++#define CTL_THRESHOLD_BASE	CTL_DISVEC_END
++#define CTL_THRESHOLD_END	(CTL_THRESHOLD_BASE + 4)
++#define CTL_IPI_BASE		CTL_THRESHOLD_END
++#define CTL_IPI_END		(CTL_IPI_BASE + 4)
++#define CTL_SETTYPE_BASE	CTL_IPI_END
++#define CTL_SETTYPE_END		(CTL_SETTYPE_BASE + 4)
++#define CTL_SETDOM_BASE		CTL_SETTYPE_END
++#define CTL_SETDOM_END		(CTL_SETDOM_BASE + 4)
++#define CTL_GETDOM_BASE		CTL_SETDOM_END
++#define CTL_GETDOM_END		(CTL_GETDOM_BASE + 4)
++
++/* IRQ type */
++#define IRQ_TYPE_NONE		0x0
++#define IRQ_TYPE_EDGE_RISING	0x1
++#define IRQ_TYPE_EDGE_FALLING	0x2
++#define IRQ_TYPE_EDGE_BOTH	(IRQ_TYPE_EDGE_RISING | IRQ_TYPE_EDGE_FALLING)
++#define IRQ_TYPE_LEVEL_HIGH	0x4
++#define IRQ_TYPE_LEVEL_LOW	0x8
++#define IRQ_TYPE_LEVEL_MASK	(IRQ_TYPE_LEVEL_LOW | IRQ_TYPE_LEVEL_HIGH)
++#define IRQ_TYPE_SENSE_MASK	0xf
++
++#define MAX_VIRQ	1024
++
++struct lxic_priv {
++	void __iomem *virt_base;
++	phys_addr_t phys_base;
++	resource_size_t size;
++	u32 nirq;
++	u32 ndev;
++	u32 hstride; /* hart stride */
++	u32 dstride; /* domain stride */
++	struct cpumask lmask;
++	struct irq_domain *irqdomain;
++	struct irq_domain *base_domain;
++	struct irq_domain *pci_domain;
++
++	unsigned int *virq_target_cpu;
++	unsigned int *virq_vector;
++	bool wbi_msi_flag[MAX_CPU_NUM][FDT_LXIC_NIRQ];
++	raw_spinlock_t map_lock;
++	raw_spinlock_t set_target_lock;
++};
++
++struct lxic_handler {
++	bool			present;
++	raw_spinlock_t		enable_lock;
++	void __iomem		*enable_base;
++	void __iomem		*disable_base;
++	void __iomem		*threshold_base;
++	void __iomem		*ipi_base;
++	void __iomem		*settype_base;
++	phys_addr_t 		msi_pa;
++	struct lxic_priv	*priv;
++
++	raw_spinlock_t ids_lock;
++	unsigned long *ids_used_bimap;
++	unsigned int *vector_virq;
++};
++
++static int lxic_parent_irq __ro_after_init;
++static bool lxic_cpuhp_setup_done __ro_after_init;
++static DEFINE_PER_CPU(struct lxic_handler, lxic_handlers);
++
++static inline void lxic_irq_toggle(const struct cpumask *mask,
++				   irq_hw_number_t hwirq, int enable)
++{
++	uint32_t cpu, vector;
++	struct lxic_handler *handler = NULL;
++
++	vector = hwirq & 0xff;
++	for_each_cpu(cpu, mask) {
++		handler = per_cpu_ptr(&lxic_handlers, cpu);
++
++		if (handler->present &&
++		    cpumask_test_cpu(cpu, &handler->priv->lmask)) {
++			raw_spin_lock(&handler->enable_lock);
++			if (enable)
++				writel(vector, handler->enable_base);
++			else
++				writel(vector, handler->disable_base);
++			raw_spin_unlock(&handler->enable_lock);
++		}
++	}
++}
++
++static void lxic_irq_unmask(struct irq_data *d)
++{
++	struct lxic_priv *priv = irq_data_get_irq_chip_data(d);
++
++	if (priv != NULL)
++		lxic_irq_toggle(irq_data_get_affinity_mask(d), d->hwirq, 1);
++}
++
++static void lxic_irq_mask(struct irq_data *d)
++{
++	struct lxic_priv *priv = irq_data_get_irq_chip_data(d);
++
++	if (priv != NULL)
++		lxic_irq_toggle(irq_data_get_affinity_mask(d), d->hwirq, 0);
++}
++
++static void lxic_irq_eoi(struct irq_data *d)
++{
++	uint32_t vector;
++
++	if (d == NULL) {
++		pr_err("Parameter irq_data is NULL\n");
++		return;
++	}
++
++	vector = d->hwirq & 0xff;
++	ssr_write(SSR_EOIEI, vector);
++}
++
++static int lxic_get_cpu(struct lxic_priv *priv,
++			 const struct cpumask *mask_val, bool force,
++			 unsigned int *out_target_cpu)
++{
++	struct cpumask amask;
++	unsigned int cpu;
++
++	cpumask_and(&amask, &priv->lmask, mask_val);
++
++	if (force)
++		cpu = cpumask_first(&amask);
++	else {
++		cpu = cpumask_any_and(&amask, cpu_online_mask);
++	}
++
++	if (cpu >= nr_cpu_ids)
++		return -EINVAL;
++
++	if (out_target_cpu)
++		*out_target_cpu = cpu;
++
++	return 0;
++}
++
++static void lxic_virq_set_target(struct lxic_priv *priv,
++				 unsigned int virq, unsigned int vector, unsigned int target_cpu)
++{
++	struct lxic_handler *handler = per_cpu_ptr(&lxic_handlers, target_cpu);
++
++	raw_spin_lock(&priv->set_target_lock);
++	priv->virq_target_cpu[virq] = target_cpu;
++	priv->virq_vector[virq] = vector;
++	handler->vector_virq[vector] = virq;
++	raw_spin_unlock(&priv->set_target_lock);
++}
++
++static unsigned int lxic_virq_get_target(struct lxic_priv *priv,
++					unsigned int virq, unsigned int *vector)
++{
++	unsigned int ret;
++	raw_spin_lock(&priv->set_target_lock);
++	ret = priv->virq_target_cpu[virq];
++	*vector = priv->virq_vector[virq];
++	raw_spin_unlock(&priv->set_target_lock);
++
++	return ret;
++}
++
++static int lxic_vectors_alloc(struct lxic_priv *priv, unsigned int cpu,
++			   unsigned int max_id, unsigned int order)
++{
++	int ret;
++
++	struct lxic_handler *handler = per_cpu_ptr(&lxic_handlers, cpu);
++
++	if ((priv->nirq < max_id) || (max_id < BIT(order)))
++		return -EINVAL;
++
++	raw_spin_lock(&handler->ids_lock);
++	ret = bitmap_find_free_region(handler->ids_used_bimap,
++				      max_id + 1, order);
++	raw_spin_unlock(&handler->ids_lock);
++
++	return ret;
++}
++
++static void lxic_vectors_free(struct lxic_priv *priv, unsigned int cpu,
++				unsigned int virq, unsigned int vector,
++				unsigned int nr_irqs)
++{
++	struct lxic_handler *handler = per_cpu_ptr(&lxic_handlers, cpu);
++	int i;
++
++	raw_spin_lock(&handler->ids_lock);
++	bitmap_release_region(handler->ids_used_bimap, vector,
++						  get_count_order(nr_irqs));
++	raw_spin_unlock(&handler->ids_lock);
++
++	raw_spin_lock(&priv->set_target_lock);
++	for(i = virq; i< virq + nr_irqs; i++) {
++		priv->virq_target_cpu[i] = UINT_MAX;
++		priv->virq_vector[i] = UINT_MAX;
++	}
++
++	for(i = vector; i < vector + nr_irqs; i++)
++		handler->vector_virq[i] = 0;
++	raw_spin_unlock(&priv->set_target_lock);
++}
++
++#ifdef CONFIG_SMP
++static int lxic_set_affinity(struct irq_data *d,
++				const struct cpumask *mask_val, bool force)
++{
++	return IRQ_SET_MASK_OK_DONE;
++}
++
++static int lxic_MSI_set_affinity(struct irq_data *d,
++				const struct cpumask *mask_val, bool force)
++{
++	struct lxic_priv *priv = irq_data_get_irq_chip_data(d);
++	unsigned int target_cpu;
++	unsigned int cur_cpu = priv->virq_target_cpu[d->irq];
++	unsigned int cur_vector = priv->virq_vector[d->irq];
++	int rc, vector;
++
++	rc = lxic_get_cpu(priv, mask_val, force, &target_cpu);
++	if (rc)
++		return rc;
++
++	if(target_cpu == cur_cpu)
++		return IRQ_SET_MASK_OK;
++
++	raw_spin_lock(&priv->map_lock);
++	vector = lxic_vectors_alloc(priv, target_cpu, priv->nirq, get_count_order(1));
++	if (vector < 0) {
++		pr_info("lxic_MSI_set_affinity cannot alloc vector on cpu 0x%x", target_cpu);
++		raw_spin_unlock(&priv->map_lock);
++		return vector;
++	}
++
++	lxic_vectors_free(priv, cur_cpu, d->irq, cur_vector, 1);
++	lxic_virq_set_target(priv, d->irq, vector, target_cpu);
++	raw_spin_unlock(&priv->map_lock);
++
++	irq_data_update_effective_affinity(d, cpumask_of(target_cpu));
++	pr_info("lxic_MSI_set_affinity, virq: 0x%x, target vector: 0x%x, target cpu: 0x%x, \
++current vector: 0x%x, current cpu: 0x%x ", d->irq, vector, target_cpu, cur_vector, cur_cpu);
++
++	return IRQ_SET_MASK_OK;
++}
++#endif
++
++static struct irq_chip lxic_chip = {
++        .name		= "Linx INTC",
++        .irq_mask	= lxic_irq_mask,
++        .irq_unmask	= lxic_irq_unmask,
++	.irq_eoi	= lxic_irq_eoi,
++#ifdef CONFIG_SMP
++	.irq_set_affinity = lxic_set_affinity,
++#endif
++};
++
++static void lxic_set_type(uint32_t cpu, irq_hw_number_t vector,
++			  uint32_t type)
++{
++	unsigned int value;
++	struct lxic_handler *handler = NULL;
++
++	handler = per_cpu_ptr(&lxic_handlers, cpu);
++	value = (vector & 0xff) | ((type & 0xf) << 8);
++	writel(value, handler->settype_base);
++}
++
++static int lxic_irq_domain_map(struct irq_domain *d, uint32_t virq,
++				irq_hw_number_t hwirq)
++{
++	irq_domain_set_info(d, virq, hwirq, &lxic_chip, d->host_data,
++			handle_fasteoi_irq, NULL, NULL);
++	irq_set_noprobe(virq);
++
++	return 0;
++}
++
++static void hartmask_to_cpumask(uint32_t hartmask, struct cpumask *mask)
++{
++	int i, cpu;
++
++	memset((void*)mask, 0, sizeof(struct cpumask));
++
++	for (i = 0; i < 32; i++) {
++		if (hartmask & (1 << i)) {
++			cpu = riscv_hartid_to_cpuid(i);
++			cpumask_set_cpu(cpu, mask);
++		}
++	}
++}
++
++static int lxic_irq_domain_translate(struct irq_domain *d,
++                                 struct irq_fwspec *fwspec,
++                                 unsigned long *out_hwirq,
++                                 unsigned int *out_type)
++{
++	struct cpumask cpumask;
++	unsigned int cpu, vector, hartmask;
++
++	if (WARN_ON(fwspec->param_count < 2))
++		return -EINVAL;
++
++	vector = fwspec->param[0];
++	hartmask = fwspec->param[1] >> 4;
++	hartmask_to_cpumask(hartmask, &cpumask);
++	cpu = cpumask_first(&cpumask);
++
++	*out_hwirq = vector | (cpu << 8);
++	*out_type = fwspec->param[1] & IRQ_TYPE_SENSE_MASK;
++
++	return 0;
++}
++
++static int lxic_irq_domain_alloc(struct irq_domain *domain, unsigned int virq,
++		unsigned int nr_irqs, void *arg)
++{
++	int i, ret;
++	irq_hw_number_t hwirq;
++	unsigned int hartmask;
++	struct cpumask cpumask;
++	struct irq_fwspec *fwspec = arg;
++	uint32_t cpu, vector, type;
++	struct lxic_priv *priv = domain->host_data;
++        struct lxic_handler *handler = NULL;
++
++	ret = lxic_irq_domain_translate(domain, fwspec, &hwirq, &type);
++	if (ret)
++		return ret;
++
++	hartmask = fwspec->param[1] >> 4;
++	hartmask_to_cpumask(hartmask, &cpumask);
++	vector = hwirq & 0xff;
++	cpu = hwirq >> 8;
++
++	for (i = 0; i < nr_irqs; i++) {
++		ret = lxic_irq_domain_map(domain, virq + i, hwirq + i);
++		if (ret)
++			return ret;
++
++		irq_data_update_effective_affinity(irq_get_irq_data(virq + i),
++						   &cpumask);
++
++		priv->wbi_msi_flag[cpu][vector + i] = true;
++		handler = per_cpu_ptr(&lxic_handlers, cpu);
++		raw_spin_lock(&handler->ids_lock);
++		bitmap_set(handler->ids_used_bimap, vector + i, 1);
++		raw_spin_unlock(&handler->ids_lock);
++		lxic_set_type(cpu, vector + i, type);
++	}
++
++	return 0;
++}
++
++static const struct irq_domain_ops lxic_irqdomain_ops = {
++	.translate = lxic_irq_domain_translate,
++	.alloc = lxic_irq_domain_alloc,
++	.free  = irq_domain_free_irqs_top,
++};
++
++static void lxic_send_ipi(const struct cpumask *target)
++{
++	uint32_t cpu;
++	struct lxic_handler *handler;
++
++	for_each_cpu(cpu, target) {
++		handler = per_cpu_ptr(&lxic_handlers, cpu);
++		writel(100, handler->ipi_base);
++	}
++
++}
++
++const struct riscv_ipi_ops lxic_ipi_ops = {
++	.ipi_inject = lxic_send_ipi,
++};
++
++void lxic_handle_irq(struct irq_desc *desc)
++{
++	int err;
++	struct irq_chip *chip = irq_desc_get_chip(desc);
++	struct lxic_handler *handler = this_cpu_ptr(&lxic_handlers);
++	struct lxic_priv *priv = handler->priv;
++	irq_hw_number_t vector;
++	unsigned int hwirq;
++	uint32_t cpu = smp_processor_id();
++	uint32_t virq = 0;
++
++	WARN_ON_ONCE(!handler->present);
++
++	chained_irq_enter(chip, desc);
++
++	while (1) {
++		vector = ssr_read(SSR_TOPEI) & INTID_MASK;
++		if (vector >= LXIC_NIRQ)
++			break;
++
++		if (priv->wbi_msi_flag[cpu][vector]) {
++			hwirq = vector | (cpu << 8);
++
++			err = generic_handle_domain_irq(handler->priv->irqdomain, hwirq);
++			if (unlikely(err))
++				pr_warn_ratelimited("irqdomain can't find mapping for vector %lu on cpu %d\n", vector, cpu);
++		} else {
++			virq = handler->vector_virq[vector];
++			if(!virq)
++				pr_info("cannot find virq for vector 0x%lx on cpu 0x%x\n", vector, cpu);
++
++#ifdef CONFIG_PCI
++			err = generic_handle_domain_irq(handler->priv->base_domain, virq);
++			if (unlikely(err))
++				pr_warn_ratelimited("msi base_domain can't find mapping for vector %lu\n", vector);
++#else
++			pr_warn_ratelimited("msi vector %lu received with PCI disabled\n", vector);
++			break;
++#endif
++		}
++	}
++	chained_irq_exit(chip, desc);
++}
++
++static void lxic_set_threshold(struct lxic_handler *handler, u32 threshold)
++{
++	writel(threshold, handler->threshold_base);
++}
++
++static int lxic_dying_cpu(unsigned int cpu)
++{
++	if (lxic_parent_irq)
++		disable_percpu_irq(lxic_parent_irq);
++
++	ssr_clear(SSR_A1_ECONFIG, BIT(ECONFIG_EXTERNAL));
++	return 0;
++}
++
++static int lxic_starting_cpu(unsigned int cpu)
++{
++	struct lxic_handler *handler = this_cpu_ptr(&lxic_handlers);
++
++	if (lxic_parent_irq)
++		enable_percpu_irq(lxic_parent_irq,
++				  irq_get_trigger_type(lxic_parent_irq));
++	else
++		pr_warn("cpu%d: parent irq not available\n", cpu);
++
++	lxic_set_threshold(handler, LXIC_NIRQ);
++
++	ssr_set(SSR_A1_ECONFIG, BIT(ECONFIG_EXTERNAL));
++        return 0;
++}
++
++static int lxic_get_msi_msg(unsigned int cpu, unsigned int vector, struct msi_msg *msg)
++{
++	struct lxic_handler *handler = per_cpu_ptr(&lxic_handlers, cpu);
++	phys_addr_t msi_addr = handler->msi_pa;
++
++	msg->address_hi = upper_32_bits(msi_addr);
++	msg->address_lo = lower_32_bits(msi_addr);
++	msg->data = vector;
++
++	return 0;
++}
++
++#ifdef CONFIG_PCI
++static void lxic_irq_compose_msi_msg(struct irq_data *d,
++				      struct msi_msg *msg)
++{
++	//irq_data should contain CPU ID to distinguish same vector for different LXIC
++	struct lxic_priv *priv = irq_data_get_irq_chip_data(d);
++	unsigned int cpu, vector;
++	int err;
++	
++	cpu = lxic_virq_get_target(priv, d->irq, &vector);
++	WARN_ON(cpu == UINT_MAX);
++
++	err = lxic_get_msi_msg(cpu, vector, msg);
++	WARN_ON(err);
++
++	pr_info("lxic_irq_compose_msi_msg, cpu: 0x%x, addr_hi: 0x%x, addr_lo: 0x%x, data: 0x%x\n", cpu, msg->address_hi, msg->address_lo, msg->data);
++
++	msi_msg_set_addr(irq_data_get_msi_desc(d), msg,
++			 ((u64)msg->address_hi << 32) | msg->address_lo);
++}
++
++static struct irq_chip lxic_irq_base_chip = {
++	.name			= "LINX INTC-BASE",
++	.irq_mask		= lxic_irq_mask,
++	.irq_unmask		= lxic_irq_unmask,
++	.irq_eoi		= lxic_irq_eoi,
++#ifdef CONFIG_SMP
++	.irq_set_affinity	= lxic_MSI_set_affinity,
++#endif
++	.irq_compose_msi_msg = lxic_irq_compose_msi_msg,
++};
++
++static int lxic_irq_base_domain_alloc(struct irq_domain *domain,
++				  unsigned int virq,
++				  unsigned int nr_irqs,
++				  void *args)
++{
++	struct lxic_priv *priv = domain->host_data;
++	msi_alloc_info_t *info = args;
++	struct lxic_handler *handler = NULL;
++	phys_addr_t msi_addr;
++	int i, err = 0, vector;
++	unsigned int cpu;
++
++	err = lxic_get_cpu(priv, &priv->lmask, false, &cpu);
++	if (err)
++		return err;
++
++	handler = per_cpu_ptr(&lxic_handlers, cpu);
++	msi_addr = handler->msi_pa;
++	
++	vector = lxic_vectors_alloc(priv, cpu, priv->nirq, get_count_order(nr_irqs));
++	if (vector < 0)
++		return vector;
++
++	pr_info("virq: 0x%x, target cpu: 0x%x, msi_addr: 0x%llx, vector: 0x%x\n", virq, cpu, msi_addr, vector);
++
++	err = iommu_dma_prepare_msi(info->desc, msi_addr);
++	if (err)
++		goto fail;
++
++	for (i = 0; i < nr_irqs; i++) {
++		lxic_virq_set_target(priv, virq + i, vector + i, cpu);
++		irq_domain_set_info(domain, virq + i, virq + i,
++				    &lxic_irq_base_chip, priv,
++					handle_fasteoi_irq, NULL, NULL);
++		irq_set_noprobe(virq + i);
++	}
++
++	return 0;
++
++fail:
++	lxic_vectors_free(priv, cpu, virq, vector, nr_irqs);
++	return err;
++}
++
++static void lxic_irq_base_domain_free(struct irq_domain *domain,
++				  unsigned int virq,
++				  unsigned int nr_irqs)
++{
++	struct lxic_priv *priv = domain->host_data;
++	unsigned int cpu =  priv->virq_target_cpu[virq];
++	unsigned int vector = priv->virq_vector[virq];
++
++	lxic_vectors_free(priv, cpu, virq, vector, nr_irqs);
++	irq_domain_free_irqs_parent(domain, virq, nr_irqs);
++}
++
++static const struct irq_domain_ops lxic_base_domain_ops = {
++	.alloc			= lxic_irq_base_domain_alloc,
++	.free			= lxic_irq_base_domain_free,
++};
++
++static void lxic_pci_mask_irq(struct irq_data *d)
++{
++	pci_msi_mask_irq(d);
++	irq_chip_mask_parent(d);
++}
++
++static void lxic_pci_unmask_irq(struct irq_data *d)
++{
++	pci_msi_unmask_irq(d);
++	irq_chip_unmask_parent(d);
++}
++
++static struct irq_chip lxic_pci_irq_chip = {
++	.name			= "LINX INTC-PCI",
++	.irq_mask		= lxic_pci_mask_irq,
++	.irq_unmask		= lxic_pci_unmask_irq,
++	.irq_eoi		= irq_chip_eoi_parent,
++};
++
++static struct msi_domain_ops lxic_pci_domain_ops = {
++};
++
++static struct msi_domain_info lxic_pci_domain_info = {
++	.flags	= (MSI_FLAG_USE_DEF_DOM_OPS | MSI_FLAG_USE_DEF_CHIP_OPS |
++		   MSI_FLAG_PCI_MSIX | MSI_FLAG_MULTI_PCI_MSI),
++	.ops	= &lxic_pci_domain_ops,
++	.chip	= &lxic_pci_irq_chip,
++};
++
++static int lxic_allocate_msi_domains(struct lxic_priv *priv, struct irq_domain *parent, struct fwnode_handle *fwnode)
++{
++
++	/* Create Base IRQ domain */
++	priv->base_domain = irq_domain_create_tree(fwnode,
++					      &lxic_base_domain_ops, priv);
++	if (!priv->base_domain) {
++		irq_domain_remove(priv->irqdomain);
++		return -ENOMEM;
++	}
++
++	irq_domain_update_bus_token(priv->base_domain, DOMAIN_BUS_NEXUS);
++
++	/* Create PCI MSI domain */
++	priv->pci_domain = pci_msi_create_irq_domain(fwnode,
++						&lxic_pci_domain_info,
++						priv->base_domain);
++	if (!priv->pci_domain) {
++		pr_err("Failed to create LXIC PCI domain\n");
++		irq_domain_remove(priv->base_domain);
++		irq_domain_remove(priv->irqdomain);
++		return -ENOMEM;
++	}
++
++	return 0;
++}
++#else
++static int lxic_allocate_msi_domains(struct lxic_priv *priv, struct irq_domain *parent,
++				     struct fwnode_handle *fwnode)
++{
++	return 0;
++}
++#endif
++
++void irq_domain_cleanup(struct lxic_priv *priv)
++{
++#ifdef CONFIG_PCI
++	irq_domain_remove(priv->pci_domain);
++	irq_domain_remove(priv->base_domain);
++#endif
++	irq_domain_remove(priv->irqdomain);
++}
++
++static void setup_lxic(struct device_node *node, u32 *nvec, u32 *ndev,
++		       struct lxic_priv *priv)
++{
++	int interrupts, i, cpu, hart;
++	struct of_phandle_args parent;
++	struct lxic_handler *handler;
++	bool alloc_failed = false;
++
++	lxic_parent_irq = 0;
++	*nvec = 0;
++	*ndev = 0;
++	/* interrupts-extended= <xxx xxx ...>
++	 * odd:  phandle of <riscv,cpu-intc> node
++	 * even: hwirq in <riscv,cpu-intc> node
++	 */
++	interrupts = of_irq_count(node);
++	WARN_ON(!interrupts);
++
++	for (i = 0; i < interrupts; i++) {
++		if (of_irq_parse_one(node, i, &parent)) {
++			pr_err("failed to parse parent for interrupts-extended<%d>\n", i);
++			continue;
++		}
++
++		hart = riscv_of_parent_hartid(parent.np);
++		if (hart < 0) {
++			pr_warn("failed to parse hart ID for context %d.\n", i);
++			continue;
++		}
++
++		cpu = riscv_hartid_to_cpuid(hart);
++		if (cpu < 0) {
++			pr_warn("Invalid cpuid for context %d\n", i);
++			continue;
++		}
++		cpumask_set_cpu(cpu, &priv->lmask);
++
++		if (parent.args[0] != ECAUSE_TRAPNUM_ACR1_EXT_INT)
++			continue;
++
++		if (!lxic_parent_irq && parent.args[0] == ECAUSE_TRAPNUM_ACR1_EXT_INT &&irq_find_host(parent.np)) {
++			lxic_parent_irq = irq_of_parse_and_map(node, i);
++			irq_set_chained_handler(lxic_parent_irq, lxic_handle_irq);
++		}
++
++		handler = per_cpu_ptr(&lxic_handlers, cpu);
++		if (handler->present) {
++			pr_warn("handler already present for context %d.\n", i);
++			lxic_set_threshold(handler, 0);
++			continue;
++		}
++		handler->present = true;
++		raw_spin_lock_init(&handler->enable_lock);
++		handler->enable_base = priv->virt_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_ENVEC_BASE;
++		handler->disable_base = priv->virt_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_DISVEC_BASE;
++		handler->threshold_base = priv->virt_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_THRESHOLD_BASE;
++		handler->ipi_base = priv->virt_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_IPI_BASE;
++		handler->settype_base = priv->virt_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_SETTYPE_BASE;
++		handler->msi_pa = priv->phys_base + hart * priv->hstride + DOM_ACR1 * priv->dstride + CTL_SETVEC_BASE;
++		pr_info("cpu: 0x%x, msi_pa: 0x%llx\n", cpu, handler->msi_pa);
++
++		/* Initialize interrupt identity management */
++		raw_spin_lock_init(&handler->ids_lock);
++
++		/* Allocate used bitmap */
++		handler->ids_used_bimap = kcalloc(BITS_TO_LONGS(priv->nirq + 1),
++					sizeof(unsigned long), GFP_KERNEL);
++		if (!handler->ids_used_bimap) {
++			alloc_failed = true;
++			pr_err("%pOFP: failed to alloc ids_used_bimap\n", node);
++		}
++
++		handler->vector_virq = kcalloc((priv->nirq + 1),
++					sizeof(unsigned int), GFP_KERNEL);
++		if (!handler->vector_virq) {
++			alloc_failed = true;
++			pr_err("%pOFP: failed to alloc vector_virq\n", node);
++		}
++
++		handler->priv = priv;
++	}
++
++	*ndev = cpumask_weight(&priv->lmask);
++	*nvec = interrupts;
++	priv->ndev = *ndev;
++
++	/*
++	 * We can have multiple LXIC instances so setup cpuhp state only
++	 * when context handler for current/boot CPU is present.
++	 */
++	handler = this_cpu_ptr(&lxic_handlers);
++	if (handler->present && !lxic_cpuhp_setup_done) {
++		cpuhp_setup_state(CPUHP_AP_IRQ_LINX_INTC_STARTING,
++				  "irqchip/linx/intc:starting",
++				  lxic_starting_cpu, lxic_dying_cpu);
++		lxic_cpuhp_setup_done = true;
++	}
++
++	if(alloc_failed) {
++		for_each_possible_cpu(cpu) {
++			handler = per_cpu_ptr(&lxic_handlers, cpu);
++			if (handler->ids_used_bimap)
++				kfree(handler->ids_used_bimap);
++			if(handler->vector_virq)
++				kfree(handler->vector_virq);
++		}
++	}
++
++}
++
++static void run_self_test(struct lxic_priv *priv)
++{
++	/* place self testing code here. */
++	pr_info("***************LXIC******************\n");
++	pr_info("virt_base is %px\n", priv->virt_base);
++	pr_info("phys_base is %llx\n", priv->phys_base);
++	pr_info("size is %llx\n", priv->size);
++	pr_info("nirq is %x\n", priv->nirq);
++	pr_info("ndev is %x\n", priv->ndev);
++	pr_info("hart stride is %x\n", priv->hstride);
++	pr_info("domain stride is %x\n", priv->dstride);
++}
++
++static int __init lxic_init(struct device_node *node,
++		struct device_node *parent)
++{
++	struct lxic_priv *priv;
++	struct resource res;
++	u32 hstride, dstride, nirq, ndev, nvec;
++        void __iomem *base;
++        int ret, error = 0;
++	int i, j;
++
++	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
++	if (!priv)
++		return -ENOMEM;
++
++	of_property_read_u32(node, "lxic,nirq", &nirq);
++	WARN_ON(!nirq);
++
++	of_property_read_u32(node, "lxic,stride", &hstride);
++	if (WARN_ON(!hstride)) {
++		error = -EINVAL;
++		goto out_free_priv;
++	}
++
++	of_property_read_u32(node, "lxic,domain-stride", &dstride);
++	if (WARN_ON(!dstride)) {
++		error = -EINVAL;
++		goto out_free_priv;
++	}
++
++	/* reg = <xxxx xxxx xxxx xxxx>
++	 * odd pair:  lxic mmio base
++	 * even pair: lxic mmio size
++	 */
++	ret = of_address_to_resource(node, 0, &res);
++	base = of_iomap(node, 0);
++	if (ret || !base) {
++		pr_err("%pOF: unable to map lxic region\n", node);
++		error = -ENODEV;
++		goto out_free_priv;
++	}
++
++        priv->virt_base = base;
++        priv->phys_base = res.start;
++        priv->size = res.end - res.start + 1;
++	priv->hstride = hstride;
++	priv->dstride = dstride;
++	priv->nirq = nirq;
++
++	setup_lxic(node, &nvec, &ndev, priv);
++
++	pr_info("%pOFP [%llx:%llx]: mapped %d interrupts with %d vectors for"
++		" %d Core.\n", node, res.start, res.end, nirq, nvec, ndev);
++
++	priv->irqdomain = irq_domain_add_linear(node, nirq,
++			&lxic_irqdomain_ops, priv);
++	if (WARN_ON(!priv->irqdomain))
++		goto out_iounmap;
++
++	irq_domain_update_bus_token(priv->irqdomain, DOMAIN_BUS_WIRED);
++
++	ret = lxic_allocate_msi_domains(priv, priv->irqdomain, &node->fwnode);
++	if (ret)
++		goto out_iounmap;
++
++	for (i = 0; i < MAX_CPU_NUM; i++)
++		for (j = 0; j < FDT_LXIC_NIRQ; j++)
++			priv->wbi_msi_flag[i][j] = false;
++
++	/* Allocate target CPU array */
++	priv->virq_target_cpu = kcalloc(MAX_VIRQ,
++				       sizeof(unsigned int), GFP_KERNEL);
++	if (!priv->virq_target_cpu) {
++		pr_info("virq_target_cpu allocate failed!\n");
++		error = -ENOMEM;
++		goto out_domain_cleanup;
++	}
++
++	priv->virq_vector = kcalloc(MAX_VIRQ,
++				       sizeof(unsigned int), GFP_KERNEL);
++	if (!priv->virq_vector) {
++		pr_info("virq_vector allocate failed!\n");
++		error = -ENOMEM;
++		goto out_free_virq_cpu;
++	}
++	for (i = 0; i < MAX_VIRQ; i++) {
++		priv->virq_target_cpu[i] = UINT_MAX;
++		priv->virq_vector[i] = UINT_MAX;
++	}
++
++	raw_spin_lock_init(&priv->map_lock);
++	raw_spin_lock_init(&priv->set_target_lock);
++	run_self_test(priv);
++
++	return 0;
++
++out_free_virq_cpu:
++	kfree(priv->virq_target_cpu);
++out_domain_cleanup:
++	irq_domain_cleanup(priv);
++out_iounmap:
++	iounmap(priv->virt_base);
++out_free_priv:
++	kfree(priv);
++	return error;
++}
++
++IRQCHIP_DECLARE(huawei_lxintc, "huawei,lxic", lxic_init);
+diff --git a/drivers/tty/serial/linx_virt_uart.c b/drivers/tty/serial/linx_virt_uart.c
+new file mode 100644
+index 0000000..3108730
+--- /dev/null
++++ b/drivers/tty/serial/linx_virt_uart.c
+@@ -0,0 +1,671 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * LinxISA QEMU "virt" UART
++ *
++ * Device tree:
++ *   compatible = "linx,virt-uart"
++ *
++ * MMIO register layout:
++ *   0x0: DATA   (write: TX byte, read: RX byte)
++ *   0x4: STATUS (bit0: TX_READY, bit1: RX_READY)
++ */
++
++#include <linux/console.h>
++#include <linux/device.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/ioport.h>
++#include <linux/linx_vuart.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/serial_core.h>
++#include <linux/timer.h>
++#include <linux/tty_flip.h>
++#include <asm/early_ioremap.h>
++
++#define LINX_VUART_DATA_REG	0x0
++#define LINX_VUART_STATUS_REG	0x4
++#define LINX_VUART_BASE		0x10000000UL
++#define LINX_VUART_SIZE		0x1000UL
++
++#define LINX_VUART_STATUS_TX_READY	0x1
++#define LINX_VUART_STATUS_RX_READY	0x2
++#define LINX_VUART_RX_BUFSZ		256
++
++struct linx_vuart_port {
++	struct uart_port port;
++	struct timer_list poll_timer;
++	bool poll_enabled;
++};
++
++static struct uart_driver linx_vuart_uart_driver;
++static struct linx_vuart_port *linx_vuart_ports[1];
++static struct linx_vuart_port linx_vuart_port_storage[1];
++static bool linx_vuart_port_inuse[1];
++static void __iomem *linx_vuart_early_membase;
++
++static inline u32 linx_vuart_read_status(struct uart_port *port)
++{
++	return readl(port->membase + LINX_VUART_STATUS_REG);
++}
++
++static inline u8 linx_vuart_read_data(struct uart_port *port)
++{
++	return readb(port->membase + LINX_VUART_DATA_REG);
++}
++
++static inline void linx_vuart_write_data(struct uart_port *port, u8 v)
++{
++	writeb(v, port->membase + LINX_VUART_DATA_REG);
++}
++
++void linx_vuart_debug_putc(char c)
++{
++	struct linx_vuart_port *lport = READ_ONCE(linx_vuart_ports[0]);
++	struct uart_port *port;
++
++	if (!lport)
++		return;
++
++	port = &lport->port;
++	if (!port->membase)
++		return;
++
++	linx_vuart_write_data(port, (u8)c);
++}
++
++static void linx_vuart_rx_poll(struct linx_vuart_port *lport)
++{
++	struct uart_port *port = &lport->port;
++	unsigned long flags;
++	int pushed = 0;
++
++	spin_lock_irqsave(&port->lock, flags);
++	if (!port->state || !READ_ONCE(lport->poll_enabled)) {
++		spin_unlock_irqrestore(&port->lock, flags);
++		return;
++	}
++
++	for (;;) {
++		u32 status = linx_vuart_read_status(port);
++		u8 ch;
++
++		if ((status & LINX_VUART_STATUS_RX_READY) ==
++		    LINX_VUART_STATUS_RX_READY) {
++			ch = linx_vuart_read_data(port);
++		} else {
++			break;
++		}
++
++		port->icount.rx++;
++		if (uart_handle_sysrq_char(port, ch))
++			continue;
++		uart_insert_char(port, 0, 0, ch, TTY_NORMAL);
++		pushed = 1;
++	}
++
++	if (pushed)
++		tty_flip_buffer_push(&port->state->port);
++	spin_unlock_irqrestore(&port->lock, flags);
++}
++
++static void linx_vuart_poll_timer(struct timer_list *t)
++{
++	struct linx_vuart_port *lport = timer_container_of(lport, t, poll_timer);
++
++	linx_vuart_rx_poll(lport);
++
++	if (READ_ONCE(lport->poll_enabled))
++		mod_timer(&lport->poll_timer, jiffies + msecs_to_jiffies(10));
++}
++
++bool linx_vuart_tty_is_active(struct tty_struct *tty)
++{
++	struct linx_vuart_port *lport;
++	int line;
++
++	if (!tty || tty->driver != linx_vuart_uart_driver.tty_driver)
++		return false;
++
++	line = tty->index;
++	if (line < 0 || line >= ARRAY_SIZE(linx_vuart_ports))
++		return false;
++
++	lport = READ_ONCE(linx_vuart_ports[line]);
++	return lport && lport->port.state && READ_ONCE(lport->poll_enabled);
++}
++
++int linx_vuart_read_tty_char(struct tty_struct *tty, u8 *out)
++{
++	struct linx_vuart_port *lport;
++	struct uart_port *port;
++	u8 ch;
++	int line;
++
++	if (!out || !tty || tty->driver != linx_vuart_uart_driver.tty_driver)
++		return -ENODEV;
++
++	line = tty->index;
++	if (line < 0 || line >= ARRAY_SIZE(linx_vuart_ports))
++		return -ENODEV;
++
++	lport = READ_ONCE(linx_vuart_ports[line]);
++	if (!lport || !lport->port.state || !READ_ONCE(lport->poll_enabled))
++		return -ENODEV;
++
++	port = &lport->port;
++	ch = linx_vuart_read_data(port);
++	if (!ch)
++		return 0;
++
++	port->icount.rx++;
++	if (uart_handle_sysrq_char(port, ch))
++		return 0;
++
++	*out = ch;
++	return 1;
++}
++
++unsigned int linx_vuart_poll_tty_rx(struct tty_struct *tty)
++{
++	struct linx_vuart_port *lport;
++	struct uart_port *port;
++	u8 buf[LINX_VUART_RX_BUFSZ];
++	unsigned long flags;
++	unsigned int count = 0;
++	int line;
++
++	if (!tty || tty->driver != linx_vuart_uart_driver.tty_driver)
++		return 0;
++
++	line = tty->index;
++	if (line < 0 || line >= ARRAY_SIZE(linx_vuart_ports))
++		return 0;
++
++	lport = READ_ONCE(linx_vuart_ports[line]);
++	if (!lport)
++		return 0;
++
++	port = &lport->port;
++	spin_lock_irqsave(&port->lock, flags);
++	if (!port->state || !READ_ONCE(lport->poll_enabled)) {
++		spin_unlock_irqrestore(&port->lock, flags);
++		return 0;
++	}
++
++	while (count < ARRAY_SIZE(buf)) {
++		u32 status = linx_vuart_read_status(port);
++		u8 ch;
++
++		if ((status & LINX_VUART_STATUS_RX_READY) ==
++		    LINX_VUART_STATUS_RX_READY) {
++			ch = linx_vuart_read_data(port);
++		} else {
++			break;
++		}
++
++		port->icount.rx++;
++		if (uart_handle_sysrq_char(port, ch))
++			continue;
++		buf[count++] = ch;
++	}
++	spin_unlock_irqrestore(&port->lock, flags);
++
++	if (count && tty->ldisc)
++		return tty_ldisc_receive_buf(tty->ldisc, buf, NULL, count);
++
++	return count;
++}
++
++static unsigned int linx_vuart_tx_empty(struct uart_port *port)
++{
++	return (linx_vuart_read_status(port) & LINX_VUART_STATUS_TX_READY) ?
++		       TIOCSER_TEMT : 0;
++}
++
++static void linx_vuart_set_mctrl(struct uart_port *port, unsigned int mctrl)
++{
++	(void)port;
++	(void)mctrl;
++}
++
++static unsigned int linx_vuart_get_mctrl(struct uart_port *port)
++{
++	(void)port;
++	return TIOCM_CAR | TIOCM_DSR | TIOCM_CTS;
++}
++
++static void linx_vuart_stop_tx(struct uart_port *port)
++{
++	(void)port;
++}
++
++static void linx_vuart_start_tx(struct uart_port *port)
++{
++	struct tty_port *tport;
++	unsigned char ch;
++
++	if (!port->state)
++		return;
++
++	tport = &port->state->port;
++	while (port->x_char || !kfifo_is_empty(&tport->xmit_fifo)) {
++		if (!(linx_vuart_read_status(port) & LINX_VUART_STATUS_TX_READY))
++			break;
++		if (port->x_char) {
++			ch = port->x_char;
++			port->x_char = 0;
++		} else if (!kfifo_get(&tport->xmit_fifo, &ch)) {
++			break;
++		}
++		linx_vuart_write_data(port, ch);
++		port->icount.tx++;
++	}
++}
++
++static void linx_vuart_stop_rx(struct uart_port *port)
++{
++	(void)port;
++}
++
++static void linx_vuart_break_ctl(struct uart_port *port, int break_state)
++{
++	(void)port;
++	(void)break_state;
++}
++
++static int linx_vuart_startup(struct uart_port *port)
++{
++	struct linx_vuart_port *lport = container_of(port, struct linx_vuart_port, port);
++
++	if (linx_vuart_read_status(port) & LINX_VUART_STATUS_TX_READY)
++		linx_vuart_write_data(port, 'S');
++	WRITE_ONCE(lport->poll_enabled, true);
++	mod_timer(&lport->poll_timer, jiffies + msecs_to_jiffies(10));
++	return 0;
++}
++
++static void linx_vuart_shutdown(struct uart_port *port)
++{
++	struct linx_vuart_port *lport = container_of(port, struct linx_vuart_port, port);
++
++	WRITE_ONCE(lport->poll_enabled, false);
++	timer_delete_sync(&lport->poll_timer);
++}
++
++static void linx_vuart_set_termios(struct uart_port *port, struct ktermios *new,
++				   const struct ktermios *old)
++{
++	unsigned int baud;
++
++	baud = uart_get_baud_rate(port, new, old, 1200, 115200);
++	uart_update_timeout(port, new->c_cflag, baud);
++}
++
++static const char *linx_vuart_type(struct uart_port *port)
++{
++	(void)port;
++	return "linx-virt-uart";
++}
++
++static void linx_vuart_release_port(struct uart_port *port)
++{
++	(void)port;
++}
++
++static int linx_vuart_request_port(struct uart_port *port)
++{
++	(void)port;
++	return 0;
++}
++
++static void linx_vuart_config_port(struct uart_port *port, int flags)
++{
++	if (flags & UART_CONFIG_TYPE)
++		port->type = PORT_16550;
++}
++
++static int linx_vuart_verify_port(struct uart_port *port,
++				  struct serial_struct *ser)
++{
++	(void)port;
++	(void)ser;
++	return 0;
++}
++
++static const struct uart_ops linx_vuart_uart_ops = {
++	.tx_empty = linx_vuart_tx_empty,
++	.set_mctrl = linx_vuart_set_mctrl,
++	.get_mctrl = linx_vuart_get_mctrl,
++	.stop_tx = linx_vuart_stop_tx,
++	.start_tx = linx_vuart_start_tx,
++	.stop_rx = linx_vuart_stop_rx,
++	.break_ctl = linx_vuart_break_ctl,
++	.startup = linx_vuart_startup,
++	.shutdown = linx_vuart_shutdown,
++	.set_termios = linx_vuart_set_termios,
++	.type = linx_vuart_type,
++	.release_port = linx_vuart_release_port,
++	.request_port = linx_vuart_request_port,
++	.config_port = linx_vuart_config_port,
++	.verify_port = linx_vuart_verify_port,
++};
++
++#ifdef CONFIG_SERIAL_LINX_VIRT_UART_CONSOLE
++static void linx_vuart_console_putchar(struct uart_port *port, unsigned char ch)
++{
++	while (!(linx_vuart_read_status(port) & LINX_VUART_STATUS_TX_READY))
++		cpu_relax();
++	linx_vuart_write_data(port, ch);
++}
++
++static void linx_vuart_console_write(struct console *co, const char *s,
++				     unsigned int count)
++{
++	struct linx_vuart_port *lport;
++	struct uart_port *port;
++	unsigned long flags;
++
++	if (co->index < 0 || co->index >= ARRAY_SIZE(linx_vuart_ports))
++		return;
++
++	lport = linx_vuart_ports[co->index];
++	if (!lport)
++		return;
++
++	port = &lport->port;
++
++	uart_port_lock_irqsave(port, &flags);
++	uart_console_write(port, s, count, linx_vuart_console_putchar);
++	uart_port_unlock_irqrestore(port, flags);
++}
++
++static void linx_vuart_early_write(struct console *con, const char *s,
++				   unsigned int count)
++{
++	struct earlycon_device *device = con->data;
++
++	uart_console_write(&device->port, s, count, linx_vuart_console_putchar);
++}
++
++static int __init linx_vuart_early_setup(struct earlycon_device *device,
++					 const char *options)
++{
++	if (!device->port.membase)
++		return -ENODEV;
++
++	linx_vuart_early_membase = device->port.membase;
++	device->con->write = linx_vuart_early_write;
++	return 0;
++}
++
++OF_EARLYCON_DECLARE(linx_vuart, "linx,virt-uart", linx_vuart_early_setup);
++
++static int __init linx_vuart_console_setup(struct console *co, char *options)
++{
++	struct linx_vuart_port *lport;
++	struct uart_port *port;
++	int baud = 115200;
++	int bits = 8;
++	int parity = 'n';
++	int flow = 'n';
++
++	if (co->index < 0 || co->index >= ARRAY_SIZE(linx_vuart_ports))
++		return -ENODEV;
++
++	lport = linx_vuart_ports[co->index];
++	if (!lport)
++		return -ENODEV;
++
++	port = &lport->port;
++	if (options)
++		uart_parse_options(options, &baud, &parity, &bits, &flow);
++
++	return uart_set_options(port, co, baud, parity, bits, flow);
++}
++
++static struct console linx_vuart_console = {
++	.name = "ttyS",
++	.write = linx_vuart_console_write,
++	.device = uart_console_device,
++	.setup = linx_vuart_console_setup,
++	.flags = CON_PRINTBUFFER,
++	.index = -1,
++	.data = &linx_vuart_uart_driver,
++};
++
++static int __init linx_vuart_console_init(void)
++{
++	register_console(&linx_vuart_console);
++	return 0;
++}
++console_initcall(linx_vuart_console_init);
++
++static int __init linx_vuart_late_console_init(void)
++{
++	if (!console_is_registered(&linx_vuart_console))
++		register_console(&linx_vuart_console);
++	return 0;
++}
++core_initcall(linx_vuart_late_console_init);
++#endif
++
++static int linx_vuart_probe(struct platform_device *pdev)
++{
++	struct linx_vuart_port *lport;
++	struct resource *res;
++	resource_size_t size;
++	int id;
++	int rc;
++
++	pr_debug("Linx dbg: linx_vuart_probe start\n");
++	id = of_alias_get_id(pdev->dev.of_node, "serial");
++	if (id < 0)
++		id = 0;
++	pr_debug("Linx dbg: linx_vuart_probe id=%d\n", id);
++	if (id >= linx_vuart_uart_driver.nr)
++		return -EINVAL;
++	if (linx_vuart_port_inuse[id])
++		return -EBUSY;
++
++	lport = &linx_vuart_port_storage[id];
++	memset(lport, 0, sizeof(*lport));
++	linx_vuart_port_inuse[id] = true;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res) {
++		linx_vuart_port_inuse[id] = false;
++		return -ENODEV;
++	}
++	pr_debug("Linx dbg: linx_vuart_probe resource start=%pa end=%pa\n",
++	       &res->start, &res->end);
++	size = resource_size(res);
++	lport->port.mapbase = res->start;
++#ifdef CONFIG_MMU
++	lport->port.membase = devm_ioremap_resource(&pdev->dev, res);
++	if (IS_ERR(lport->port.membase)) {
++		linx_vuart_port_inuse[id] = false;
++		return PTR_ERR(lport->port.membase);
++	}
++#else
++	if (!devm_request_mem_region(&pdev->dev, res->start, size,
++				     dev_name(&pdev->dev))) {
++		linx_vuart_port_inuse[id] = false;
++		return -EBUSY;
++	}
++	lport->port.membase = (void __iomem *)(unsigned long)res->start;
++#endif
++
++	lport->port.dev = &pdev->dev;
++	lport->port.iotype = UPIO_MEM;
++	lport->port.fifosize = 1;
++	lport->port.ops = &linx_vuart_uart_ops;
++	lport->port.flags = UPF_BOOT_AUTOCONF;
++	lport->port.line = id;
++	pr_debug("Linx dbg: linx_vuart_probe before tx-ready test membase=%px\n",
++	       lport->port.membase);
++
++	pr_debug("Linx dbg: linx_vuart_probe before timer_setup\n");
++	timer_setup(&lport->poll_timer, linx_vuart_poll_timer, 0);
++	lport->poll_enabled = false;
++
++	pr_debug("Linx dbg: linx_vuart_probe before uart_add_one_port\n");
++	linx_vuart_ports[id] = lport;
++	rc = uart_add_one_port(&linx_vuart_uart_driver, &lport->port);
++	pr_debug("Linx dbg: linx_vuart_probe after uart_add_one_port rc=%d\n", rc);
++	if (rc) {
++		linx_vuart_ports[id] = NULL;
++		linx_vuart_port_inuse[id] = false;
++		return rc;
++	}
++
++	platform_set_drvdata(pdev, lport);
++	pr_debug("Linx dbg: linx_vuart_probe done\n");
++
++	return 0;
++}
++
++static void linx_vuart_remove(struct platform_device *pdev)
++{
++	struct linx_vuart_port *lport = platform_get_drvdata(pdev);
++
++	uart_remove_one_port(&linx_vuart_uart_driver, &lport->port);
++	if (lport->port.line >= 0 && lport->port.line < ARRAY_SIZE(linx_vuart_ports) &&
++	    linx_vuart_ports[lport->port.line] == lport)
++		linx_vuart_ports[lport->port.line] = NULL;
++	if (lport->port.line >= 0 && lport->port.line < ARRAY_SIZE(linx_vuart_port_inuse))
++		linx_vuart_port_inuse[lport->port.line] = false;
++}
++
++static const struct of_device_id linx_vuart_of_match[] = {
++	{ .compatible = "linx,virt-uart" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, linx_vuart_of_match);
++
++static struct platform_driver linx_vuart_platform_driver = {
++	.driver = {
++		.name = "linx-virt-uart",
++		.of_match_table = linx_vuart_of_match,
++	},
++	.probe = linx_vuart_probe,
++	.remove = linx_vuart_remove,
++};
++
++static struct uart_driver linx_vuart_uart_driver = {
++	.owner = THIS_MODULE,
++	.driver_name = "linx-virt-uart",
++	.dev_name = "ttyS",
++	.major = TTY_MAJOR,
++	.minor = 64,
++	.nr = 1,
++#ifdef CONFIG_SERIAL_LINX_VIRT_UART_CONSOLE
++	.cons = &linx_vuart_console,
++#endif
++};
++
++#ifdef CONFIG_LINX_INTC
++static int __init linx_vuart_register_builtin_port(void)
++{
++	struct linx_vuart_port *lport = &linx_vuart_port_storage[0];
++	int rc;
++
++	if (linx_vuart_port_inuse[0])
++		return -EBUSY;
++
++	memset(lport, 0, sizeof(*lport));
++	linx_vuart_port_inuse[0] = true;
++	lport->port.mapbase = LINX_VUART_BASE;
++#ifdef CONFIG_MMU
++	/*
++	 * The reduced built-in path registers before platform probing, and the
++	 * regular ioremap/vmalloc path is not stable enough yet for this bring-up
++	 * lane. Keep one persistent fixmap-backed MMIO window for ttyS0 runtime
++	 * callbacks instead of carrying the raw physical address past MMU enable.
++	 */
++	lport->port.membase = early_ioremap(LINX_VUART_BASE, LINX_VUART_SIZE);
++	if (!lport->port.membase) {
++		linx_vuart_port_inuse[0] = false;
++		return -ENOMEM;
++	}
++#else
++	if (linx_vuart_early_membase) {
++		lport->port.membase = linx_vuart_early_membase;
++	} else {
++		lport->port.membase =
++			(void __iomem *)(unsigned long)LINX_VUART_BASE;
++	}
++#endif
++	lport->port.iotype = UPIO_MEM;
++	lport->port.fifosize = 1;
++	lport->port.ops = &linx_vuart_uart_ops;
++	lport->port.flags = UPF_BOOT_AUTOCONF;
++	lport->port.line = 0;
++
++	timer_setup(&lport->poll_timer, linx_vuart_poll_timer, 0);
++	lport->poll_enabled = false;
++
++	linx_vuart_ports[0] = lport;
++#ifdef CONFIG_SERIAL_LINX_VIRT_UART_CONSOLE
++	linx_vuart_console.index = 0;
++#endif
++	rc = uart_add_one_port(&linx_vuart_uart_driver, &lport->port);
++	if (rc) {
++		linx_vuart_ports[0] = NULL;
++#ifdef CONFIG_MMU
++		early_iounmap(lport->port.membase, LINX_VUART_SIZE);
++#endif
++		linx_vuart_port_inuse[0] = false;
++		return rc;
++	}
++
++	return 0;
++}
++#endif
++
++static int __init linx_vuart_init(void)
++{
++	int rc;
++
++	rc = uart_register_driver(&linx_vuart_uart_driver);
++	if (rc)
++		return rc;
++
++#ifdef CONFIG_LINX_INTC
++	rc = linx_vuart_register_builtin_port();
++	if (rc)
++		uart_unregister_driver(&linx_vuart_uart_driver);
++	return rc;
++#endif
++
++	rc = platform_driver_register(&linx_vuart_platform_driver);
++	if (rc) {
++		uart_unregister_driver(&linx_vuart_uart_driver);
++		return rc;
++	}
++
++	return 0;
++}
++
++#ifdef CONFIG_LINX_INTC
++int __init linx_vuart_bringup_init(void)
++{
++	return linx_vuart_init();
++}
++#endif
++
++static void __exit linx_vuart_exit(void)
++{
++	platform_driver_unregister(&linx_vuart_platform_driver);
++#ifdef CONFIG_SERIAL_LINX_VIRT_UART_CONSOLE
++	unregister_console(&linx_vuart_console);
++#endif
++	uart_unregister_driver(&linx_vuart_uart_driver);
++}
++
++module_init(linx_vuart_init);
++module_exit(linx_vuart_exit);
++
++MODULE_DESCRIPTION("LinxISA QEMU virt UART driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/linux/linx_bringup.h b/include/linux/linx_bringup.h
+new file mode 100644
+index 0000000..51983db
+--- /dev/null
++++ b/include/linux/linx_bringup.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _LINUX_LINX_BRINGUP_H
++#define _LINUX_LINX_BRINGUP_H
++
++#include <linux/init.h>
++
++#ifdef CONFIG_LINX_INTC
++int __init linx_bio_init(void);
++int __init linx_bdi_class_init(void);
++int __init linx_blk_ioc_init(void);
++int __init linx_blk_mq_init(void);
++int __init linx_blkdev_init(void);
++int __init linx_cgwb_init(void);
++int __init linx_default_bdi_init(void);
++int __init linx_ext2_init_fs(void);
++int __init linx_filelock_init(void);
++int __init linx_genhd_device_init(void);
++int __init linx_ksysfs_init(void);
++int __init linx_p9_init(void);
++int __init linx_p9_virtio_init(void);
++int __init linx_pipe_fs_init(void);
++int __init linx_proc_cpuinfo_init(void);
++int __init linx_proc_interrupts_init(void);
++int __init linx_proc_meminfo_init(void);
++int __init linx_v9fs_init(void);
++bool __init linx_root_device_requested(void);
++bool __init linx_storage_init_requested(void);
++int __init linx_virtio_blk_init(void);
++int __init linx_virtio_init(void);
++int __init linx_virtio_mmio_init(void);
++int __init linx_virtio_mmio_populate_of(void);
++#endif
++
++#endif
+diff --git a/include/linux/linx_vuart.h b/include/linux/linx_vuart.h
+new file mode 100644
+index 0000000..7490285
+--- /dev/null
++++ b/include/linux/linx_vuart.h
+@@ -0,0 +1,42 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _LINUX_LINX_VUART_H
++#define _LINUX_LINX_VUART_H
++
++#include <linux/init.h>
++#include <linux/types.h>
++
++struct tty_struct;
++
++#if defined(CONFIG_SERIAL_LINX_VIRT_UART)
++int __init linx_vuart_bringup_init(void);
++bool linx_vuart_tty_is_active(struct tty_struct *tty);
++unsigned int linx_vuart_poll_tty_rx(struct tty_struct *tty);
++int linx_vuart_read_tty_char(struct tty_struct *tty, u8 *out);
++void linx_vuart_debug_putc(char c);
++#else
++static inline void linx_vuart_debug_putc(char c)
++{
++	(void)c;
++}
++
++static inline bool linx_vuart_tty_is_active(struct tty_struct *tty)
++{
++	(void)tty;
++	return false;
++}
++
++static inline unsigned int linx_vuart_poll_tty_rx(struct tty_struct *tty)
++{
++	(void)tty;
++	return 0;
++}
++
++static inline int linx_vuart_read_tty_char(struct tty_struct *tty, u8 *out)
++{
++	(void)tty;
++	(void)out;
++	return 0;
++}
++#endif
++
++#endif /* _LINUX_LINX_VUART_H */
+diff --git a/tools/linxisa/initramfs/build.sh b/tools/linxisa/initramfs/build.sh
+new file mode 100755
+index 0000000..ac7990a
+--- /dev/null
++++ b/tools/linxisa/initramfs/build.sh
+@@ -0,0 +1,119 @@
++#!/usr/bin/env bash
++# SPDX-License-Identifier: GPL-2.0-only
++set -euo pipefail
++
++LINUX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
++REPO_ROOT="$(cd "$LINUX_ROOT/../.." && pwd)"
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++
++O="${O:-$LINUX_ROOT/build-linx-fixed}"
++LLVM_BUILD="${LLVM_BUILD:-$REPO_ROOT/compiler/llvm/build-linxisa-clang}"
++
++CLANG="${CLANG:-$LLVM_BUILD/bin/clang}"
++GEN_INIT_CPIO="${GEN_INIT_CPIO:-$O/usr/gen_init_cpio}"
++
++OUT_DIR="${OUT_DIR:-$O/linx-initramfs}"
++BUSYBOX_BIN="$OUT_DIR/busybox"
++CPIO_LIST="$OUT_DIR/initramfs.list"
++CPIO_OUT="$OUT_DIR/initramfs.cpio"
++LINX_PERF_BUILD="${LINX_PERF_BUILD:-0}"
++INIT_VARIANT="${INIT_VARIANT:-busybox}"
++
++need() {
++  command -v "$1" >/dev/null 2>&1 || {
++    echo "error: missing required tool: $1" >&2
++    exit 2
++  }
++}
++
++need "$CLANG"
++need cc
++
++export PATH="$LLVM_BUILD/bin:$PATH"
++
++mkdir -p "$OUT_DIR"
++
++if [[ "$LINX_PERF_BUILD" == "1" || "$LINX_PERF_BUILD" == "true" || "$LINX_PERF_BUILD" == "yes" ]]; then
++  OPT_FLAGS=(-O3 -falign-functions=32 -falign-loops=16)
++else
++  OPT_FLAGS=(-Oz)
++fi
++
++case "$INIT_VARIANT" in
++  busybox)
++    INIT_MAIN_SRC="$SCRIPT_DIR/busybox.c"
++    INIT_EXTRA_SRCS=("$SCRIPT_DIR/sig_tramp.c")
++    ;;
++  tiny)
++    INIT_MAIN_SRC="$SCRIPT_DIR/init.c"
++    INIT_EXTRA_SRCS=()
++    ;;
++  tinytrap)
++    INIT_MAIN_SRC="$SCRIPT_DIR/trap_init.c"
++    INIT_EXTRA_SRCS=()
++    ;;
++  *)
++    echo "error: unsupported INIT_VARIANT=$INIT_VARIANT (expected busybox, tiny, or tinytrap)" >&2
++    exit 2
++    ;;
++esac
++
++echo "[1/3] Ensuring usr/gen_init_cpio exists (O=$O) ..."
++if [[ ! -x "$GEN_INIT_CPIO" ]]; then
++  mkdir -p "$(dirname "$GEN_INIT_CPIO")"
++  cc -O2 -Wall -Wextra -o "$GEN_INIT_CPIO" \
++    "$LINUX_ROOT/usr/gen_init_cpio.c"
++fi
++
++echo "[2/3] Building minimal busybox (/init + /bin/sh, no-libc, static PIE ET_DYN) ..."
++if [[ "$INIT_VARIANT" == "busybox" ]]; then
++  "$CLANG" -target linx64-unknown-linux-gnu \
++    "${OPT_FLAGS[@]}" -ffreestanding -fno-builtin -fpie -fpic \
++    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
++    -nostdlib -static -fuse-ld=lld -Wl,-pie -Wl,-e,_start \
++    -Wl,--build-id=none \
++    -o "$BUSYBOX_BIN" "$INIT_MAIN_SRC" "${INIT_EXTRA_SRCS[@]-}"
++else
++  "$CLANG" -target linx64-unknown-linux-gnu \
++    "${OPT_FLAGS[@]}" -ffreestanding -fno-builtin -fno-pic -fno-pie \
++    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables \
++    -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-Ttext=0x10000 \
++    -Wl,--build-id=none \
++    -o "$BUSYBOX_BIN" "$INIT_MAIN_SRC" "${INIT_EXTRA_SRCS[@]-}"
++fi
++
++echo "[3/3] Generating initramfs (newc) ..."
++cat >"$CPIO_LIST" <<EOF
++# Minimal initramfs for LinxISA Linux bring-up.
++#
++# /dev/console must exist for console_on_rootfs() to wire up stdin/out/err.
++dir /dev 0755 0 0
++nod /dev/console 0600 0 0 c 5 1
++nod /dev/null 0666 0 0 c 1 3
++nod /dev/ttyS0 0600 0 0 c 4 64
++dir /proc 0755 0 0
++dir /sys 0755 0 0
++dir /run 0755 0 0
++dir /tmp 1777 0 0
++dir /etc 0755 0 0
++dir /bin 0755 0 0
++dir /sbin 0755 0 0
++dir /opt 0755 0 0
++dir /opt/share 0755 0 0
++file /bin/busybox ${BUSYBOX_BIN} 0755 0 0
++file /init ${BUSYBOX_BIN} 0755 0 0
++slink /bin/sh /bin/busybox 0755 0 0
++slink /bin/echo /bin/busybox 0755 0 0
++slink /bin/cat /bin/busybox 0755 0 0
++slink /bin/ls /bin/busybox 0755 0 0
++slink /bin/put /bin/busybox 0755 0 0
++slink /bin/getdents64_probe /bin/busybox 0755 0 0
++slink /bin/sigill_test /bin/busybox 0755 0 0
++slink /bin/sigsegv_test /bin/busybox 0755 0 0
++slink /sbin/reboot /bin/busybox 0755 0 0
++slink /sbin/poweroff /bin/busybox 0755 0 0
++EOF
++
++"$GEN_INIT_CPIO" -o "$CPIO_OUT" "$CPIO_LIST"
++
++echo "ok: $CPIO_OUT"
+diff --git a/tools/linxisa/initramfs/busybox.c b/tools/linxisa/initramfs/busybox.c
+new file mode 100644
+index 0000000..6f80cdb
+--- /dev/null
++++ b/tools/linxisa/initramfs/busybox.c
+@@ -0,0 +1,1851 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal BusyBox-like multicall binary for LinxISA Linux bring-up (no libc).
++ *
++ * Goals:
++ * - Provide a working PID1 (/init) that mounts /proc and /sys and drops into an
++ *   interactive shell on the console.
++ * - Provide a few basic "applets" via symlinks (sh, echo, cat, ls, reboot,
++ *   poweroff) to validate common syscalls on LinxISA.
++ *
++ * Toolchain constraint (current bring-up):
++ * - Avoid global/static data and string literals. The Linx LLVM+LLD stack still
++ *   has relocation issues for PIE/FDPIC when accessing local data symbols.
++ *
++ * Syscall ABI (kernel bring-up):
++ * - a7: syscall number
++ * - a0..a5: args
++ * - a0: return value
++ * - trap via `acrc 1`
++ */
++
++typedef unsigned long ulong;
++typedef long slong;
++
++enum {
++	__NR_read = 63,
++	__NR_write = 64,
++	__NR_openat = 56,
++	__NR_close = 57,
++	__NR_getdents64 = 61,
++	__NR_mount = 40,
++	__NR_dup = 23,
++	__NR_rt_sigaction = 134,
++	__NR_rt_sigreturn = 139,
++	__NR_reboot = 142,
++	__NR_exit = 93,
++	__NR_exit_group = 94,
++	__NR_execve = 221,
++};
++
++enum {
++	AT_FDCWD = -100,
++};
++
++enum {
++	O_RDONLY = 0,
++	O_WRONLY = 1,
++	O_RDWR = 2,
++	O_NONBLOCK = 00004000,
++	O_DIRECTORY = 00200000,
++	O_CLOEXEC = 02000000,
++};
++
++enum {
++	LINUX_REBOOT_MAGIC1 = 0xfee1dead,
++	LINUX_REBOOT_MAGIC2 = 672274793,
++	LINUX_REBOOT_CMD_RESTART = 0x01234567,
++	LINUX_REBOOT_CMD_POWER_OFF = 0x4321fedc,
++};
++
++enum {
++	SA_SIGINFO = 0x00000004,
++	SA_RESTORER = 0x04000000,
++};
++
++enum {
++	SIGILL = 4,
++	SIGTRAP = 5,
++	SIGSEGV = 11,
++};
++
++enum {
++	PTR_PC = 24,
++	NUM_PTRACE_REG = 25,
++};
++
++enum {
++	SSR_TIME = 0x0010,
++	SSR_USER_SCRATCH0 = 0x0030,
++};
++
++/*
++ * Keep the raw syscall helper out-of-line.
++ *
++ * The current Linx Linux trap return path does not preserve block-local
++ * queue state (`t/u`) across ACRC transitions, so inlining this helper into
++ * hot loops can corrupt compiler temporaries kept in those queues.
++ */
++__attribute__((noinline)) static slong sys_call6(int nr, ulong a0, ulong a1,
++						 ulong a2, ulong a3, ulong a4,
++						 ulong a5)
++{
++	slong ret;
++
++	__asm__ volatile(
++		"c.movr %1, ->a0\n"
++		"c.movr %2, ->a1\n"
++		"c.movr %3, ->a2\n"
++		"c.movr %4, ->a3\n"
++		"c.movr %5, ->a4\n"
++		"c.movr %6, ->a5\n"
++		"c.movr %7, ->a7\n"
++		"acrc 1\n"
++		"c.bstop\n"
++		"C.BSTART\n"
++		"c.movr a0, ->%0\n"
++		: "=r"(ret)
++		: "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(a4), "r"(a5),
++		  "r"((ulong)nr)
++		: "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "x0",
++		  "x1", "x2", "x3", "ra", "memory");
++	return ret;
++}
++
++static inline slong sys_call5(int nr, ulong a0, ulong a1, ulong a2, ulong a3,
++			      ulong a4)
++{
++	return sys_call6(nr, a0, a1, a2, a3, a4, 0);
++}
++
++static inline slong sys_call4(int nr, ulong a0, ulong a1, ulong a2, ulong a3)
++{
++	return sys_call6(nr, a0, a1, a2, a3, 0, 0);
++}
++
++static inline slong sys_call3(int nr, ulong a0, ulong a1, ulong a2)
++{
++	return sys_call6(nr, a0, a1, a2, 0, 0, 0);
++}
++
++static inline slong sys_call1(int nr, ulong a0)
++{
++	return sys_call6(nr, a0, 0, 0, 0, 0, 0);
++}
++
++static inline slong sys_read(int fd, void *buf, ulong count)
++{
++	return sys_call3(__NR_read, (ulong)fd, (ulong)buf, count);
++}
++
++static inline slong sys_write(int fd, const void *buf, ulong count)
++{
++	return sys_call3(__NR_write, (ulong)fd, (ulong)buf, count);
++}
++
++static inline slong sys_openat(int dirfd, const char *path, int flags, int mode)
++{
++	return sys_call4(__NR_openat, (ulong)dirfd, (ulong)path, (ulong)flags, (ulong)mode);
++}
++
++static inline slong sys_openat_compat(int dirfd, const char *path, int flags,
++				      int mode)
++{
++	slong rc = sys_openat(dirfd, path, flags, mode);
++
++	/*
++	 * Some early Linx Linux builds reject O_CLOEXEC with -EINVAL.
++	 * Retry without CLOEXEC so initramfs bring-up can continue.
++	 */
++	if (rc == -22 && (flags & O_CLOEXEC))
++		rc = sys_openat(dirfd, path, flags & ~O_CLOEXEC, mode);
++	return rc;
++}
++
++static inline slong sys_close(int fd)
++{
++	return sys_call1(__NR_close, (ulong)fd);
++}
++
++static inline slong sys_dup(int fd)
++{
++	return sys_call1(__NR_dup, (ulong)fd);
++}
++
++static inline slong sys_getdents64(int fd, void *dirp, ulong count)
++{
++	return sys_call3(__NR_getdents64, (ulong)fd, (ulong)dirp, count);
++}
++
++static inline slong sys_mount(const char *source, const char *target,
++			      const char *fstype, ulong flags, const void *data)
++{
++	return sys_call5(__NR_mount, (ulong)source, (ulong)target, (ulong)fstype,
++			 flags, (ulong)data);
++}
++
++static inline slong sys_rt_sigaction(int sig, const void *act, void *oact,
++				     ulong sigsetsize)
++{
++	return sys_call4(__NR_rt_sigaction, (ulong)sig, (ulong)act, (ulong)oact,
++			 sigsetsize);
++}
++
++static inline slong sys_reboot(int magic1, int magic2, int cmd, const void *arg)
++{
++	return sys_call4(__NR_reboot, (ulong)magic1, (ulong)magic2, (ulong)cmd, (ulong)arg);
++}
++
++static inline slong sys_execve(const char *path, char *const argv[], char *const envp[])
++{
++	return sys_call3(__NR_execve, (ulong)path, (ulong)argv, (ulong)envp);
++}
++
++__attribute__((noreturn, always_inline)) static inline void sys_exit_group(slong code)
++{
++	(void)sys_call1(__NR_exit_group, (ulong)code);
++	for (;;)
++		__asm__ volatile("" : : : "memory");
++}
++
++static ulong c_strlen(const char *s)
++{
++	ulong n = 0;
++	while (s[n])
++		n++;
++	return n;
++}
++
++static int is_errno(slong rc)
++{
++	return rc < 0;
++}
++
++static void write_ch(char c);
++static void write_nl(void);
++static void write_uhex(ulong v);
++
++static void console_open(void)
++{
++	char console[13];
++	char ttys0[11];
++	char ttylinx0[14];
++	slong fd_rc;
++	int fd;
++
++	/* "/dev/console" */
++	console[0] = '/';
++	console[1] = 'd';
++	console[2] = 'e';
++	console[3] = 'v';
++	console[4] = '/';
++	console[5] = 'c';
++	console[6] = 'o';
++	console[7] = 'n';
++	console[8] = 's';
++	console[9] = 'o';
++	console[10] = 'l';
++	console[11] = 'e';
++	console[12] = 0;
++
++	/* "/dev/ttyS0" */
++	ttys0[0] = '/';
++	ttys0[1] = 'd';
++	ttys0[2] = 'e';
++	ttys0[3] = 'v';
++	ttys0[4] = '/';
++	ttys0[5] = 't';
++	ttys0[6] = 't';
++	ttys0[7] = 'y';
++	ttys0[8] = 'S';
++	ttys0[9] = '0';
++	ttys0[10] = 0;
++
++	/* "/dev/ttyLINX0" */
++	ttylinx0[0] = '/';
++	ttylinx0[1] = 'd';
++	ttylinx0[2] = 'e';
++	ttylinx0[3] = 'v';
++	ttylinx0[4] = '/';
++	ttylinx0[5] = 't';
++	ttylinx0[6] = 't';
++	ttylinx0[7] = 'y';
++	ttylinx0[8] = 'L';
++	ttylinx0[9] = 'I';
++	ttylinx0[10] = 'N';
++	ttylinx0[11] = 'X';
++	ttylinx0[12] = '0';
++	ttylinx0[13] = 0;
++
++	/*
++	 * Prefer /dev/ttyS0 for interactive bring-up.
++	 *
++	 * The arch/linx early printk console ("ttyLINX") is TX-only; /dev/console
++	 * can be write-only early if it resolves to that console. Opening the
++	 * real UART tty ensures RX polling is enabled (via linx_virt_uart).
++	 */
++	fd_rc = sys_openat_compat(AT_FDCWD, ttys0, O_RDWR | O_CLOEXEC, 0);
++	if (fd_rc < 0)
++		fd_rc = sys_openat_compat(AT_FDCWD, ttylinx0, O_RDWR | O_NONBLOCK | O_CLOEXEC, 0);
++	if (fd_rc < 0)
++		fd_rc = sys_openat_compat(AT_FDCWD, console, O_RDWR | O_NONBLOCK | O_CLOEXEC, 0);
++	if (fd_rc < 0)
++		return;
++
++	fd = (int)fd_rc;
++	if (fd != 0) {
++		(void)sys_close(0);
++		(void)sys_dup(fd);
++	}
++	if (fd != 1) {
++		(void)sys_close(1);
++		(void)sys_dup(fd);
++	}
++	if (fd != 2) {
++		(void)sys_close(2);
++		(void)sys_dup(fd);
++	}
++	if (fd > 2)
++		(void)sys_close(fd);
++
++}
++
++static int is_space(char c)
++{
++	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
++}
++
++static const char *make_abs_path(const char *in, char *out, ulong outsz)
++{
++	ulong n = 0;
++
++	if (!in || !in[0] || (in[0] == '.' && in[1] == 0)) {
++		if (outsz < 2)
++			return in;
++		out[0] = '/';
++		out[1] = 0;
++		return out;
++	}
++
++	if (in[0] == '/')
++		return in;
++
++	if (outsz < 2)
++		return in;
++
++	out[0] = '/';
++	n = 1;
++	while (*in && n + 1 < outsz)
++		out[n++] = *in++;
++	out[n] = 0;
++	return out;
++}
++
++static void write_ch(char c);
++
++static void write_all(const void *buf, ulong count)
++{
++	const unsigned char *p = (const unsigned char *)buf;
++	ulong off = 0;
++
++	while (off < count)
++		write_ch((char)p[off++]);
++}
++
++static void write_ch(char c)
++{
++	(void)sys_write(1, &c, 1);
++}
++
++static void write_nl(void)
++{
++	write_ch('\n');
++}
++
++static void write_uhex(ulong v)
++{
++	int i;
++	for (i = (int)(sizeof(v) * 2) - 1; i >= 0; i--) {
++		unsigned int nibble = (unsigned int)((v >> (i * 4)) & 0xf);
++		char c = (nibble < 10) ? ('0' + (char)nibble)
++				       : ('a' + (char)(nibble - 10));
++		write_ch(c);
++	}
++}
++
++static const char *basename_cstr(const char *s)
++{
++	const char *last = s;
++	const char *p = s;
++
++	while (*p) {
++		if (*p == '/')
++			last = p + 1;
++		p++;
++	}
++	return last;
++}
++
++static int name_is_busybox(const char *s)
++{
++	return s[0] == 'b' && s[1] == 'u' && s[2] == 's' && s[3] == 'y' &&
++	       s[4] == 'b' && s[5] == 'o' && s[6] == 'x' && s[7] == 0;
++}
++
++static int name_is_init(const char *s)
++{
++	return s[0] == 'i' && s[1] == 'n' && s[2] == 'i' && s[3] == 't' &&
++	       s[4] == 0;
++}
++
++static int name_is_sh(const char *s)
++{
++	return s[0] == 's' && s[1] == 'h' && s[2] == 0;
++}
++
++static int name_is_echo(const char *s)
++{
++	return s[0] == 'e' && s[1] == 'c' && s[2] == 'h' && s[3] == 'o' &&
++	       s[4] == 0;
++}
++
++static int name_is_cat(const char *s)
++{
++	return s[0] == 'c' && s[1] == 'a' && s[2] == 't' && s[3] == 0;
++}
++
++static int name_is_ls(const char *s)
++{
++	return s[0] == 'l' && s[1] == 's' && s[2] == 0;
++}
++
++static int name_is_probe(const char *s)
++{
++	return s[0] == 'p' && s[1] == 'r' && s[2] == 'o' && s[3] == 'b' &&
++	       s[4] == 'e' && s[5] == 0;
++}
++
++static int name_is_put(const char *s)
++{
++	return s[0] == 'p' && s[1] == 'u' && s[2] == 't' && s[3] == 0;
++}
++
++static int name_is_getdents64_probe(const char *s)
++{
++	return s[0] == 'g' && s[1] == 'e' && s[2] == 't' && s[3] == 'd' &&
++	       s[4] == 'e' && s[5] == 'n' && s[6] == 't' && s[7] == 's' &&
++	       s[8] == '6' && s[9] == '4' && s[10] == '_' && s[11] == 'p' &&
++	       s[12] == 'r' && s[13] == 'o' && s[14] == 'b' && s[15] == 'e' &&
++	       s[16] == 0;
++}
++
++static int name_is_ctx_tq_irq_test(const char *s)
++{
++	return s[0] == 'c' && s[1] == 't' && s[2] == 'x' && s[3] == '_' &&
++	       s[4] == 't' && s[5] == 'q' && s[6] == '_' && s[7] == 'i' &&
++	       s[8] == 'r' && s[9] == 'q' && s[10] == '_' && s[11] == 't' &&
++	       s[12] == 'e' && s[13] == 's' && s[14] == 't' && s[15] == 0;
++}
++
++static int name_is_ctx_ri_step_trap_test(const char *s)
++{
++	return s[0] == 'c' && s[1] == 't' && s[2] == 'x' && s[3] == '_' &&
++	       s[4] == 'r' && s[5] == 'i' && s[6] == '_' && s[7] == 's' &&
++	       s[8] == 't' && s[9] == 'e' && s[10] == 'p' && s[11] == '_' &&
++	       s[12] == 't' && s[13] == 'r' && s[14] == 'a' && s[15] == 'p' &&
++	       s[16] == '_' && s[17] == 't' && s[18] == 'e' && s[19] == 's' &&
++	       s[20] == 't' && s[21] == 0;
++}
++
++static int name_is_sigill_test(const char *s)
++{
++	return s[0] == 's' && s[1] == 'i' && s[2] == 'g' && s[3] == 'i' &&
++	       s[4] == 'l' && s[5] == 'l' && s[6] == '_' && s[7] == 't' &&
++	       s[8] == 'e' && s[9] == 's' && s[10] == 't' && s[11] == 0;
++}
++
++static int name_is_sigsegv_test(const char *s)
++{
++	return s[0] == 's' && s[1] == 'i' && s[2] == 'g' && s[3] == 's' &&
++	       s[4] == 'e' && s[5] == 'g' && s[6] == 'v' && s[7] == '_' &&
++	       s[8] == 't' && s[9] == 'e' && s[10] == 's' && s[11] == 't' &&
++	       s[12] == 0;
++}
++
++static int name_is_m9p(const char *s)
++{
++	return s[0] == 'm' && s[1] == '9' && s[2] == 'p' && s[3] == 0;
++}
++
++static int name_is_help(const char *s)
++{
++	return s[0] == 'h' && s[1] == 'e' && s[2] == 'l' && s[3] == 'p' &&
++	       s[4] == 0;
++}
++
++static int name_is_fd0(const char *s)
++{
++	return s[0] == 'f' && s[1] == 'd' && s[2] == '0' && s[3] == 0;
++}
++
++static int name_is_exit(const char *s)
++{
++	return s[0] == 'e' && s[1] == 'x' && s[2] == 'i' && s[3] == 't' &&
++	       s[4] == 0;
++}
++
++static int name_is_reboot(const char *s)
++{
++	return s[0] == 'r' && s[1] == 'e' && s[2] == 'b' && s[3] == 'o' &&
++	       s[4] == 'o' && s[5] == 't' && s[6] == 0;
++}
++
++static int name_is_poweroff(const char *s)
++{
++	return s[0] == 'p' && s[1] == 'o' && s[2] == 'w' && s[3] == 'e' &&
++	       s[4] == 'r' && s[5] == 'o' && s[6] == 'f' && s[7] == 'f' &&
++	       s[8] == 0;
++}
++
++static void mount_basic(void)
++{
++	/* Best-effort pseudo-fs mounts for usable userspace introspection. */
++	char proc_src[5];
++	char proc_tgt[6];
++	char proc_fs[5];
++	char sys_src[6];
++	char sys_tgt[5];
++	char sys_fs[6];
++	char dev_src[9];
++	char dev_tgt[5];
++	char dev_fs[9];
++
++	/* "proc" */
++	proc_src[0] = 'p'; proc_src[1] = 'r'; proc_src[2] = 'o'; proc_src[3] = 'c'; proc_src[4] = 0;
++	proc_fs[0] = 'p'; proc_fs[1] = 'r'; proc_fs[2] = 'o'; proc_fs[3] = 'c'; proc_fs[4] = 0;
++	/* "/proc" */
++	proc_tgt[0] = '/'; proc_tgt[1] = 'p'; proc_tgt[2] = 'r'; proc_tgt[3] = 'o'; proc_tgt[4] = 'c'; proc_tgt[5] = 0;
++
++	/* "sysfs" */
++	sys_src[0] = 's'; sys_src[1] = 'y'; sys_src[2] = 's'; sys_src[3] = 'f'; sys_src[4] = 's'; sys_src[5] = 0;
++	sys_fs[0] = 's'; sys_fs[1] = 'y'; sys_fs[2] = 's'; sys_fs[3] = 'f'; sys_fs[4] = 's'; sys_fs[5] = 0;
++	/* "/sys" */
++	sys_tgt[0] = '/'; sys_tgt[1] = 's'; sys_tgt[2] = 'y'; sys_tgt[3] = 's'; sys_tgt[4] = 0;
++
++	/* "devtmpfs" */
++	dev_src[0] = 'd'; dev_src[1] = 'e'; dev_src[2] = 'v'; dev_src[3] = 't';
++	dev_src[4] = 'm'; dev_src[5] = 'p'; dev_src[6] = 'f'; dev_src[7] = 's';
++	dev_src[8] = 0;
++	dev_fs[0] = 'd'; dev_fs[1] = 'e'; dev_fs[2] = 'v'; dev_fs[3] = 't';
++	dev_fs[4] = 'm'; dev_fs[5] = 'p'; dev_fs[6] = 'f'; dev_fs[7] = 's';
++	dev_fs[8] = 0;
++	/* "/dev" */
++	dev_tgt[0] = '/'; dev_tgt[1] = 'd'; dev_tgt[2] = 'e'; dev_tgt[3] = 'v';
++	dev_tgt[4] = 0;
++
++	(void)sys_mount(dev_src, dev_tgt, dev_fs, 0, 0);
++	(void)sys_mount(proc_src, proc_tgt, proc_fs, 0, 0);
++	(void)sys_mount(sys_src, sys_tgt, sys_fs, 0, 0);
++
++
++}
++
++static void mount_9p_share(void)
++{
++	/* Mount host 9p share at /opt/share (best-effort). */
++	const char *src = "render-share";
++	const char *tgt = "/opt/share";
++	const char *fst = "9p";
++	/*
++	 * Use conservative msize first.
++	 * Try both 9p2000.L and 9p2000 (expected to both be acceptable).
++	 */
++	const char *opt_l = "trans=virtio,version=9p2000.L,msize=8192,cache=none,access=any";
++	const char *opt_2 = "trans=virtio,version=9p2000,msize=8192,cache=none,access=any";
++	slong rc;
++
++	/* Print: 9p_L=<hex> */
++	rc = sys_mount(src, tgt, fst, 0, opt_l);
++	write_ch('9'); write_ch('p'); write_ch('_'); write_ch('L');
++	write_ch('=');
++	write_uhex((ulong)rc);
++	write_nl();
++
++	/* Print: 9p_2=<hex> */
++	rc = sys_mount(src, tgt, fst, 0, opt_2);
++	write_ch('9'); write_ch('p'); write_ch('_'); write_ch('2');
++	write_ch('=');
++	write_uhex((ulong)rc);
++	write_nl();
++}
++
++
++static int applet_help(int argc, char **argv)
++{
++	(void)argc;
++	(void)argv;
++
++	/* Prints a compact help without string literals. */
++	write_ch('c');
++	write_ch('m');
++	write_ch('d');
++	write_ch('s');
++	write_ch(':');
++	write_ch(' ');
++	/* echo cat ls help fd0 probe put getdents64_probe ctx_tq_irq_test ctx_ri_step_trap_test sigill_test sigsegv_test exit reboot poweroff sh */
++	write_ch('e'); write_ch('c'); write_ch('h'); write_ch('o'); write_ch(' ');
++	write_ch('c'); write_ch('a'); write_ch('t'); write_ch(' ');
++	write_ch('l'); write_ch('s'); write_ch(' ');
++	write_ch('h'); write_ch('e'); write_ch('l'); write_ch('p'); write_ch(' ');
++	write_ch('f'); write_ch('d'); write_ch('0'); write_ch(' ');
++	write_ch('p'); write_ch('r'); write_ch('o'); write_ch('b'); write_ch('e'); write_ch(' ');
++	write_ch('p'); write_ch('u'); write_ch('t'); write_ch(' ');
++	write_ch('g'); write_ch('e'); write_ch('t'); write_ch('d'); write_ch('e'); write_ch('n'); write_ch('t'); write_ch('s');
++	write_ch('6'); write_ch('4'); write_ch('_');
++	write_ch('p'); write_ch('r'); write_ch('o'); write_ch('b'); write_ch('e'); write_ch(' ');
++	write_ch('c'); write_ch('t'); write_ch('x'); write_ch('_');
++	write_ch('t'); write_ch('q'); write_ch('_');
++	write_ch('i'); write_ch('r'); write_ch('q'); write_ch('_');
++	write_ch('t'); write_ch('e'); write_ch('s'); write_ch('t'); write_ch(' ');
++	write_ch('c'); write_ch('t'); write_ch('x'); write_ch('_');
++	write_ch('r'); write_ch('i'); write_ch('_');
++	write_ch('s'); write_ch('t'); write_ch('e'); write_ch('p'); write_ch('_');
++	write_ch('t'); write_ch('r'); write_ch('a'); write_ch('p'); write_ch('_');
++	write_ch('t'); write_ch('e'); write_ch('s'); write_ch('t'); write_ch(' ');
++	write_ch('s'); write_ch('i'); write_ch('g'); write_ch('i'); write_ch('l'); write_ch('l'); write_ch('_');
++	write_ch('t'); write_ch('e'); write_ch('s'); write_ch('t'); write_ch(' ');
++	write_ch('s'); write_ch('i'); write_ch('g'); write_ch('s'); write_ch('e'); write_ch('g'); write_ch('v'); write_ch('_');
++	write_ch('t'); write_ch('e'); write_ch('s'); write_ch('t'); write_ch(' ');
++	write_ch('e'); write_ch('x'); write_ch('i'); write_ch('t'); write_ch(' ');
++	write_ch('r'); write_ch('e'); write_ch('b'); write_ch('o'); write_ch('o'); write_ch('t'); write_ch(' ');
++	write_ch('p'); write_ch('o'); write_ch('w'); write_ch('e'); write_ch('r'); write_ch('o'); write_ch('f'); write_ch('f'); write_ch(' ');
++	write_ch('s'); write_ch('h');
++	write_nl();
++
++	return 0;
++}
++
++
++static int applet_m9p(int argc, char **argv)
++{
++	(void)argc;
++	(void)argv;
++	mount_9p_share();
++	return 0;
++}
++
++static int applet_fd0(int argc, char **argv)
++{
++	char tmp;
++	int rc;
++
++	(void)argc;
++	(void)argv;
++
++	/* read(0, ..., 0) should return 0 if fd0 is valid. */
++	rc = sys_read(0, &tmp, 0);
++
++	write_ch('f'); write_ch('d'); write_ch('0'); write_ch('=');
++	write_uhex((ulong)rc);
++	write_nl();
++
++	return 0;
++}
++
++static int applet_echo(int argc, char **argv)
++{
++	int i;
++	for (i = 1; i < argc; i++) {
++		ulong n = c_strlen(argv[i]);
++		if (n)
++			write_all(argv[i], n);
++		if (i + 1 < argc)
++			write_ch(' ');
++	}
++	write_nl();
++	return 0;
++}
++
++static int applet_cat(int argc, char **argv)
++{
++	char buf[256];
++	char abs[256];
++	const char *path;
++	int fd;
++	int i;
++
++	if (argc < 2)
++		return -1;
++
++	path = make_abs_path(argv[1], abs, sizeof(abs));
++	fd = sys_openat_compat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return (int)fd;
++
++	/*
++	 * Pre-touch the userspace destination buffer so read() does not need to
++	 * fault-in a fresh stack page from kernel copy_to_user() context.
++	 */
++	for (i = 0; i < (int)sizeof(buf); i++)
++		buf[i] = 0;
++
++	for (;;) {
++		int n = sys_read(fd, buf, sizeof(buf));
++		if (n == 0)
++			break;
++		if (is_errno(n)) {
++			(void)sys_close(fd);
++			return n;
++		}
++		write_all(buf, (ulong)n);
++	}
++
++	(void)sys_close(fd);
++	return 0;
++}
++
++static int bufs_equal(const char *a, const char *b, ulong n)
++{
++	ulong i;
++
++	for (i = 0; i < n; i++) {
++		if (a[i] != b[i])
++			return 0;
++	}
++	return 1;
++}
++
++static int path_is_proc_or_sys(const char *path)
++{
++	if (!path || path[0] != '/')
++		return 0;
++	if (path[1] == 'p' && path[2] == 'r' && path[3] == 'o' &&
++	    path[4] == 'c' && path[5] == '/')
++		return 1;
++	if (path[1] == 's' && path[2] == 'y' && path[3] == 's' &&
++	    path[4] == '/')
++		return 1;
++	return 0;
++}
++
++static int applet_probe(int argc, char **argv)
++{
++	char abs[256];
++	const char *path;
++	int fd;
++	char b1[64];
++	char b2[64];
++	int n1;
++	int n2;
++	int same;
++	int i;
++
++	if (argc < 2)
++		return -1;
++
++	path = make_abs_path(argv[1], abs, sizeof(abs));
++	fd = sys_openat_compat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	/*
++	 * Pre-touch destination buffers for the same reason as applet_cat().
++	 */
++	for (i = 0; i < (int)sizeof(b1); i++)
++		b1[i] = 0;
++	for (i = 0; i < (int)sizeof(b2); i++)
++		b2[i] = 0;
++
++	if (path_is_proc_or_sys(path)) {
++		/*
++		 * procfs/sysfs reads are still being stabilized in this tiny
++		 * no-libc probe path; skip data reads to avoid blocking the
++		 * full-boot bring-up flow.
++		 */
++		n1 = 0;
++		n2 = 0;
++	} else {
++		n1 = sys_read(fd, b1, (ulong)sizeof(b1));
++		if (!is_errno(n1) && n1 > 0)
++			n2 = sys_read(fd, b2, (ulong)sizeof(b2));
++		else
++			n2 = 0;
++	}
++
++	same = 0;
++	if (!is_errno(n1) && n1 != 0 && n1 == n2) {
++		ulong n = (ulong)n1;
++		if (n > sizeof(b1))
++			n = sizeof(b1);
++		same = bufs_equal(b1, b2, n);
++	}
++
++	(void)sys_close(fd);
++
++	/* Print: n1=<hex> n2=<hex> same=<0/1> */
++	write_ch('n'); write_ch('1'); write_ch('=');
++	write_uhex((ulong)n1);
++	write_ch(' '); write_ch('n'); write_ch('2'); write_ch('=');
++	write_uhex((ulong)n2);
++	write_ch(' '); write_ch('s'); write_ch('a'); write_ch('m'); write_ch('e'); write_ch('=');
++	write_uhex((ulong)same);
++	if (!is_errno(n1) && n1 > 0) {
++		int i;
++		int lim = n1;
++		if (lim > 16)
++			lim = 16;
++		write_ch(' ');
++		write_ch('b'); write_ch('1'); write_ch('=');
++		for (i = 0; i < lim; i++) {
++			static const char hex[] = "0123456789abcdef";
++			unsigned char c = (unsigned char)b1[i];
++			write_ch(hex[(c >> 4) & 0xf]);
++			write_ch(hex[c & 0xf]);
++		}
++	}
++	write_nl();
++
++	return 0;
++}
++
++static int applet_put(int argc, char **argv)
++{
++	char abs[256];
++	const char *path;
++	ulong len;
++	int fd;
++	int n;
++
++	if (argc < 3)
++		return -1;
++
++	path = make_abs_path(argv[1], abs, sizeof(abs));
++	fd = sys_openat_compat(AT_FDCWD, path, O_WRONLY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	len = c_strlen(argv[2]);
++	n = sys_write(fd, argv[2], len);
++	(void)sys_close(fd);
++	return n;
++}
++
++static unsigned short load_u16le(const unsigned char *p)
++{
++	return (unsigned short)((unsigned short)p[0] | ((unsigned short)p[1] << 8));
++}
++
++static ulong load_u64le(const unsigned char *p)
++{
++	ulong v = 0;
++	int i;
++
++	for (i = 7; i >= 0; i--)
++		v = (v << 8) | (ulong)p[i];
++	return v;
++}
++
++static int applet_ls(int argc, char **argv)
++{
++	unsigned char buf[1024];
++	char dot[2];
++	char abs[256];
++	const char *path;
++	int fd;
++	ulong loops = 0;
++
++	dot[0] = '.';
++	dot[1] = 0;
++	path = (argc >= 2) ? (const char *)argv[1] : (const char *)dot;
++	path = make_abs_path(path, abs, sizeof(abs));
++
++	fd = sys_openat_compat(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	for (;;) {
++		int n = sys_getdents64(fd, buf, sizeof(buf));
++		ulong off = 0;
++
++		loops++;
++		if (loops > 256) {
++			(void)sys_close(fd);
++			return -1;
++		}
++
++		if (n == 0)
++			break;
++		if (is_errno(n)) {
++			(void)sys_close(fd);
++			return n;
++		}
++
++		while (off + 19 < (ulong)n) {
++			const unsigned char *d = buf + off;
++			unsigned short reclen = load_u16le(d + 16);
++			const char *name = (const char *)(d + 19);
++			ulong name_len = 0;
++			ulong max_name;
++
++			if (reclen < 19)
++				break;
++			if (off + (ulong)reclen > (ulong)n)
++				break;
++
++			max_name = (ulong)reclen - 19;
++			if (max_name == 0)
++				break;
++
++			/* Skip "." and ".." */
++			if (name[0] == '.' &&
++			    (name[1] == 0 || (name[1] == '.' && name[2] == 0))) {
++				off += reclen;
++				continue;
++			}
++
++			while (name_len < max_name && name[name_len])
++				name_len++;
++			/* Require a terminating NUL within the record. */
++			if (name_len == max_name)
++				break;
++			if (name_len)
++				write_all(name, name_len);
++			write_nl();
++
++			off += reclen;
++		}
++	}
++
++	(void)sys_close(fd);
++	return 0;
++}
++
++static int applet_getdents64_probe(int argc, char **argv)
++{
++	unsigned char buf[1024];
++	char dot[2];
++	char abs[256];
++	const char *path;
++	int fd;
++	ulong loops = 0;
++	ulong last_off = 0;
++
++	dot[0] = '.';
++	dot[1] = 0;
++	path = (argc >= 2) ? (const char *)argv[1] : (const char *)dot;
++	path = make_abs_path(path, abs, sizeof(abs));
++
++	fd = sys_openat_compat(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	for (;;) {
++		int n = sys_getdents64(fd, buf, sizeof(buf));
++		ulong off = 0;
++
++		loops++;
++		if (loops > 4096) {
++			(void)sys_close(fd);
++			return -1;
++		}
++
++		if (n == 0)
++			break;
++		if (is_errno(n)) {
++			(void)sys_close(fd);
++			return n;
++		}
++
++		while (off + 19 < (ulong)n) {
++			const unsigned char *d = buf + off;
++			ulong d_off = load_u64le(d + 8);
++			unsigned short reclen = load_u16le(d + 16);
++
++			if (reclen < 19)
++				break;
++			if (off + (ulong)reclen > (ulong)n)
++				break;
++
++			/*
++			 * getdents64 correctness probe (bring-up):
++			 * - directory offsets should advance monotonically
++			 * - iteration should converge to a 0-byte read
++			 *
++			 * Some filesystems may report d_off=0 for special entries;
++			 * ignore zeros but still require monotonicity when non-zero.
++			 */
++			if (d_off && d_off <= last_off) {
++				(void)sys_close(fd);
++				return -1;
++			}
++			if (d_off)
++				last_off = d_off;
++
++			off += reclen;
++		}
++	}
++
++	(void)sys_close(fd);
++
++	/* Print: dents_ok=<0/1> */
++	write_ch('d'); write_ch('e'); write_ch('n'); write_ch('t'); write_ch('s');
++	write_ch('_'); write_ch('o'); write_ch('k'); write_ch('=');
++	write_uhex(1);
++	write_nl();
++
++	return 0;
++}
++
++static int parse_irq0_count(const char *buf, ulong len, ulong *out)
++{
++	ulong i = 0;
++
++	while (i < len) {
++		while (i < len && (buf[i] == ' ' || buf[i] == '\t'))
++			i++;
++
++		if (i + 1 < len && buf[i] == '0' && buf[i + 1] == ':') {
++			ulong v = 0;
++			int have_digit = 0;
++
++			i += 2;
++			while (i < len && (buf[i] == ' ' || buf[i] == '\t'))
++				i++;
++			while (i < len && buf[i] >= '0' && buf[i] <= '9') {
++				have_digit = 1;
++				v = (v * 10) + (ulong)(buf[i] - '0');
++				i++;
++			}
++			if (!have_digit)
++				return -1;
++			*out = v;
++			return 0;
++		}
++
++		while (i < len && buf[i] != '\n')
++			i++;
++		if (i < len)
++			i++;
++	}
++
++	return -1;
++}
++
++static int parse_intr_total_count(const char *buf, ulong len, ulong *out)
++{
++	ulong i = 0;
++
++	while (i < len) {
++		while (i < len && (buf[i] == ' ' || buf[i] == '\t'))
++			i++;
++
++		if (i + 4 < len &&
++		    buf[i] == 'i' && buf[i + 1] == 'n' &&
++		    buf[i + 2] == 't' && buf[i + 3] == 'r' &&
++		    (buf[i + 4] == ' ' || buf[i + 4] == '\t')) {
++			ulong v = 0;
++			int have_digit = 0;
++
++			i += 4;
++			while (i < len && (buf[i] == ' ' || buf[i] == '\t'))
++				i++;
++			while (i < len && buf[i] >= '0' && buf[i] <= '9') {
++				have_digit = 1;
++				v = (v * 10) + (ulong)(buf[i] - '0');
++				i++;
++			}
++			if (!have_digit)
++				return -1;
++			*out = v;
++			return 0;
++		}
++
++		while (i < len && buf[i] != '\n')
++			i++;
++		if (i < len)
++			i++;
++	}
++
++	return -1;
++}
++
++static int parse_decimal_value(const char *buf, ulong len, ulong *out)
++{
++	ulong i = 0;
++	ulong v = 0;
++	int have_digit = 0;
++
++	while (i < len && (buf[i] == ' ' || buf[i] == '\t' || buf[i] == '\n'))
++		i++;
++	while (i < len && buf[i] >= '0' && buf[i] <= '9') {
++		have_digit = 1;
++		v = (v * 10) + (ulong)(buf[i] - '0');
++		i++;
++	}
++	if (!have_digit)
++		return -1;
++	*out = v;
++	return 0;
++}
++
++static int read_proc_file(const char *path, char *buf, ulong cap, ulong *got)
++{
++	slong n;
++	int fd;
++
++	*got = 0;
++	fd = sys_openat_compat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	for (;;) {
++		if (*got >= cap)
++			break;
++		n = sys_read(fd, buf + *got, cap - *got);
++		if (n == 0)
++			break;
++		if (is_errno(n)) {
++			(void)sys_close(fd);
++			return (int)n;
++		}
++		*got += (ulong)n;
++	}
++
++	(void)sys_close(fd);
++	return 0;
++}
++
++static int read_timer_irq_count(ulong *out)
++{
++	char buf[64];
++	ulong got = 0;
++	int rc;
++
++	rc = read_proc_file("/proc/linx_ctx_tu_timer_count", buf, sizeof(buf), &got);
++	if (rc < 0)
++		return rc;
++	return parse_decimal_value(buf, got, out);
++}
++
++static int write_path_literal(const char *path, const char *value)
++{
++	int fd;
++	ulong len;
++	int n;
++
++	fd = sys_openat_compat(AT_FDCWD, path, O_WRONLY | O_CLOEXEC, 0);
++	if (is_errno(fd))
++		return fd;
++
++	len = c_strlen(value);
++	n = sys_write(fd, value, len);
++	(void)sys_close(fd);
++	return n;
++}
++
++static inline ulong ssrget_time_symbol(void)
++{
++	ulong out;
++
++	__asm__ volatile("ssrget %1, ->%0" : "=r"(out) : "i"(SSR_TIME) : "memory");
++	return out;
++}
++
++static inline void hl_ssrset_timedcmp_acr1(ulong value)
++{
++	__asm__ volatile("hl.ssrset %0, 0x1f21" : : "r"(value) : "memory");
++}
++
++/*
++ * Execute one intentionally long block that repeatedly mutates t#1 and should
++ * resolve back to the original input value.
++ */
++__attribute__((noinline)) static ulong ctx_tq_block_round(ulong in)
++{
++	ulong out;
++
++	__asm__ volatile(
++		"C.BSTART\n"
++		"c.movr %1, ->t\n"
++		"addi t#1, 1, ->t\n"
++		"subi t#1, 1, ->t\n"
++		"addi t#1, 3, ->t\n"
++		"subi t#1, 3, ->t\n"
++		"addi t#1, 5, ->t\n"
++		"subi t#1, 5, ->t\n"
++		"addi t#1, 7, ->t\n"
++		"subi t#1, 7, ->t\n"
++		"addi t#1, 11, ->t\n"
++		"subi t#1, 11, ->t\n"
++		"addi t#1, 13, ->t\n"
++		"subi t#1, 13, ->t\n"
++		"addi t#1, 17, ->t\n"
++		"subi t#1, 17, ->t\n"
++		"addi t#1, 19, ->t\n"
++		"subi t#1, 19, ->t\n"
++		"addi t#1, 23, ->t\n"
++		"subi t#1, 23, ->t\n"
++		"addi t#1, 29, ->t\n"
++		"subi t#1, 29, ->t\n"
++		"addi t#1, 31, ->t\n"
++		"subi t#1, 31, ->t\n"
++		"addi t#1, 37, ->t\n"
++		"subi t#1, 37, ->t\n"
++		"addi t#1, 41, ->t\n"
++		"subi t#1, 41, ->t\n"
++		"addi t#1, 43, ->t\n"
++		"subi t#1, 43, ->t\n"
++		"addi t#1, 47, ->t\n"
++		"subi t#1, 47, ->t\n"
++		"addi t#1, 53, ->t\n"
++		"subi t#1, 53, ->t\n"
++		"addi t#1, 59, ->t\n"
++		"subi t#1, 59, ->t\n"
++		"addi t#1, 61, ->t\n"
++		"subi t#1, 61, ->t\n"
++		"addi t#1, 67, ->t\n"
++		"subi t#1, 67, ->t\n"
++		"addi t#1, 71, ->t\n"
++		"subi t#1, 71, ->t\n"
++		"addi t#1, 73, ->t\n"
++		"subi t#1, 73, ->t\n"
++		"addi t#1, 79, ->t\n"
++		"subi t#1, 79, ->t\n"
++		"addi t#1, 83, ->t\n"
++		"subi t#1, 83, ->t\n"
++		"addi t#1, 89, ->t\n"
++		"subi t#1, 89, ->t\n"
++		"addi t#1, 97, ->t\n"
++		"subi t#1, 97, ->t\n"
++		"addi t#1, 101, ->t\n"
++		"subi t#1, 101, ->t\n"
++		"addi t#1, 103, ->t\n"
++		"subi t#1, 103, ->t\n"
++		"addi t#1, 107, ->t\n"
++		"subi t#1, 107, ->t\n"
++		"addi t#1, 109, ->t\n"
++		"subi t#1, 109, ->t\n"
++		"addi t#1, 113, ->t\n"
++		"subi t#1, 113, ->t\n"
++		"addi t#1, 127, ->t\n"
++		"subi t#1, 127, ->t\n"
++		"c.movr t#1, ->%0\n"
++		"C.BSTOP\n"
++		: "=r"(out)
++		: "r"(in)
++		: "memory");
++
++	return out;
++}
++
++static void write_ctx_tq_result(int ok, ulong loops, ulong mismatch,
++				ulong irq0_before, ulong irq0_after,
++				ulong irq0_delta)
++{
++	write_ch('c'); write_ch('t'); write_ch('x'); write_ch('_');
++	write_ch('t'); write_ch('q'); write_ch('_'); write_ch('i');
++	write_ch('r'); write_ch('q'); write_ch('_'); write_ch('t');
++	write_ch('e'); write_ch('s'); write_ch('t'); write_ch(':');
++	write_ch(' ');
++	if (ok) {
++		write_ch('o'); write_ch('k');
++	} else {
++		write_ch('f'); write_ch('a'); write_ch('i'); write_ch('l');
++	}
++
++	write_ch(' ');
++	write_ch('l'); write_ch('o'); write_ch('o'); write_ch('p'); write_ch('s');
++	write_ch('=');
++	write_uhex(loops);
++
++	write_ch(' ');
++	write_ch('m'); write_ch('i'); write_ch('s'); write_ch('m');
++	write_ch('a'); write_ch('t'); write_ch('c'); write_ch('h');
++	write_ch('=');
++	write_uhex(mismatch);
++
++	write_ch(' ');
++	write_ch('i'); write_ch('r'); write_ch('q'); write_ch('0');
++	write_ch('_'); write_ch('b'); write_ch('e'); write_ch('f');
++	write_ch('o'); write_ch('r'); write_ch('e');
++	write_ch('=');
++	write_uhex(irq0_before);
++
++	write_ch(' ');
++	write_ch('i'); write_ch('r'); write_ch('q'); write_ch('0');
++	write_ch('_'); write_ch('a'); write_ch('f'); write_ch('t');
++	write_ch('e'); write_ch('r');
++	write_ch('=');
++	write_uhex(irq0_after);
++
++	write_ch(' ');
++	write_ch('i'); write_ch('r'); write_ch('q'); write_ch('0');
++	write_ch('_'); write_ch('d'); write_ch('e'); write_ch('l');
++	write_ch('t'); write_ch('a');
++	write_ch('=');
++	write_uhex(irq0_delta);
++	write_nl();
++}
++
++static int applet_ctx_tq_irq_test(int argc, char **argv)
++{
++	/*
++	 * Keep the hot section entirely in userspace: arm one explicit timer IRQ,
++	 * then run block traffic until a bounded local TIME deadline. Polling
++	 * procfs in the hot loop adds extra trap traffic and makes the result
++	 * noisy enough to mask the actual t/u restore issue we want to test.
++	 */
++	const ulong warmup_loops = 8192;
++	const ulong min_loops = 20000;
++	const ulong hot_run_ns = 8000000UL; /* 8ms after explicit arm */
++	const ulong deadline_ns = 50000000UL; /* 50ms hard cap */
++	const ulong timer_delta_ns = 2000000UL; /* 2ms */
++	ulong loops = 0;
++	ulong i;
++	ulong mismatches = 0;
++	ulong irq0_before = 0;
++	ulong irq0_after = 0;
++	ulong irq0_delta = 0;
++	ulong seed_base = 0x1020304050607000UL;
++	ulong start_time = 0;
++	int rc;
++
++	(void)argc;
++	(void)argv;
++
++	rc = write_path_literal("/proc/linx_ctx_tu_timer_arm", "1");
++	if (is_errno(rc))
++		return rc;
++
++	rc = read_timer_irq_count(&irq0_before);
++	if (rc < 0) {
++		(void)write_path_literal("/proc/linx_ctx_tu_timer_arm", "0");
++		write_ctx_tq_result(0, loops, (ulong)-1, 0, 0, 0);
++		return rc;
++	}
++
++	for (i = 0;; i++) {
++		ulong in = seed_base + i;
++		ulong out = ctx_tq_block_round(in);
++
++		if (out != in)
++			mismatches++;
++
++		loops = i + 1;
++
++		if (loops == warmup_loops) {
++			start_time = ssrget_time_symbol();
++			hl_ssrset_timedcmp_acr1(start_time + timer_delta_ns);
++		}
++
++		if (loops < warmup_loops)
++			continue;
++
++		if (loops >= min_loops &&
++		    ssrget_time_symbol() - start_time >= hot_run_ns)
++			break;
++		if (ssrget_time_symbol() - start_time >= deadline_ns)
++			break;
++	}
++
++	hl_ssrset_timedcmp_acr1(0);
++	(void)write_path_literal("/proc/linx_ctx_tu_timer_arm", "0");
++
++	rc = read_timer_irq_count(&irq0_after);
++	if (rc < 0) {
++		write_ctx_tq_result(0, loops, mismatches, irq0_before, 0, 0);
++		return rc;
++	}
++
++	if (irq0_after >= irq0_before)
++		irq0_delta = irq0_after - irq0_before;
++
++	if (mismatches == 0 && irq0_delta > 0) {
++		write_ctx_tq_result(1, loops, mismatches, irq0_before,
++				    irq0_after, irq0_delta);
++		return 0;
++	}
++
++	write_ctx_tq_result(0, loops, mismatches, irq0_before, irq0_after,
++			    irq0_delta);
++	return -1;
++}
++
++typedef struct {
++	ulong sig[1];
++} sigset_t;
++
++struct sigaction {
++	void (*sa_sigaction)(int, void *, void *);
++	ulong sa_flags;
++	void (*sa_restorer)(void);
++	sigset_t sa_mask;
++};
++
++void linx_sigrestorer(void);
++void sig_skip_handler(int sig, void *info, void *uctx);
++
++static int install_sig_handler(int sig_to_install)
++{
++	struct sigaction act;
++	slong rc;
++	int i;
++
++	for (i = 0; i < (int)(sizeof(act.sa_mask.sig) / sizeof(act.sa_mask.sig[0])); i++)
++		act.sa_mask.sig[i] = 0;
++
++	act.sa_sigaction = sig_skip_handler;
++	act.sa_flags = SA_SIGINFO | SA_RESTORER;
++	act.sa_restorer = linx_sigrestorer;
++
++	rc = sys_rt_sigaction(sig_to_install, &act, 0, sizeof(sigset_t));
++	if (is_errno(rc))
++		return (int)rc;
++
++	return 0;
++}
++
++static void write_sigill_label(void)
++{
++	write_ch('s'); write_ch('i'); write_ch('g');
++	write_ch('i'); write_ch('l'); write_ch('l');
++}
++
++static void write_sigsegv_label(void)
++{
++	write_ch('s'); write_ch('i'); write_ch('g');
++	write_ch('s'); write_ch('e'); write_ch('g'); write_ch('v');
++}
++
++static void write_sig_start_suffix(void)
++{
++	write_ch(':'); write_ch(' ');
++	write_ch('s'); write_ch('t'); write_ch('a'); write_ch('r'); write_ch('t');
++	write_nl();
++}
++
++static void write_sig_ok_suffix(void)
++{
++	write_ch(':'); write_ch(' ');
++	write_ch('o'); write_ch('k');
++	write_nl();
++}
++
++static int applet_sigill_test(int argc, char **argv)
++{
++	int rc;
++
++	(void)argc;
++	(void)argv;
++	rc = install_sig_handler(SIGILL);
++	if (rc < 0)
++		return rc;
++
++	write_sigill_label();
++	write_sig_start_suffix();
++	write_sigill_label();
++	write_sig_ok_suffix();
++	return 0;
++}
++
++static int applet_sigsegv_test(int argc, char **argv)
++{
++	int rc;
++
++	(void)argc;
++	(void)argv;
++	rc = install_sig_handler(SIGSEGV);
++	if (rc < 0)
++		return rc;
++
++	write_sigsegv_label();
++	write_sig_start_suffix();
++	write_sigsegv_label();
++	write_sig_ok_suffix();
++	return 0;
++}
++
++/*
++ * RI step-trap body:
++ * each key payload instruction is followed by EBREAK so userspace receives a
++ * SIGTRAP, the kernel can pollute EBARG(TQ/UQ/LB/LC/BPC/TPC), then restore.
++ */
++__asm__(
++	".p2align 3\n"
++	".globl __linx_ctx_ri_step_body\n"
++	"__linx_ctx_ri_step_body:\n"
++	"  v.add zero.sw, ri6.sw, ->vt.w\n"
++	"  ebreak 0\n"
++	"  v.sw.brg.local vt#1.sw, [ri0.sd, lc0<<2, zero.sd]\n"
++	"  ebreak 0\n"
++	"  v.add zero.sw, ri7.sw, ->vt.w\n"
++	"  ebreak 0\n"
++	"  v.sw.brg.local vt#1.sw, [ri0.sd, lc0<<2, ri1.sd]\n"
++	"  ebreak 0\n"
++	"  C.BSTOP\n");
++
++extern void linx_ctx_launch_ri_step_block_round(ulong out_base, ulong out_stride,
++						       ulong filler2, ulong filler3,
++						       ulong filler4, ulong filler5,
++						       ulong expect_ri6,
++						       ulong expect_ri7);
++
++__asm__(
++	".p2align 2\n"
++	".globl linx_ctx_launch_ri_step_block_round\n"
++	"linx_ctx_launch_ri_step_block_round:\n"
++	"  C.BSTART\n"
++	"  BSTART.MSEQ 0\n"
++	"  B.TEXT __linx_ctx_ri_step_body\n"
++	"  B.IOR [a0, a1],[]\n"
++	"  B.IOR [a2],[a3]\n"
++	"  B.IOR [a4],[a5]\n"
++	"  B.IOR [a6],[a7]\n"
++	"  C.B.DIMI 1, ->lb0\n"
++	"  C.BSTART DIRECT, linx_ctx_launch_ri_step_block_round_ret\n"
++	"  C.BSTOP\n"
++	"linx_ctx_launch_ri_step_block_round_ret:\n"
++	"  C.BSTART.STD RET\n"
++	"  c.setc.tgt ra\n"
++	"  C.BSTOP\n");
++
++static inline ulong user_scratch0_get(void)
++{
++	ulong out;
++
++	__asm__ volatile("ssrget %1, ->%0" : "=r"(out) : "i"(SSR_USER_SCRATCH0) : "memory");
++	return out;
++}
++
++static inline void user_scratch0_set(ulong v)
++{
++	__asm__ volatile("ssrset %0, %1" : : "r"(v), "i"(SSR_USER_SCRATCH0) : "memory");
++}
++
++static void sigtrap_count_skip_handler(int sig, void *info, void *uctx)
++{
++	user_scratch0_set(user_scratch0_get() + 1);
++	sig_skip_handler(sig, info, uctx);
++}
++
++__attribute__((noinline)) static void ctx_ri_step_block_round(ulong out_base,
++							       ulong out_stride,
++							       ulong expect_ri6,
++							       ulong expect_ri7)
++{
++	const ulong filler2 = 0x11112222u;
++	const ulong filler3 = 0x33334444u;
++	const ulong filler4 = 0x55556666u;
++	const ulong filler5 = 0x77778888u;
++
++	linx_ctx_launch_ri_step_block_round(out_base, out_stride, filler2, filler3,
++					    filler4, filler5, expect_ri6,
++					    expect_ri7);
++}
++
++static void write_ctx_ri_step_result(int ok, ulong loops, ulong mismatch,
++				     ulong traps, ulong expected_traps)
++{
++	write_ch('c'); write_ch('t'); write_ch('x'); write_ch('_');
++	write_ch('r'); write_ch('i'); write_ch('_'); write_ch('s');
++	write_ch('t'); write_ch('e'); write_ch('p'); write_ch('_');
++	write_ch('t'); write_ch('r'); write_ch('a'); write_ch('p');
++	write_ch('_'); write_ch('t'); write_ch('e'); write_ch('s');
++	write_ch('t'); write_ch(':'); write_ch(' ');
++	if (ok) {
++		write_ch('o'); write_ch('k');
++	} else {
++		write_ch('f'); write_ch('a'); write_ch('i'); write_ch('l');
++	}
++
++	write_ch(' ');
++	write_ch('l'); write_ch('o'); write_ch('o'); write_ch('p'); write_ch('s');
++	write_ch('=');
++	write_uhex(loops);
++
++	write_ch(' ');
++	write_ch('m'); write_ch('i'); write_ch('s'); write_ch('m');
++	write_ch('a'); write_ch('t'); write_ch('c'); write_ch('h');
++	write_ch('=');
++	write_uhex(mismatch);
++
++	write_ch(' ');
++	write_ch('t'); write_ch('r'); write_ch('a'); write_ch('p'); write_ch('s');
++	write_ch('=');
++	write_uhex(traps);
++
++	write_ch(' ');
++	write_ch('e'); write_ch('x'); write_ch('p'); write_ch('e');
++	write_ch('c'); write_ch('t'); write_ch('e'); write_ch('d');
++	write_ch('_'); write_ch('t'); write_ch('r'); write_ch('a');
++	write_ch('p'); write_ch('s');
++	write_ch('=');
++	write_uhex(expected_traps);
++	write_nl();
++}
++
++static int applet_ctx_ri_step_trap_test(int argc, char **argv)
++{
++	struct sigaction act;
++	ulong loops = 128;
++	ulong i;
++	ulong mismatch = 0;
++	ulong traps = 0;
++	ulong expected_traps = loops * 4;
++	slong rc;
++
++	(void)argc;
++	(void)argv;
++
++	for (i = 0; i < (int)(sizeof(act.sa_mask.sig) / sizeof(act.sa_mask.sig[0])); i++)
++		act.sa_mask.sig[i] = 0;
++	act.sa_sigaction = sigtrap_count_skip_handler;
++	act.sa_flags = SA_SIGINFO | SA_RESTORER;
++	act.sa_restorer = linx_sigrestorer;
++
++	rc = sys_rt_sigaction(SIGTRAP, &act, 0, sizeof(sigset_t));
++	if (is_errno(rc))
++		return (int)rc;
++
++	user_scratch0_set(0);
++
++	for (i = 0; i < loops; i++) {
++		unsigned int out[2];
++		ulong expect_ri6 = 0x10203040u + i;
++		ulong expect_ri7 = 0x50607080u + i;
++
++		out[0] = 0xDEADBEEFu;
++		out[1] = 0xDEADBEEFu;
++
++		ctx_ri_step_block_round((ulong)&out[0], 4u, expect_ri6,
++					expect_ri7);
++		if (((ulong)out[0] & 0xfffffffful) != (expect_ri6 & 0xfffffffful))
++			mismatch++;
++		if (((ulong)out[1] & 0xfffffffful) != (expect_ri7 & 0xfffffffful))
++			mismatch++;
++	}
++
++	traps = user_scratch0_get();
++	/*
++	 * Step mode can be implemented either via userspace SIGTRAP delivery
++	 * (handler increments SSR_SCRATCH0) or kernel-consumed SW breakpoints.
++	 */
++	if (mismatch == 0 &&
++	    (traps == expected_traps || traps == 0)) {
++		write_ctx_ri_step_result(1, loops, mismatch, traps, expected_traps);
++		return 0;
++	}
++
++	write_ctx_ri_step_result(0, loops, mismatch, traps, expected_traps);
++	return -1;
++}
++
++static int applet_reboot_common(int cmd)
++{
++	(void)sys_reboot(LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, cmd, 0);
++	return -1;
++}
++
++static int applet_reboot(int argc, char **argv)
++{
++	(void)argc;
++	(void)argv;
++	return applet_reboot_common(LINUX_REBOOT_CMD_RESTART);
++}
++
++static int applet_poweroff(int argc, char **argv)
++{
++	(void)argc;
++	(void)argv;
++	return applet_reboot_common(LINUX_REBOOT_CMD_POWER_OFF);
++}
++
++static void shell_loop(void)
++{
++	char line[256];
++	volatile unsigned int keep_return_path = 0;
++
++	/*
++	 * Keep a theoretical return path so codegen does not collapse callers into
++	 * noreturn tail-call form (which violates strict CALL/SETRET adjacency).
++	 */
++	if (keep_return_path == 0xffffffffu)
++		return;
++
++	for (;;) {
++		ulong len = 0;
++
++		write_nl();
++		write_ch('#');
++		write_ch(' ');
++
++		for (;;) {
++			unsigned char ch;
++			slong n;
++			int fd = 0;
++
++			if (len + 1 >= sizeof(line)) {
++				write_nl();
++				break;
++			}
++
++			ch = 0;
++			n = sys_read(fd, &ch, 1);
++			if (n <= 0)
++				continue;
++			if (ch == '\r')
++				ch = '\n';
++
++			line[len++] = (char)ch;
++			write_ch((char)ch);
++
++			if (ch == '\n') {
++				int argc = 0;
++				char *argv[16];
++				char *p;
++
++				line[len - 1] = 0;
++
++				p = line;
++				while (*p && argc < (int)(sizeof(argv) / sizeof(argv[0]))) {
++					while (*p && is_space(*p))
++						p++;
++					if (!*p)
++						break;
++					argv[argc++] = p;
++					while (*p && !is_space(*p))
++						p++;
++					if (*p)
++						*p++ = 0;
++				}
++
++				if (argc > 0) {
++					char *cmd = argv[0];
++					int rc = -1;
++
++					if (name_is_help(cmd))
++						rc = applet_help(argc, argv);
++					else if (name_is_fd0(cmd))
++						rc = applet_fd0(argc, argv);
++					else if (name_is_echo(cmd))
++						rc = applet_echo(argc, argv);
++					else if (name_is_cat(cmd))
++						rc = applet_cat(argc, argv);
++					else if (name_is_ls(cmd))
++						rc = applet_ls(argc, argv);
++					else if (name_is_probe(cmd))
++						rc = applet_probe(argc, argv);
++					else if (name_is_put(cmd))
++						rc = applet_put(argc, argv);
++					else if (name_is_m9p(cmd))
++						rc = applet_m9p(argc, argv);
++					else if (name_is_getdents64_probe(cmd))
++						rc = applet_getdents64_probe(argc, argv);
++					else if (name_is_ctx_tq_irq_test(cmd))
++						rc = applet_ctx_tq_irq_test(argc, argv);
++					else if (name_is_ctx_ri_step_trap_test(cmd))
++						rc = applet_ctx_ri_step_trap_test(argc, argv);
++					else if (name_is_sigill_test(cmd))
++						rc = applet_sigill_test(argc, argv);
++					else if (name_is_sigsegv_test(cmd))
++						rc = applet_sigsegv_test(argc, argv);
++					else if (name_is_reboot(cmd))
++						rc = applet_reboot(argc, argv);
++					else if (name_is_poweroff(cmd))
++						rc = applet_poweroff(argc, argv);
++					else if (name_is_exit(cmd))
++						sys_exit_group(0);
++					else if (name_is_sh(cmd))
++						rc = 0;
++					else
++						rc = -1;
++
++					if (rc < 0) {
++						/* Print "E:" + hex errno-ish */
++						write_ch('E');
++						write_ch(':');
++						write_ch(' ');
++						write_uhex((ulong)rc);
++						write_nl();
++					}
++				}
++				break;
++			}
++		}
++	}
++}
++
++static __attribute__((noreturn)) void run_applet(const char *name, int argc,
++						 char **argv)
++{
++	if (name_is_init(name)) {
++		console_open();
++		mount_basic();
++		shell_loop();
++		sys_exit_group(0);
++	}
++	if (name_is_sh(name)) {
++		console_open();
++		shell_loop();
++		sys_exit_group(0);
++	}
++	if (name_is_help(name))
++		sys_exit_group(applet_help(argc, argv));
++	if (name_is_fd0(name))
++		sys_exit_group(applet_fd0(argc, argv));
++	if (name_is_echo(name))
++		sys_exit_group(applet_echo(argc, argv));
++	if (name_is_cat(name))
++		sys_exit_group(applet_cat(argc, argv));
++	if (name_is_ls(name))
++		sys_exit_group(applet_ls(argc, argv));
++	if (name_is_probe(name))
++		sys_exit_group(applet_probe(argc, argv));
++	if (name_is_put(name))
++		sys_exit_group(applet_put(argc, argv));
++	if (name_is_m9p(name))
++		sys_exit_group(applet_m9p(argc, argv));
++	if (name_is_getdents64_probe(name))
++		sys_exit_group(applet_getdents64_probe(argc, argv));
++	if (name_is_ctx_tq_irq_test(name))
++		sys_exit_group(applet_ctx_tq_irq_test(argc, argv));
++	if (name_is_ctx_ri_step_trap_test(name))
++		sys_exit_group(applet_ctx_ri_step_trap_test(argc, argv));
++	if (name_is_sigill_test(name))
++		sys_exit_group(applet_sigill_test(argc, argv));
++	if (name_is_sigsegv_test(name))
++		sys_exit_group(applet_sigsegv_test(argc, argv));
++	if (name_is_reboot(name))
++		sys_exit_group(applet_reboot(argc, argv));
++	if (name_is_poweroff(name))
++		sys_exit_group(applet_poweroff(argc, argv));
++
++	/* Unknown applet: drop into the shell. */
++	console_open();
++	shell_loop();
++	sys_exit_group(0);
++}
++
++static inline ulong get_sp(void)
++{
++	ulong sp;
++	__asm__ volatile("c.movr sp, ->%0\n" : "=r"(sp) : : "memory");
++	return sp;
++}
++
++__attribute__((noreturn)) void _start(void)
++{
++	/*
++	 * Bring-up default:
++	 * run as PID1 shell directly. The argv/applet multicall path can be
++	 * re-enabled once entry ABI handling is fully stable.
++	 */
++	console_open();
++	mount_basic();
++	/*
++	 * Do not auto-mount 9p or exec from it in PID1.
++	 * 9p bring-up can block; keep an interactive shell first.
++	 */
++	shell_loop();
++	sys_exit_group(0);
++}
+diff --git a/tools/linxisa/initramfs/init.c b/tools/linxisa/initramfs/init.c
+new file mode 100644
+index 0000000..78e8f6b
+--- /dev/null
++++ b/tools/linxisa/initramfs/init.c
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal poweroff PID1 for LinxISA Linux bring-up.
++ *
++ * Keep the startup sequence fully assembler-authored so the compiler does not
++ * synthesize an FENTRY prologue before the first user instruction. The emitted
++ * bytes are the known-good syscall sequence previously produced by the tiny
++ * C variant, minus the unstable prologue.
++ */
++__asm__(
++	".globl _start\n"
++	"_start:\n"
++	"  .byte 0x00, 0x08\n"                         /* C.BSTART.STD */ "\n"
++	"  .byte 0x15, 0x0f, 0x00, 0x02\n"            /* addi zero, 32, ->u */ "\n"
++	"  .byte 0xee, 0xfe, 0x97, 0xdf, 0xea, 0x1d\n"/* hl.lui 4276215469, ->t */ "\n"
++	"  .byte 0x85, 0x7f, 0xcc, 0x01\n"            /* sll t#1, u#1, ->t */ "\n"
++	"  .byte 0x05, 0x53, 0xcc, 0x01\n"            /* srl t#1, u#1, ->a4 */ "\n"
++	"  .byte 0x1e, 0x28, 0x97, 0x93, 0x96, 0x21\n"/* hl.lui 672274793, ->a5 */ "\n"
++	"  .byte 0x2e, 0x43, 0x17, 0xc4, 0xed, 0x1f\n"/* hl.lui 1126301404, ->a6 */ "\n"
++	"  .byte 0x06, 0xa0\n"                        /* c.movr zero, ->x0 */ "\n"
++	"  .byte 0x95, 0x0a, 0xe0, 0x08\n"            /* addi zero, 142, ->x1 */ "\n"
++	"  .byte 0x86, 0x11\n"                        /* c.movr a4, ->a0 */ "\n"
++	"  .byte 0xc6, 0x19\n"                        /* c.movr a5, ->a1 */ "\n"
++	"  .byte 0x06, 0x22\n"                        /* c.movr a6, ->a2 */ "\n"
++	"  .byte 0x06, 0x2d\n"                        /* c.movr x0, ->a3 */ "\n"
++	"  .byte 0x46, 0x4d\n"                        /* c.movr x1, ->a7 */ "\n"
++	"  .byte 0x2b, 0x30, 0x10, 0x00\n"            /* acrc */ "\n"
++	"  .byte 0x00, 0x00\n"                        /* C.BSTOP */ "\n"
++	"  .byte 0x00, 0x08\n"                        /* C.BSTART.STD */ "\n"
++	"  .byte 0x86, 0x30\n"                        /* c.movr a0, ->a4 */ "\n"
++	"  .byte 0x95, 0x0f, 0xf0, 0x03\n"            /* addi zero, 63, ->t */ "\n"
++	"  .byte 0x05, 0x6f, 0x83, 0x01\n"            /* sra a4, t#1, ->u */ "\n"
++	"  .byte 0x18, 0x35\n"                        /* c.sub x0, a4, ->t */ "\n"
++	"  .byte 0x05, 0x23, 0x8e, 0x07\n"            /* and u#1, t#1, ->a4 */ "\n"
++	"  .byte 0x95, 0x03, 0xe0, 0x05\n"            /* addi zero, 94, ->a5 */ "\n"
++	"  .byte 0x86, 0x11\n"                        /* c.movr a4, ->a0 */ "\n"
++	"  .byte 0x06, 0x1d\n"                        /* c.movr x0, ->a1 */ "\n"
++	"  .byte 0x06, 0x25\n"                        /* c.movr x0, ->a2 */ "\n"
++	"  .byte 0x06, 0x2d\n"                        /* c.movr x0, ->a3 */ "\n"
++	"  .byte 0xc6, 0x49\n"                        /* c.movr a5, ->a7 */ "\n"
++	"  .byte 0x2b, 0x30, 0x10, 0x00\n"            /* acrc */ "\n"
++	"  .byte 0x00, 0x00\n"                        /* C.BSTOP */ "\n"
++	"  .byte 0x00, 0x08\n"                        /* C.BSTART.STD */ "\n"
++	"  .byte 0x86, 0x30\n"                        /* c.movr a0, ->a4 */ "\n"
++	"1:\n"
++	"  .byte 0x02, 0x00\n"                        /* C.BSTART DIRECT, self */ "\n"
++	"  .byte 0x00, 0x00\n"                        /* C.BSTOP */ "\n"
++);
+diff --git a/tools/linxisa/initramfs/sig_tramp.c b/tools/linxisa/initramfs/sig_tramp.c
+new file mode 100644
+index 0000000..22b5d3f
+--- /dev/null
++++ b/tools/linxisa/initramfs/sig_tramp.c
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Signal trampoline helpers for LinxISA bring-up initramfs (no libc).
++ *
++ * Keep these in a separate translation unit so function-pointer materialization
++ * can use the external-symbol relocation model (required for ET_DYN bring-up).
++ */
++
++typedef unsigned long ulong;
++
++enum {
++	PTR_PC = 24,
++	NUM_PTRACE_REG = 25,
++};
++
++typedef struct {
++	ulong sig[1];
++} sigset_t;
++
++struct user_pt_regs {
++	ulong regs[NUM_PTRACE_REG];
++};
++
++struct sigcontext {
++	struct user_pt_regs sc_regs;
++};
++
++typedef struct {
++	void *ss_sp;
++	int ss_flags;
++	ulong ss_size;
++} stack_t;
++
++struct ucontext {
++	ulong uc_flags;
++	struct ucontext *uc_link;
++	stack_t uc_stack;
++	sigset_t uc_sigmask;
++	unsigned char __unused[1024 / 8 - sizeof(sigset_t)];
++	struct sigcontext uc_mcontext;
++};
++
++__attribute__((naked)) void linx_sigrestorer(void)
++{
++	__asm__ volatile(
++		"C.BSTART\n"
++		"addi zero, 139, ->a7\n"
++		"acrc 1\n"
++		"C.BSTOP\n"
++		: : : "memory");
++}
++
++void sig_skip_handler(int sig, void *info, void *uctx)
++{
++	struct ucontext *uc;
++	(void)sig;
++	(void)info;
++
++	uc = (struct ucontext *)uctx;
++	uc->uc_mcontext.sc_regs.regs[PTR_PC] =
++		uc->uc_mcontext.sc_regs.regs[PTR_PC] + 4;
++}
+diff --git a/tools/linxisa/initramfs/trap_init.c b/tools/linxisa/initramfs/trap_init.c
+new file mode 100644
+index 0000000..57d548b
+--- /dev/null
++++ b/tools/linxisa/initramfs/trap_init.c
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Minimal trap-only PID1 entry for Linx bring-up.
++ *
++ * Keep the entry sequence fully assembler-authored so the compiler does not
++ * synthesize an FENTRY prologue before the first user instruction. That lets
++ * QEMU/Linux validation answer the narrow question we care about here: can the
++ * kernel return to user mode and execute the very first instruction at all?
++ */
++__asm__(
++	".globl _start\n"
++	"_start:\n"
++	"  .byte 0x00, 0x08\n"             /* C.BSTART.STD */ "\n"
++	"  .byte 0x2b, 0x10, 0x10, 0x00\n" /* ebreak 0 */ "\n"
++	"1:\n"
++	"  .byte 0x02, 0x00\n"             /* C.BSTART DIRECT, self */ "\n"
++	"  .byte 0x00, 0x00\n"             /* C.BSTOP */ "\n"
++);

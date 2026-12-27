@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 目标锁：linx64（默认目标，V1.0.0 统一布局，L4）
+# 目标锁：linx64（默认目标，V1.1.0 统一布局，L4）
 # 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
 target:
   name: "linx64"
@@ -8,7 +8,9 @@ target:
   triplet: "linx64-unknown-linux-gnu"
   build_triplet: "x86_64-pc-linux-gnu"
   kernel_arch: "linx"
-  kernel_root: "src/targets/linx64/linux-6.18.8-linx"
+  kernel_root: "src/targets/linx64/linux-7.1.8-linx"
+  kernel_base: "linux-7.1.8"
+  kernel_patchset: "patches/targets/linx64/kernel-7.1.8"
   dynamic_loader: "/lib/ld-linux-linx64.so.1"
   elf_machine: "0xe9"
   patch_dir: "patches/targets/linx64"

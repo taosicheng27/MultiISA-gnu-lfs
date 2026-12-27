@@ -37,28 +37,16 @@ export PKG_CONFIG_SYSROOT_DIR="$LFS"
 export PATH="$TARGET_HOST_BUILD_ROOT/host-tools/bin:$PATH"
 CROSS_CFLAGS="${CROSS_CFLAGS:--O2 -fPIE}"
 
-# The installed target gcc was built before the LIB_SPEC fix that adds -lc to
-# -shared links; install the matching specs override for the current toolchain
-# so shared libraries get DT_NEEDED on libc.so.6 (patches/targets/linx64/gcc/0002 keeps this
-# in sync for future rebuilds).
+# Install explicit specs files for both the cross ($LFS_TOOLS) and native
+# ($LFS/usr) toolchains so shared libraries always link against libc.so.6,
+# dynamic links emit --eh-frame-hdr (PT_GNU_EH_FRAME), static-pie selects
+# rcrt1.o + crtbeginS.o/crtendS.o, and the target-native compiler defaults
+# its runtime sysroot to / inside the guest rootfs.
 #
-# Reading a specs file also bypasses gcc's built-in shared-libgcc rewrite
+# Reading a specs file bypasses gcc's built-in shared-libgcc rewrite
 # (init_spec() returns early once specs are loaded), so *libgcc must be spelled
-# out explicitly or -static links silently lose -lgcc_eh (undefined
-# _Unwind_Resume / __gcc_personality_v0 when linking libc.a).
-#
-# The native compiler was configured --with-sysroot=$LFS; that build path does
-# not exist inside the target root, so default the sysroot to / unless the user
-# passes --sysroot= explicitly (chroot/host validation can still override it).
-#
-# *link repeats the built-in LINK_SPEC (LINK_EH_SPEC is only prepended in
-# init_spec(), which is skipped when a specs file is loaded).  Without the
-# --eh-frame-hdr term, dynamic binaries lack PT_GNU_EH_FRAME and libgcc's
-# _Unwind_Find_FDE falls back to the slow dl_iterate_phdr path, which aborts
-# on Linx; dynamic C++ exceptions then die with SIGABRT.
-# static-pie requires rcrt1.o + crtbeginS.o/crtendS.o instead of crt1.o +
-# crtbegin.o/crtend.o; override *startfile/*endfile for both toolchain copies
-# (so existing gcc binaries pick up the fix without a full GCC rebuild).
+# out explicitly or -static links lose -lgcc_eh (undefined _Unwind_Resume /
+# __gcc_personality_v0 when linking libc.a).
 STARTFILE_SPEC_TEXT='%{!shared: %{pg|p|profile:%{static-pie:grcrt1.o%s;:gcrt1.o%s}; static-pie:rcrt1.o%s; pie:Scrt1.o%s; :crt1.o%s}} crti.o%s %{static:crtbeginT.o%s;shared|static-pie|pie:crtbeginS.o%s;:crtbegin.o%s}'
 ENDFILE_SPEC_TEXT='%{static:crtend.o%s;shared|static-pie|pie:crtendS.o%s;:crtend.o%s} crtn.o%s'
 for gccdir in "$LFS_TOOLS/lib/gcc/$LFS_TGT"/* "$LFS_TOOLS/lib64/gcc/$LFS_TGT"/*; do
@@ -163,7 +151,7 @@ if ! pkg_done expat; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static
+      --build="$TARGET_BUILD_TRIPLET" --disable-static
   make -j"$JOBS"
   make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libexpat.so"
@@ -181,7 +169,7 @@ if ! pkg_done pcre2; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --enable-shared
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --enable-shared
   make -j"$JOBS"
   make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libpcre2-8.so"
@@ -198,7 +186,7 @@ if ! pkg_done libxcrypt; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --enable-hashes=strong,glibc \
+      --build="$TARGET_BUILD_TRIPLET" --enable-hashes=strong,glibc \
       --enable-obsolete-api=no --disable-static --disable-failure-tokens
   make -j"$JOBS" CFLAGS="$CROSS_CFLAGS -Wno-error=discarded-qualifiers"
   make DESTDIR="$LFS" install
@@ -216,7 +204,7 @@ if ! pkg_done util-linux; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --disable-nls \
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --disable-nls \
       --without-python --disable-chfn-chsh --disable-login --disable-su \
       --disable-runuser --disable-mountpoint --disable-liblastlog2 \
       --disable-asciidoc --disable-man-pages --disable-bash-completion \
@@ -245,7 +233,7 @@ if ! pkg_done kmod; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --disable-manpages \
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --disable-manpages \
       --disable-gtk-doc --without-zstd --without-xz --without-openssl \
       --without-zlib
   make -j"$JOBS"
@@ -402,7 +390,7 @@ if ! pkg_done attr; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --disable-nls
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --disable-nls
   make -j"$JOBS"
   make DESTDIR="$LFS" install
   require_file "$LFS/usr/include/attr/error_context.h"
@@ -418,7 +406,7 @@ if ! pkg_done acl; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --disable-nls
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --disable-nls
   make -j"$JOBS"
   make DESTDIR="$LFS" install
   require_file "$LFS/usr/lib/libacl.so"
@@ -435,7 +423,7 @@ if ! pkg_done procps-ng; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-nls --disable-kill \
+      --build="$TARGET_BUILD_TRIPLET" --disable-nls --disable-kill \
       --without-systemd --without-elogind --disable-pidwait
   make -j"$JOBS"
   make DESTDIR="$LFS" install
@@ -452,7 +440,7 @@ if ! pkg_done psmisc; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" \
     "$src/configure" --prefix=/usr --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu
+      --build="$TARGET_BUILD_TRIPLET"
   make -j"$JOBS"
   make DESTDIR="$LFS" install
   require_file "$LFS/usr/bin/killall"
@@ -483,7 +471,7 @@ if ! pkg_done vim; then
       vim_cv_uname_output=Linux vim_cv_uname_r_output="$TARGET_KERNEL_VERSION" \
       vim_cv_uname_m_output="$TARGET_ARCH_LABEL" \
       ./configure --prefix=/usr --host="$LFS_TGT" \
-        --build=x86_64-pc-linux-gnu \
+        --build="$TARGET_BUILD_TRIPLET" \
         --with-features=huge --enable-multibyte --enable-gui=no --without-x \
         --disable-nls --disable-selinux --disable-gpm \
         --disable-gtk2-check --disable-gtk3-check --disable-fontset \
@@ -512,7 +500,7 @@ if ! pkg_done shadow; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" LDFLAGS="-pie" \
     "$src/configure" --prefix=/usr --sysconfdir=/etc --host="$LFS_TGT" \
-      --build=x86_64-pc-linux-gnu --disable-static --disable-nls \
+      --build="$TARGET_BUILD_TRIPLET" --disable-static --disable-nls \
       --without-libpam --disable-selinux --disable-audit --without-nscd \
       --disable-logind --without-su --without-bcrypt --without-yescrypt \
       --without-libbsd --disable-sssd --disable-utmpx --disable-bsubid \
@@ -561,7 +549,7 @@ if ! pkg_done inetutils; then
   rm -rf "$build"; mkdir -p "$build"; cd "$build"
   env "${CONFIGURE_ENV[@]}" CC="$LFS_TGT-gcc" CFLAGS="$CROSS_CFLAGS" LDFLAGS="-pie" \
     inetutils_cv_path_procnet_dev=/proc/net/dev \
-    "$src/configure" --prefix=/usr --host="$LFS_TGT" --build=x86_64-pc-linux-gnu \
+    "$src/configure" --prefix=/usr --host="$LFS_TGT" --build="$TARGET_BUILD_TRIPLET" \
       --disable-nls --disable-servers --disable-inetd --disable-ftpd \
       --disable-rshd --disable-rlogind --disable-syslogd --disable-talkd \
       --disable-telnetd --disable-tftpd --disable-uucpd --disable-rexecd \

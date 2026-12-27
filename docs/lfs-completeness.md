@@ -2,20 +2,20 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # LFS 13.1-systemd 包完整度矩阵
 
-> 生成时间：2026-12-26T02:57:29Z；目标：`linx64`；由 `scripts/lfs-completeness.py --write` 生成。
+> 生成时间：2026-12-26T17:47:23Z；目标：`linx64`；由 `scripts/lfs-completeness.py --write` 生成。
 
 ## 汇总
 
 | 状态 | 数量 | 说明 |
 |---|---:|---|
-| installed | 55 | 已构建并验证 artifact 探针（含扩展生态 15 包） |
+| installed | 56 | 已构建并验证 artifact 探针（含扩展生态 15 包） |
 | blocked | 13 | 有明确技术阻塞（libffi 无 Linx 端口、Perl/Python 交叉构建前置） |
 | missing | 4 | 尚未引入/构建（后续补齐） |
-| not-applicable | 15 | linx64 systemd/串口平台不适用或文档裁剪 |
+| not-applicable | 14 | linx64 systemd/串口平台不适用或文档裁剪 |
 | **合计** | **87** | 官方 LFS 13.1-systemd 包列表（不含 patch/docs） |
 
-- 总体覆盖率：**63.2%**（55/87）
-- 有效覆盖率（排除 not-applicable）：**76.4%**（55/72）
+- 总体覆盖率：**64.4%**（56/87）
+- 有效覆盖率（排除 not-applicable）：**76.7%**（56/73）
 - 项目额外包：`gdb-18.1`（host gdb-multiarch + target gdb/gdbserver；不在 LFS 基础包列表）。
 - 扩展生态 15 包：bc, bison, bzip2, e2fsprogs, flex, gdbm, iana-etc, less, lz4, mpdecimal, pkgconf, readline, sqlite, tzdata, zstd。
 
@@ -75,6 +75,7 @@
 | less | 704 | OK | OK |
 | libcap | 2.78 | OK | OK |
 | libxcrypt | 4.5.2 | OK | OK |
+| linux | 7.1.8 | OK | OK |
 | lz4 | 1.10.0 | OK | OK |
 | m4 | 1.4.21 | OK | OK |
 | make | 4.4.1 | OK | OK |

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从锁定 LinxISA/linux (6.18.8) + patches/targets/linx64/kernel/0000..0019-*.patch
+# 引导构建步骤：从官方 linux-7.1.8 + patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch
 #          与 linx_lfs_defconfig（CONFIG_LINX_INTC=n + CONFIG_DEBUG_INFO_DWARF4=y）编译并引导验证
-#          LFS-Kernel（vendor/kernel/lfs-6.18.8-linx/）。
+#          LFS-Kernel（vendor/kernel/lfs-7.1.8-linx/）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,8 +19,8 @@ for arg in "$@"; do
   esac
 done
 
-LFS_KDIR="$BASELINE/kernel/lfs-6.18.8-linx"
-if (( FORCE == 0 )) && [[ -f "$LFS_KDIR/vmlinux-6.18.8-linx" && -f "$LFS_KDIR/System.map-6.18.8-linx" && -f "$LFS_KDIR/config-6.18.8-linx" ]]; then
+LFS_KDIR="$BASELINE/kernel/lfs-7.1.8-linx"
+if (( FORCE == 0 )) && [[ -f "$LFS_KDIR/vmlinux-7.1.8-linx" && -f "$LFS_KDIR/System.map-7.1.8-linx" && -f "$LFS_KDIR/config-7.1.8-linx" ]]; then
   log "[32] reusing existing LFS-Kernel LFS kernel in $LFS_KDIR (use --force to rebuild)"
   exit 0
 fi
@@ -41,11 +41,20 @@ rm -rf "$WORK_SRC" "$BUILD"
 mkdir -p "$WORK_SRC" "$BUILD" "$LFS_KDIR" "$(dirname "$KERNEL_SRC")"
 tar -C "$LINUX_BASE" --exclude='.git' -cf - . | tar -C "$WORK_SRC" -xf -
 
-kernel_patches=()
-for kp in "$ROOT"/patches/targets/linx64/kernel/*.patch; do
-  [[ -f "$kp" ]] && kernel_patches+=("$kp")
-done
-apply_patch_series "linux-lfs" "$WORK_SRC" "${kernel_patches[@]}"
+if [[ ! -f "$WORK_SRC/.linx-kernel-patchset-7.1.8-linx.applied" ]]; then
+  kernel_patches=()
+  for kp in "$ROOT"/patches/targets/linx64/kernel-7.1.8/*.patch; do
+    [[ -f "$kp" ]] && kernel_patches+=("$kp")
+  done
+  apply_patch_series "linux-lfs" "$WORK_SRC" "${kernel_patches[@]}"
+  if [[ -d "$WORK_SRC/arch/linx" ]]; then
+    find "$WORK_SRC/arch/linx" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  if [[ -d "$WORK_SRC/tools/linxisa" ]]; then
+    find "$WORK_SRC/tools/linxisa" -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod 0755 {} +
+  fi
+  touch "$WORK_SRC/.linx-kernel-patchset-7.1.8-linx.applied"
+fi
 
 rm -rf "$KERNEL_SRC"
 mkdir -p "$KERNEL_SRC"
@@ -84,7 +93,7 @@ log "[32] building LFS-Kernel LFS vmlinux (-j$BOOTSTRAP_JOBS)"
 
 require_file "$BUILD/vmlinux"
 require_file "$BUILD/System.map"
-if ! "$LLVM_BIN/llvm-readelf" -S "$BUILD/vmlinux" 2>/dev/null | grep -q '\.debug_info'; then
+if ! "$LLVM_BIN/llvm-readelf" -S "$BUILD/vmlinux" 2>/dev/null | grep '\.debug_info' >/dev/null; then
   die "LFS-Kernel LFS vmlinux missing .debug_info section (check LLVM 0002 DWARF4 patch)"
 fi
 
@@ -111,8 +120,8 @@ fi
 grep -Fq 'linx_pc_watch: pc=0x10000' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "LFS-Kernel kernel missed pc=0x10000"; }
 grep -Fq 'linx_pc_watch: pc=0x10002' "$BOOT_LOG" || { tail -n 40 "$BOOT_LOG" >&2; die "LFS-Kernel kernel missed pc=0x10002"; }
 
-cp -f "$BUILD/vmlinux" "$LFS_KDIR/vmlinux-6.18.8-linx"
-cp -f "$BUILD/System.map" "$LFS_KDIR/System.map-6.18.8-linx"
-cp -f "$BUILD/.config" "$LFS_KDIR/config-6.18.8-linx"
+cp -f "$BUILD/vmlinux" "$LFS_KDIR/vmlinux-7.1.8-linx"
+cp -f "$BUILD/System.map" "$LFS_KDIR/System.map-7.1.8-linx"
+cp -f "$BUILD/.config" "$LFS_KDIR/config-7.1.8-linx"
 
-log "[32] LFS-Kernel ready: $LFS_KDIR/vmlinux-6.18.8-linx"
+log "[32] LFS-Kernel ready: $LFS_KDIR/vmlinux-7.1.8-linx"

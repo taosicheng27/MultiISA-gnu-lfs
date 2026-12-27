@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# LFS 5.4: Linux API headers (Linx 6.18.8 fork)
+# LFS 5.4: Linux API headers (five-ISA unified Linux 7.1.8 baseline)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

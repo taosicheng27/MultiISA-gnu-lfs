@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this project in research or educational work, please cite it as below."
 title: "MultiISA-gnu-lfs: Five-ISA GNU Toolchain and LFS 13.1-systemd System Build Framework"
-version: "V1.0.0"
-date-released: "2026-12-25"
+version: "V1.1.0"
+date-released: "2026-12-26"
 type: software
 license: "BSD-3-Clause"
 authors:
@@ -24,3 +24,5 @@ keywords:
   - linux-from-scratch
   - qemu
 repository-code: "https://github.com/taosicheng27/MultiISA-gnu-lfs"
+url: "https://github.com/taosicheng27/MultiISA-gnu-lfs"
+abstract: "A 100% pure-source, reproducible GNU toolchain porting (Binutils 2.47, GCC 16.2.0, glibc 2.44, GDB 18.1), unified Linux 7.1.8 kernel, and Linux From Scratch (LFS) 13.1-systemd L0-L4 standalone disk-boot build framework across five 64-bit instruction set architectures (linx64, x86_64, aarch64, riscv64, and loongarch64)."

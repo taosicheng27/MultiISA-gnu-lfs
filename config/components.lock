@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# MultiISA-gnu-lfs 组件与策略版本锁（V1.0.0）
+# MultiISA-gnu-lfs 组件与策略版本锁（V1.1.0）
 # 规则：所有组件版本与上游 Git Commit 集中锁定，升级须同步评审并更新本文件与 config/upstream-repos.tsv。
 # 校验脚本：scripts/check-policy.sh、scripts/check-assets.sh、scripts/check-targets.sh、scripts/normalize-pto-note.py
 
 project:
   name: "MultiISA-gnu-lfs"
-  version: "V1.0.0"
-  release_date: "2026-12-25"
+  version: "V1.1.0"
+  release_date: "2026-12-26"
 
 policy:
-  project_version: "V1.0.0"
-  version: "V1.0.0"
+  project_version: "V1.1.0"
+  version: "V1.1.0"
   branch_mode: "official-source+patches"
   goal: "基于 vendor/lfs13.1sd GNU 官方源码构建五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）GNU 工具链与 LFS 13.1-systemd 全栈系统（L0-L4）"
   lfs_goal: "13.1-systemd"
@@ -46,7 +46,8 @@ baseline:
   superproject: "c7cb8d93edc7d32de17fa99165ee22ba53976260"
   llvm: "3d79447f635b00feb68f5a6acaa2dae31dc43b7a"
   qemu: "bfd46ef40864cd3c0536c54722359e667babd8a1"
-  linux: "1055a743f16eaebfc371e0aabec8c861ab44858f"
+  linux_tarball: "vendor/lfs13.1sd/linux-7.1.8.tar.xz"
+  # arch/linx upstream port reference origin: LinxISA/linux @ 1055a743f16eaebfc371e0aabec8c861ab44858f
   musl: "d99ce8f4a333ce2bbb009062ee16b858c824298d"
   glibc_repo: "https://github.com/LinxISA/glibc.git"
   glibc: "34132ac798fb0f1bff7ddee112081bb8d1d9d9bd"
@@ -62,7 +63,7 @@ gnu:
   glibc_linx_base: "2.43"
   gdb: "18.1"
   grub: "2.14"
-  linux_lfs: "6.18.8-linx"
+  linux_lfs: "7.1.8-linx"
   linux_mainstream: "7.1.8"
 
 lfs:

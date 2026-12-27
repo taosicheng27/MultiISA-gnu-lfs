@@ -1,0 +1,928 @@
+From 917c78e2edafc3f9534f72672e13b01f083d806d Mon Sep 17 00:00:00 2001
+From: LinxISA Project <noreply@linxisa.org>
+Date: Sat, 26 Dec 2026 00:00:00 +0800
+Subject: [PATCH 4/4] treewide: enforce Linx PTO 0.58.6 ELF note and clang ABI
+ workarounds
+
+Enforce canonical .note.pto.isa (release 0.58.6) verification in
+fs/binfmt_elf.c, cache blk_discard_mergable(req) in block/blk-merge.c
+to avoid baseline Linx Clang register-allocation miscompilation in
+attempt_merge, and apply i32 negative-return sign-extension workarounds.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+ block/blk-merge.c        |  11 +-
+ drivers/base/cacheinfo.c |   8 +-
+ drivers/base/platform.c  |   2 +-
+ drivers/of/address.c     |   2 +-
+ drivers/tty/tty_io.c     |   2 +-
+ fs/anon_inodes.c         |   2 +-
+ fs/bad_inode.c           |  36 +++----
+ fs/binfmt_elf.c          | 210 +++++++++++++++++++++++++++++++++++++++
+ fs/dcache.c              |   2 +-
+ fs/exec.c                |  12 +++
+ fs/inode.c               |   2 +-
+ fs/libfs.c               |   2 +-
+ include/linux/lockref.h  |   2 +-
+ kernel/sys.c             |  10 +-
+ kernel/time/alarmtimer.c |  18 ++--
+ lib/lockref.c            |   2 +-
+ lib/sbitmap.c            |   9 +-
+ mm/mmap.c                |   2 +-
+ net/core/sock.c          |  24 ++---
+ net/ethernet/eth.c       |   6 +-
+ net/netlink/af_netlink.c |   2 +-
+ net/socket.c             |   2 +-
+ net/unix/af_unix.c       |   8 +-
+ 23 files changed, 309 insertions(+), 67 deletions(-)
+
+diff --git a/block/blk-merge.c b/block/blk-merge.c
+index fcf0932..9a3b5a4 100644
+--- a/block/blk-merge.c
++++ b/block/blk-merge.c
+@@ -792,6 +792,15 @@ static struct request *attempt_merge(struct request_queue *q,
+ 	if (!blk_atomic_write_mergeable_rqs(req, next))
+ 		return NULL;
+ 
++	/*
++	 * Linx clang workaround: cache blk_discard_mergable(req) before the
++	 * merge helpers run.  The baseline Linx clang miscompiles the later
++	 * inlined blk_discard_mergable(req) after next->start_time_ns is
++	 * loaded into a0, emitting "lbui [a0, 24]" and faulting at
++	 * next->start_time_ns + 24 (attempt_merge+0x216) during writeback.
++	 */
++	const bool discard_mergable = blk_discard_mergable(req);
++
+ 	/*
+ 	 * If we are allowed to merge, then append bio list
+ 	 * from next to rq and release next. merge_requests_fn
+@@ -842,7 +851,7 @@ static struct request *attempt_merge(struct request_queue *q,
+ 
+ 	req->__data_len += blk_rq_bytes(next);
+ 
+-	if (!blk_discard_mergable(req))
++	if (!discard_mergable)
+ 		elv_merge_requests(q, req, next);
+ 
+ 	blk_crypto_rq_put_keyslot(next);
+diff --git a/drivers/base/cacheinfo.c b/drivers/base/cacheinfo.c
+index 391ac5e..c732384 100644
+--- a/drivers/base/cacheinfo.c
++++ b/drivers/base/cacheinfo.c
+@@ -368,7 +368,7 @@ int init_of_cache_level(unsigned int cpu) { return 0; }
+ 
+ int __weak cache_setup_acpi(unsigned int cpu)
+ {
+-	return -ENOTSUPP;
++	return LINX_SEXT_RETURN(-ENOTSUPP);
+ }
+ 
+ unsigned int coherency_max_size;
+@@ -495,17 +495,17 @@ static void free_cache_attributes(unsigned int cpu)
+ 
+ int __weak early_cache_level(unsigned int cpu)
+ {
+-	return -ENOENT;
++	return LINX_SEXT_RETURN(-ENOENT);
+ }
+ 
+ int __weak init_cache_level(unsigned int cpu)
+ {
+-	return -ENOENT;
++	return LINX_SEXT_RETURN(-ENOENT);
+ }
+ 
+ int __weak populate_cache_leaves(unsigned int cpu)
+ {
+-	return -ENOENT;
++	return LINX_SEXT_RETURN(-ENOENT);
+ }
+ 
+ static inline int allocate_cache_info(int cpu)
+diff --git a/drivers/base/platform.c b/drivers/base/platform.c
+index a19dd22..5ccc8c0 100644
+--- a/drivers/base/platform.c
++++ b/drivers/base/platform.c
+@@ -937,7 +937,7 @@ EXPORT_SYMBOL_GPL(platform_driver_unregister);
+ 
+ static int platform_probe_fail(struct platform_device *pdev)
+ {
+-	return -ENXIO;
++	return LINX_SEXT_RETURN(-ENXIO);
+ }
+ 
+ static int is_bound_to_driver(struct device *dev, void *driver)
+diff --git a/drivers/of/address.c b/drivers/of/address.c
+index 499d37c..db8cf27 100644
+--- a/drivers/of/address.c
++++ b/drivers/of/address.c
+@@ -1110,7 +1110,7 @@ int of_pci_address_to_resource(struct device_node *dev, int bar,
+ {
+ 
+ 	if (!IS_ENABLED(CONFIG_PCI))
+-		return -ENOSYS;
++		return LINX_SEXT_RETURN(-ENOSYS);
+ 
+ 	return __of_address_to_resource(dev, -1, bar, r);
+ }
+diff --git a/drivers/tty/tty_io.c b/drivers/tty/tty_io.c
+index 6b283fd..981863e 100644
+--- a/drivers/tty/tty_io.c
++++ b/drivers/tty/tty_io.c
+@@ -445,7 +445,7 @@ static long hung_up_tty_compat_ioctl(struct file *file,
+ 
+ static int hung_up_tty_fasync(int fd, struct file *file, int on)
+ {
+-	return -ENOTTY;
++	return LINX_SEXT_RETURN(-ENOTTY);
+ }
+ 
+ static void tty_show_fdinfo(struct seq_file *m, struct file *file)
+diff --git a/fs/anon_inodes.c b/fs/anon_inodes.c
+index b8381c7..1f8913e 100644
+--- a/fs/anon_inodes.c
++++ b/fs/anon_inodes.c
+@@ -60,7 +60,7 @@ int anon_inode_getattr(struct mnt_idmap *idmap, const struct path *path,
+ int anon_inode_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
+ 		       struct iattr *attr)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ 
+ static const struct inode_operations anon_inode_operations = {
+diff --git a/fs/bad_inode.c b/fs/bad_inode.c
+index acf8613..0fc57dd 100644
+--- a/fs/bad_inode.c
++++ b/fs/bad_inode.c
+@@ -19,7 +19,7 @@
+ 
+ static int bad_file_open(struct inode *inode, struct file *filp)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static const struct file_operations bad_file_ops =
+@@ -31,7 +31,7 @@ static int bad_inode_create(struct mnt_idmap *idmap,
+ 			    struct inode *dir, struct dentry *dentry,
+ 			    umode_t mode, bool excl)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static struct dentry *bad_inode_lookup(struct inode *dir,
+@@ -43,19 +43,19 @@ static struct dentry *bad_inode_lookup(struct inode *dir,
+ static int bad_inode_link (struct dentry *old_dentry, struct inode *dir,
+ 		struct dentry *dentry)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_unlink(struct inode *dir, struct dentry *dentry)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_symlink(struct mnt_idmap *idmap,
+ 			     struct inode *dir, struct dentry *dentry,
+ 			     const char *symname)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static struct dentry *bad_inode_mkdir(struct mnt_idmap *idmap, struct inode *dir,
+@@ -66,13 +66,13 @@ static struct dentry *bad_inode_mkdir(struct mnt_idmap *idmap, struct inode *dir
+ 
+ static int bad_inode_rmdir (struct inode *dir, struct dentry *dentry)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_mknod(struct mnt_idmap *idmap, struct inode *dir,
+ 			   struct dentry *dentry, umode_t mode, dev_t rdev)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_rename2(struct mnt_idmap *idmap,
+@@ -80,38 +80,38 @@ static int bad_inode_rename2(struct mnt_idmap *idmap,
+ 			     struct inode *new_dir, struct dentry *new_dentry,
+ 			     unsigned int flags)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_readlink(struct dentry *dentry, char __user *buffer,
+ 		int buflen)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_permission(struct mnt_idmap *idmap,
+ 				struct inode *inode, int mask)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_getattr(struct mnt_idmap *idmap,
+ 			     const struct path *path, struct kstat *stat,
+ 			     u32 request_mask, unsigned int query_flags)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_setattr(struct mnt_idmap *idmap,
+ 			     struct dentry *direntry, struct iattr *attrs)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static ssize_t bad_inode_listxattr(struct dentry *dentry, char *buffer,
+ 			size_t buffer_size)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static const char *bad_inode_get_link(struct dentry *dentry,
+@@ -130,34 +130,34 @@ static int bad_inode_fiemap(struct inode *inode,
+ 			    struct fiemap_extent_info *fieinfo, u64 start,
+ 			    u64 len)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_update_time(struct inode *inode, enum fs_update_time type,
+ 				 unsigned int flags)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_atomic_open(struct inode *inode, struct dentry *dentry,
+ 				 struct file *file, unsigned int open_flag,
+ 				 umode_t create_mode)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_tmpfile(struct mnt_idmap *idmap,
+ 			     struct inode *inode, struct file *file,
+ 			     umode_t mode)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static int bad_inode_set_acl(struct mnt_idmap *idmap,
+ 			     struct dentry *dentry, struct posix_acl *acl,
+ 			     int type)
+ {
+-	return -EIO;
++	return LINX_SEXT_RETURN(-EIO);
+ }
+ 
+ static const struct inode_operations bad_inode_ops =
+diff --git a/fs/binfmt_elf.c b/fs/binfmt_elf.c
+index 16a56b6..7e4efeb 100644
+--- a/fs/binfmt_elf.c
++++ b/fs/binfmt_elf.c
+@@ -67,6 +67,195 @@
+ #define elf_check_fdpic(ex) false
+ #endif
+ 
++#ifdef CONFIG_ARCH_LINX
++/*
++ * PTO ISA 0.58.6 deliberately has no untagged compatibility decoder.  The
++ * descriptor is canonical JSON: sorted keys, no insignificant whitespace,
++ * and no trailing NUL byte.
++ */
++static const char linx_pto_isa_identity[] =
++	"{\"encoding_abi\":\"pto-isa-0.58.6-mode-function-v1\","
++	"\"encoding_projection_sha256\":"
++	"\"a757f2e50ec8050d2131b6b9ad38657511df80cf3f9424d5f009ea6e0cc35839\","
++	"\"release\":\"0.58.6\"}";
++
++#define LINX_PTO_ISA_NOTE_SCAN_MAX SZ_4K
++
++struct linx_pto_note_reader {
++	int (*read)(void *context, size_t offset, void *buffer, size_t size);
++	void *context;
++};
++
++static int linx_pto_isa_note_parse_reader(struct linx_pto_note_reader *reader,
++					  size_t size, bool *found)
++{
++	size_t off = 0;
++
++	if (size > LINX_PTO_ISA_NOTE_SCAN_MAX)
++		return -ENOEXEC;
++
++	while (off < size) {
++		struct elf_note note;
++		size_t namesz, descsz, record_size;
++		char name[PTO_ISA_IDENTITY_NOTE_NAMESZ];
++		char desc[sizeof(linx_pto_isa_identity) - 1];
++		int ret;
++
++		if (size - off < sizeof(note))
++			return -ENOEXEC;
++		ret = reader->read(reader->context, off, &note, sizeof(note));
++		if (ret)
++			return ret;
++
++		if (check_add_overflow((size_t)note.n_namesz, (size_t)3,
++				       &namesz) ||
++		    check_add_overflow((size_t)note.n_descsz, (size_t)3,
++				       &descsz))
++			return -ENOEXEC;
++		namesz &= ~((size_t)3);
++		descsz &= ~((size_t)3);
++
++		if (check_add_overflow(sizeof(note), namesz, &record_size) ||
++		    check_add_overflow(record_size, descsz, &record_size) ||
++		    record_size > size - off)
++			return -ENOEXEC;
++
++		if (note.n_type == PTO_NT_ISA_IDENTITY &&
++		    note.n_namesz == PTO_ISA_IDENTITY_NOTE_NAMESZ) {
++			ret = reader->read(reader->context, off + sizeof(note),
++					   name, sizeof(name));
++			if (ret)
++				return ret;
++			if (!memcmp(name, PTO_ISA_IDENTITY_NOTE_NAME "\0",
++				    PTO_ISA_IDENTITY_NOTE_NAMESZ)) {
++				if (note.n_descsz != sizeof(desc)) {
++					*found = false;
++					return -ENOEXEC;
++				}
++				ret = reader->read(reader->context,
++						   off + sizeof(note) + namesz,
++						   desc, sizeof(desc));
++				if (ret)
++					return ret;
++				if (memcmp(desc, linx_pto_isa_identity,
++					   sizeof(desc))) {
++					*found = false;
++					return -ENOEXEC;
++				}
++				*found = true;
++			}
++		}
++
++		off += record_size;
++	}
++
++	return 0;
++}
++
++#ifdef CONFIG_BINFMT_ELF_KUNIT_TEST
++struct linx_pto_memory_reader {
++	const u8 *data;
++	size_t size;
++};
++
++static int linx_pto_memory_read(void *context, size_t offset, void *buffer,
++				size_t size)
++{
++	struct linx_pto_memory_reader *memory = context;
++
++	if (offset > memory->size || size > memory->size - offset)
++		return -ENOEXEC;
++	memcpy(buffer, memory->data + offset, size);
++	return 0;
++}
++
++static int linx_pto_isa_note_parse(const void *data, size_t size, bool *found)
++{
++	struct linx_pto_memory_reader memory = {
++		.data = data,
++		.size = size,
++	};
++	struct linx_pto_note_reader reader = {
++		.read = linx_pto_memory_read,
++		.context = &memory,
++	};
++
++	return linx_pto_isa_note_parse_reader(&reader, size, found);
++}
++#endif
++
++struct linx_pto_file_reader {
++	struct file *file;
++	loff_t base;
++};
++
++static int linx_pto_file_read(void *context, size_t offset, void *buffer,
++			      size_t size)
++{
++	struct linx_pto_file_reader *file = context;
++	loff_t pos;
++	ssize_t n;
++
++	if (offset > LLONG_MAX - file->base ||
++	    size > LLONG_MAX - file->base - offset)
++		return -ENOEXEC;
++	pos = file->base + offset;
++	n = kernel_read(file->file, buffer, size, &pos);
++	return n == size ? 0 : -ENOEXEC;
++}
++
++static int linx_pto_isa_note_parse_file(struct file *file, loff_t offset,
++					size_t size, bool *found)
++{
++	struct linx_pto_file_reader file_reader = {
++		.file = file,
++		.base = offset,
++	};
++	struct linx_pto_note_reader reader = {
++		.read = linx_pto_file_read,
++		.context = &file_reader,
++	};
++
++	return linx_pto_isa_note_parse_reader(&reader, size, found);
++}
++
++static int linx_pto_isa_identity_status(bool found)
++{
++	return found ? 0 : -ENOEXEC;
++}
++
++static int linx_elf_pto_identity_check(struct file *file,
++				       const struct elfhdr *ehdr,
++				       const struct elf_phdr *phdrs)
++{
++	bool found = false;
++	int i;
++
++	/* Keep the generic ELF behavior unchanged for every other machine. */
++	if (ehdr->e_machine != EM_LINXISA)
++		return 0;
++
++	for (i = 0; i < ehdr->e_phnum; i++) {
++		const struct elf_phdr *phdr = &phdrs[i];
++		int ret;
++
++		if (phdr->p_type != PT_NOTE || !phdr->p_filesz)
++			continue;
++		if (phdr->p_align != 4)
++			continue;
++		if (phdr->p_filesz > SIZE_MAX || phdr->p_offset > LLONG_MAX)
++			return -ENOEXEC;
++
++		ret = linx_pto_isa_note_parse_file(file, phdr->p_offset,
++						   phdr->p_filesz, &found);
++		if (ret)
++			return ret;
++	}
++
++	return linx_pto_isa_identity_status(found);
++}
++#endif
++
+ static int load_elf_binary(struct linux_binprm *bprm);
+ 
+ /*
+@@ -870,6 +1059,12 @@ static int load_elf_binary(struct linux_binprm *bprm)
+ 	if (!elf_phdata)
+ 		goto out;
+ 
++#ifdef CONFIG_ARCH_LINX
++	retval = linx_elf_pto_identity_check(bprm->file, elf_ex, elf_phdata);
++	if (retval)
++		goto out_free_ph;
++#endif
++
+ 	elf_ppnt = elf_phdata;
+ 	for (i = 0; i < elf_ex->e_phnum; i++, elf_ppnt++) {
+ 		char *elf_interpreter;
+@@ -971,6 +1166,21 @@ static int load_elf_binary(struct linux_binprm *bprm)
+ 		if (!interp_elf_phdata)
+ 			goto out_free_dentry;
+ 
++#ifdef CONFIG_ARCH_LINX
++		if (elf_ex->e_machine == EM_LINXISA &&
++		    interp_elf_ex->e_machine != EM_LINXISA) {
++			retval = -ELIBBAD;
++			goto out_free_dentry;
++		}
++		retval = linx_elf_pto_identity_check(interpreter,
++						     interp_elf_ex,
++						     interp_elf_phdata);
++		if (retval) {
++			retval = -ELIBBAD;
++			goto out_free_dentry;
++		}
++#endif
++
+ 		/* Pass PT_LOPROC..PT_HIPROC headers to arch code */
+ 		elf_property_phdata = NULL;
+ 		elf_ppnt = interp_elf_phdata;
+diff --git a/fs/dcache.c b/fs/dcache.c
+index 2c61aee..6eb98a3 100644
+--- a/fs/dcache.c
++++ b/fs/dcache.c
+@@ -860,7 +860,7 @@ EXPORT_SYMBOL(d_mark_dontcache);
+  */
+ static inline bool fast_dput(struct dentry *dentry)
+ {
+-	int ret;
++	long ret;
+ 
+ 	/*
+ 	 * try to decrement the lockref optimistically.
+diff --git a/fs/exec.c b/fs/exec.c
+index 4e156bb..1e0efd9 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1398,6 +1398,18 @@ static struct linux_binprm *alloc_bprm(int fd, struct filename *filename, int fl
+ 	struct file *file;
+ 	int retval = -ENOMEM;
+ 
++	/*
++	 * LinxISA clang workaround (baseline LLVM 23): i32 call arguments may
++	 * be zero-extended to 64 bits instead of sign-extended as the linx64
++	 * ABI requires.  sys_execve() passes AT_FDCWD (-100) as
++	 * 0x00000000ffffff9c, which misses the fd == AT_FDCWD test below and
++	 * then indexes close_on_exec() out of bounds for relative pathnames.
++	 * Re-sign-extend fd before it is used.
++	 */
++#if defined(__LINX__) && defined(__clang__) && !defined(__CHECKER__)
++	asm volatile("addw %0, zero, -> %0" : "+r"(fd) : : "memory");
++#endif
++
+ 	file = do_open_execat(fd, filename, flags);
+ 	if (IS_ERR(file))
+ 		return ERR_CAST(file);
+diff --git a/fs/inode.c b/fs/inode.c
+index 62c579a..a84f1b6 100644
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -211,7 +211,7 @@ early_initcall(init_fs_inode_sysctls);
+ 
+ static int no_open(struct inode *inode, struct file *file)
+ {
+-	return -ENXIO;
++	return LINX_SEXT_RETURN(-ENXIO);
+ }
+ 
+ /**
+diff --git a/fs/libfs.c b/fs/libfs.c
+index e8226b9..3e0322d 100644
+--- a/fs/libfs.c
++++ b/fs/libfs.c
+@@ -1728,7 +1728,7 @@ static struct dentry *empty_dir_lookup(struct inode *dir, struct dentry *dentry,
+ static int empty_dir_setattr(struct mnt_idmap *idmap,
+ 			     struct dentry *dentry, struct iattr *attr)
+ {
+-	return -EPERM;
++	return LINX_SEXT_RETURN(-EPERM);
+ }
+ 
+ static ssize_t empty_dir_listxattr(struct dentry *dentry, char *list, size_t size)
+diff --git a/include/linux/lockref.h b/include/linux/lockref.h
+index 6ded24c..b71f28e 100644
+--- a/include/linux/lockref.h
++++ b/include/linux/lockref.h
+@@ -47,7 +47,7 @@ static inline void lockref_init(struct lockref *lockref)
+ }
+ 
+ void lockref_get(struct lockref *lockref);
+-int lockref_put_return(struct lockref *lockref);
++long lockref_put_return(struct lockref *lockref);
+ bool lockref_get_not_zero(struct lockref *lockref);
+ bool lockref_put_or_lock(struct lockref *lockref) __cond_acquires(false, &lockref->lock);
+ 
+diff --git a/kernel/sys.c b/kernel/sys.c
+index 62e8420..d694fd2 100644
+--- a/kernel/sys.c
++++ b/kernel/sys.c
+@@ -2364,28 +2364,28 @@ static int propagate_has_child_subreaper(struct task_struct *p, void *data)
+ 
+ int __weak arch_prctl_spec_ctrl_get(struct task_struct *t, unsigned long which)
+ {
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ int __weak arch_prctl_spec_ctrl_set(struct task_struct *t, unsigned long which,
+ 				    unsigned long ctrl)
+ {
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ int __weak arch_get_shadow_stack_status(struct task_struct *t, unsigned long __user *status)
+ {
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ int __weak arch_set_shadow_stack_status(struct task_struct *t, unsigned long status)
+ {
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ int __weak arch_lock_shadow_stack_status(struct task_struct *t, unsigned long status)
+ {
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ int __weak arch_prctl_get_branch_landing_pad_state(struct task_struct *t,
+diff --git a/kernel/time/alarmtimer.c b/kernel/time/alarmtimer.c
+index c9aac73..de05370 100644
+--- a/kernel/time/alarmtimer.c
++++ b/kernel/time/alarmtimer.c
+@@ -612,7 +612,7 @@ static bool alarm_timer_arm(struct k_itimer *timr, ktime_t expires,
+ static int alarm_clock_getres(const clockid_t which_clock, struct timespec64 *tp)
+ {
+ 	if (!alarmtimer_get_rtcdev())
+-		return -EINVAL;
++		return LINX_SEXT_RETURN(-EINVAL);
+ 
+ 	tp->tv_sec = 0;
+ 	tp->tv_nsec = hrtimer_resolution;
+@@ -631,7 +631,7 @@ static int alarm_clock_get_timespec(clockid_t which_clock, struct timespec64 *tp
+ 	struct alarm_base *base = &alarm_bases[clock2alarm(which_clock)];
+ 
+ 	if (!alarmtimer_get_rtcdev())
+-		return -EINVAL;
++		return LINX_SEXT_RETURN(-EINVAL);
+ 
+ 	base->get_timespec(tp);
+ 
+@@ -665,10 +665,10 @@ static int alarm_timer_create(struct k_itimer *new_timer)
+ 	enum  alarmtimer_type type;
+ 
+ 	if (!alarmtimer_get_rtcdev())
+-		return -EOPNOTSUPP;
++		return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ 
+ 	if (!capable(CAP_WAKE_ALARM))
+-		return -EPERM;
++		return LINX_SEXT_RETURN(-EPERM);
+ 
+ 	type = clock2alarm(new_timer->it_clock);
+ 	alarm_init(&new_timer->it.alarm.alarmtimer, type, alarm_handle_timer);
+@@ -735,7 +735,7 @@ static int alarmtimer_do_nsleep(struct alarm *alarm, ktime_t absexp,
+ 
+ 		return nanosleep_copyout(restart, &rmt);
+ 	}
+-	return -ERESTART_RESTARTBLOCK;
++	return LINX_SEXT_RETURN(-ERESTART_RESTARTBLOCK);
+ }
+ 
+ static void
+@@ -782,13 +782,13 @@ static int alarm_timer_nsleep(const clockid_t which_clock, int flags,
+ 	int ret;
+ 
+ 	if (!alarmtimer_get_rtcdev())
+-		return -EOPNOTSUPP;
++		return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ 
+ 	if (flags & ~TIMER_ABSTIME)
+-		return -EINVAL;
++		return LINX_SEXT_RETURN(-EINVAL);
+ 
+ 	if (!capable(CAP_WAKE_ALARM))
+-		return -EPERM;
++		return LINX_SEXT_RETURN(-EPERM);
+ 
+ 	alarm_init_on_stack(&alarm, type, alarmtimer_nsleep_wakeup);
+ 
+@@ -808,7 +808,7 @@ static int alarm_timer_nsleep(const clockid_t which_clock, int flags,
+ 
+ 	/* abs timers don't set remaining time or restart */
+ 	if (flags == TIMER_ABSTIME)
+-		return -ERESTARTNOHAND;
++		return LINX_SEXT_RETURN(-ERESTARTNOHAND);
+ 
+ 	restart->nanosleep.clockid = type;
+ 	restart->nanosleep.expires = exp;
+diff --git a/lib/lockref.c b/lib/lockref.c
+index 5d8e3ef..4fc6cee 100644
+--- a/lib/lockref.c
++++ b/lib/lockref.c
+@@ -87,7 +87,7 @@ EXPORT_SYMBOL(lockref_get_not_zero);
+  * Decrement the reference count and return the new value.
+  * If the lockref was dead or locked, return -1.
+  */
+-int lockref_put_return(struct lockref *lockref)
++long lockref_put_return(struct lockref *lockref)
+ {
+ 	CMPXCHG_LOOP(
+ 		new.count--;
+diff --git a/lib/sbitmap.c b/lib/sbitmap.c
+index 4d188d0..b8bdfb2 100644
+--- a/lib/sbitmap.c
++++ b/lib/sbitmap.c
+@@ -105,7 +105,14 @@ int sbitmap_init_node(struct sbitmap *sb, unsigned int depth, int shift,
+ 	unsigned int bits_per_word;
+ 	int i;
+ 
+-	if (shift < 0)
++	/*
++	 * Linx clang build: i32 call arguments may be zero-extended to 64 bits
++	 * (ABI requires sign extension), so the -1 "auto shift" sentinel can
++	 * arrive as 0x00000000ffffffff and bypass "shift < 0".  Treat any
++	 * out-of-range unsigned value as the sentinel; valid explicit shifts
++	 * are 0..ilog2(BITS_PER_LONG).
++	 */
++	if (shift < 0 || (unsigned int)shift > ilog2(BITS_PER_LONG))
+ 		shift = sbitmap_calculate_shift(depth);
+ 
+ 	bits_per_word = 1U << shift;
+diff --git a/mm/mmap.c b/mm/mmap.c
+index 2311ae7..cb38bbe 100644
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -1409,7 +1409,7 @@ static int special_mapping_split(struct vm_area_struct *vma, unsigned long addr)
+ 	 * the size of vma should stay the same over the special mapping's
+ 	 * lifetime.
+ 	 */
+-	return -EINVAL;
++	return LINX_SEXT_RETURN(-EINVAL);
+ }
+ 
+ static const struct vm_operations_struct special_mapping_vmops = {
+diff --git a/net/core/sock.c b/net/core/sock.c
+index 5714436..ff1ede3 100644
+--- a/net/core/sock.c
++++ b/net/core/sock.c
+@@ -3497,78 +3497,78 @@ EXPORT_SYMBOL_GPL(sk_set_peek_off);
+ 
+ int sock_no_bind(struct socket *sock, struct sockaddr_unsized *saddr, int len)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_bind);
+ 
+ int sock_no_connect(struct socket *sock, struct sockaddr_unsized *saddr,
+ 		    int len, int flags)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_connect);
+ 
+ int sock_no_socketpair(struct socket *sock1, struct socket *sock2)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_socketpair);
+ 
+ int sock_no_accept(struct socket *sock, struct socket *newsock,
+ 		   struct proto_accept_arg *arg)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_accept);
+ 
+ int sock_no_getname(struct socket *sock, struct sockaddr *saddr,
+ 		    int peer)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_getname);
+ 
+ int sock_no_ioctl(struct socket *sock, unsigned int cmd, unsigned long arg)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_ioctl);
+ 
+ int sock_no_listen(struct socket *sock, int backlog)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_listen);
+ 
+ int sock_no_shutdown(struct socket *sock, int how)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_shutdown);
+ 
+ int sock_no_sendmsg(struct socket *sock, struct msghdr *m, size_t len)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_sendmsg);
+ 
+ int sock_no_sendmsg_locked(struct sock *sk, struct msghdr *m, size_t len)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_sendmsg_locked);
+ 
+ int sock_no_recvmsg(struct socket *sock, struct msghdr *m, size_t len,
+ 		    int flags)
+ {
+-	return -EOPNOTSUPP;
++	return LINX_SEXT_RETURN(-EOPNOTSUPP);
+ }
+ EXPORT_SYMBOL(sock_no_recvmsg);
+ 
+ int sock_no_mmap(struct file *file, struct socket *sock, struct vm_area_struct *vma)
+ {
+ 	/* Mirror missing mmap method error code */
+-	return -ENODEV;
++	return LINX_SEXT_RETURN(-ENODEV);
+ }
+ EXPORT_SYMBOL(sock_no_mmap);
+ 
+diff --git a/net/ethernet/eth.c b/net/ethernet/eth.c
+index d9faadb..f324eb5 100644
+--- a/net/ethernet/eth.c
++++ b/net/ethernet/eth.c
+@@ -537,17 +537,17 @@ int nvmem_get_mac_address(struct device *dev, void *addrbuf)
+ 
+ 	cell = nvmem_cell_get(dev, "mac-address");
+ 	if (IS_ERR(cell))
+-		return PTR_ERR(cell);
++		return LINX_SEXT_RETURN(PTR_ERR(cell));
+ 
+ 	mac = nvmem_cell_read(cell, &len);
+ 	nvmem_cell_put(cell);
+ 
+ 	if (IS_ERR(mac))
+-		return PTR_ERR(mac);
++		return LINX_SEXT_RETURN(PTR_ERR(mac));
+ 
+ 	if (len != ETH_ALEN || !is_valid_ether_addr(mac)) {
+ 		kfree(mac);
+-		return -EINVAL;
++		return LINX_SEXT_RETURN(-EINVAL);
+ 	}
+ 
+ 	ether_addr_copy(addrbuf, mac);
+diff --git a/net/netlink/af_netlink.c b/net/netlink/af_netlink.c
+index 7269e23..af2d23a 100644
+--- a/net/netlink/af_netlink.c
++++ b/net/netlink/af_netlink.c
+@@ -1130,7 +1130,7 @@ static int netlink_ioctl(struct socket *sock, unsigned int cmd,
+ {
+ 	/* try to hand this ioctl down to the NIC drivers.
+ 	 */
+-	return -ENOIOCTLCMD;
++	return LINX_SEXT_RETURN(-ENOIOCTLCMD);
+ }
+ 
+ static struct sock *netlink_getsockbyportid(struct sock *ssk, u32 portid)
+diff --git a/net/socket.c b/net/socket.c
+index f51bdcb..185b89a 100644
+--- a/net/socket.c
++++ b/net/socket.c
+@@ -428,7 +428,7 @@ static int sockfs_security_xattr_set(const struct xattr_handler *handler,
+ 				     size_t size, int flags)
+ {
+ 	/* Handled by LSM. */
+-	return -EAGAIN;
++	return LINX_SEXT_RETURN(-EAGAIN);
+ }
+ 
+ static const struct xattr_handler sockfs_security_xattr_handler = {
+diff --git a/net/unix/af_unix.c b/net/unix/af_unix.c
+index bb01d53..b35fb8a 100644
+--- a/net/unix/af_unix.c
++++ b/net/unix/af_unix.c
+@@ -1875,8 +1875,12 @@ static int unix_accept(struct socket *sock, struct socket *newsock,
+ 	/* attach accepted sock to socket */
+ 	unix_state_lock(tsk);
+ 	unix_update_edges(unix_sk(tsk));
+-	newsock->state = SS_CONNECTED;
+-	sock_graft(tsk, newsock);
++	{
++		struct socket * volatile ns = newsock;
++
++		ns->state = SS_CONNECTED;
++		sock_graft(tsk, ns);
++	}
+ 	unix_state_unlock(tsk);
+ 	return 0;
+ 

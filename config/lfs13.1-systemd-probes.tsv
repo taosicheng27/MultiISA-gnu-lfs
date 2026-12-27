@@ -19,7 +19,7 @@ flex	usr/bin/flex
 gawk	usr/bin/awk
 gcc	usr/bin/gcc
 gdbm	usr/bin/gdbmtool
-glibc	lib/libc.so.6
+glibc	lib*/**/libc.so.6;usr/include/gnu/libc-version.h
 gmp	usr/lib/libgmp.a
 gperf	host:host-tools/bin/gperf
 grep	usr/bin/grep
@@ -31,6 +31,7 @@ kmod	usr/bin/kmod
 less	usr/bin/less
 libcap	usr/lib/libcap.so
 libxcrypt	usr/lib/libcrypt.so
+linux	usr/include/linux/version.h;boot/System.map-7.1.8*
 lz4	usr/bin/lz4
 m4	usr/bin/m4
 make	usr/bin/make

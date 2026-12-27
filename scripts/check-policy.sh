@@ -31,7 +31,7 @@ inside_workspace() {
   esac
 }
 
-echo "== 需求基线（MultiISA-gnu-lfs V1.0.0）=="
+echo "== 需求基线（MultiISA-gnu-lfs V1.1.0）=="
 ok "工作区隔离：本机资源仅从工作区及子目录取用（$WORKSPACE），不足时按锁定哈希/Commit 联网获取"
 ok "五架构目标：构建 x86_64/aarch64/riscv64/loongarch64/linx64 GNU 工具链与 LFS 13.1-systemd（L0-L4）"
 if [[ -n "${MAX_JOBS:-}" ]]; then
@@ -89,10 +89,10 @@ if [[ -f "$UPSTREAM_REPOS_LOCK" ]]; then
       bad "upstream-repos.tsv [$cid] Commit SHA 必须为 40 位十六进制：$csha"
     fi
   done <"$UPSTREAM_REPOS_LOCK"
-  if (( up_rows == 9 )); then
-    ok "upstream-repos.tsv 锁定 $up_rows 个上游公开仓库（含 SeaBIOS/OpenSBI/EDK2 固件源码）"
+  if (( up_rows == 8 )); then
+    ok "upstream-repos.tsv 锁定 $up_rows 个上游公开仓库（含 SeaBIOS/OpenSBI/EDK2 固件源码；五架构内核统一至官方 linux-7.1.8.tar.xz）"
   else
-    bad "upstream-repos.tsv 期望 9 个锁定仓库，实际 $up_rows"
+    bad "upstream-repos.tsv 期望 8 个锁定仓库，实际 $up_rows"
   fi
 else
   bad "缺少上游源码锁定表：$UPSTREAM_REPOS_LOCK"
@@ -264,10 +264,10 @@ if (( STATIC_ONLY == 1 )); then
       bad "补丁缺少 From/Date/Subject/Signed-off-by/--- 标准头部：${p#"$ROOT"/}"
     fi
   done < <(find "$ROOT/patches" -type f -name '*.patch' -print0 | sort -z)
-  if (( patch_total == 52 )); then
-    ok "补丁总数 52"
+  if (( patch_total == 36 )); then
+    ok "补丁总数 36"
   else
-    bad "补丁总数应为 52，实际 $patch_total"
+    bad "补丁总数应为 36，实际 $patch_total"
   fi
 
   mkdir -p "$TMP_ROOT"
@@ -281,24 +281,42 @@ if (( STATIC_ONLY == 1 )); then
   rm -f "$pto_probe"
 
   host_path_re='(^|[^A-Za-z0-9._$-])/(h[o]me|r[o]ot|U[s]ers)/[A-Za-z0-9._-]+'
+  tilde_home_re='(^|[^A-Za-z0-9_])~/[A-Za-z0-9._-]+'
+  session_leak_re='([P]ID [0-9]{4,}|记[录]值 [0-9]{4,}|本次分析[临]时文件|tmp/[q]emu-lfs-windows|窗口运[行]现场|当前已运[行]的 QEMU)'
+  tracked_raw=()
   if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    mapfile -d '' -t tracked < <(git -C "$ROOT" ls-files -z)
+    mapfile -d '' -t tracked_raw < <(git -C "$ROOT" ls-files -z)
     while IFS= read -r -d '' uf; do
-      tracked+=("$uf")
+      tracked_raw+=("$uf")
     done < <(git -C "$ROOT" ls-files --others --exclude-standard -z)
   else
-    mapfile -d '' -t tracked < <(cd "$ROOT" && find . -type f -not -path './.git/*' -not -path './vendor/*' -not -path './src/*' -not -path './tmp/*' -not -path './logs/*' -not -path './release/*' -not -path './out/*' -not -path './build/*' -not -path './images/*' -not -path './manifest/*' -print0)
+    mapfile -d '' -t tracked_raw < <(cd "$ROOT" && find . -type f -not -path './.git/*' -not -path './vendor/*' -not -path './src/*' -not -path './tmp/*' -not -path './logs/*' -not -path './release/*' -not -path './out/*' -not -path './build/*' -not -path './images/*' -not -path './manifest/*' -print0)
   fi
-  banned_hits=0
-  for f in "${tracked[@]}"; do
+  declare -A _seen_tracked=()
+  tracked=()
+  for f in "${tracked_raw[@]}"; do
     rel="${f#./}"
     [[ -f "$ROOT/$rel" ]] || continue
+    [[ -z "${_seen_tracked[$rel]:-}" ]] || continue
+    _seen_tracked["$rel"]=1
+    tracked+=("$rel")
+  done
+  banned_hits=0
+  for rel in "${tracked[@]}"; do
     if grep -I -E -q "$host_path_re" "$ROOT/$rel"; then
       bad "宿主机用户目录路径命中：$rel"
       banned_hits=$((banned_hits + 1))
     fi
+    if grep -I -E "$tilde_home_re" "$ROOT/$rel" | grep -vF '~/bin/${INSTALLKERNEL}' | grep -q .; then
+      bad "非标准波浪号家目录路径命中：$rel"
+      banned_hits=$((banned_hits + 1))
+    fi
+    if [[ "$rel" == docs/* ]] && grep -I -E -q "$session_leak_re" "$ROOT/$rel"; then
+      bad "文档存在交互会话进程或临时现场残留表述：$rel"
+      banned_hits=$((banned_hits + 1))
+    fi
   done
-  (( banned_hits == 0 )) && ok "全仓 ${#tracked[@]} 个受管文本文件零个人宿主机路径泄漏"
+  (( banned_hits == 0 )) && ok "全仓 ${#tracked[@]} 个受管文本文件零个人宿主机路径与会话现场泄漏"
 
   echo "== SPDX 许可头与 FSFE REUSE v3.2 全文件覆盖校验 =="
   [[ -f "$ROOT/REUSE.toml" ]] || bad "缺少 REUSE.toml"

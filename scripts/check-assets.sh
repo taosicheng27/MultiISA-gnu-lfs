@@ -42,10 +42,11 @@ check_exec() {
 if (( STATIC == 1 )); then
   echo "== static repository assets =="
   for f in \
-    VERSION LICENSE NOTICE CITATION.cff SECURITY.md CHANGELOG.md CONTRIBUTING.md README.md \
+    VERSION LICENSE NOTICE CITATION.cff CODE_OF_CONDUCT.md SECURITY.md CHANGELOG.md CONTRIBUTING.md README.md \
     .editorconfig .gitattributes .gitignore \
     .github/workflows/ci.yml .github/pull_request_template.md \
-    .github/ISSUE_TEMPLATE/bug_report.md .github/ISSUE_TEMPLATE/feature_request.md \
+    .github/ISSUE_TEMPLATE/bug_report.md .github/ISSUE_TEMPLATE/feature_request.md .github/ISSUE_TEMPLATE/config.yml \
+    docs/README.md scripts/README.md \
     LICENSES/Apache-2.0.txt LICENSES/LLVM-exception.txt \
     LICENSES/BSD-3-Clause.txt LICENSES/FSFAP.txt \
     LICENSES/GPL-3.0-or-later.txt LICENSES/GCC-exception-3.1.txt \
@@ -74,10 +75,10 @@ if (( STATIC == 1 )); then
     check_exec "$ROOT/$x"
   done
   patch_count="$(find "$ROOT/patches" -type f -name '*.patch' | wc -l)"
-  if (( patch_count == 52 )); then
-    ok "patches: 52"
+  if (( patch_count == 36 )); then
+    ok "patches: 36"
   else
-    bad "patches: expected 52, got $patch_count"
+    bad "patches: expected 36, got $patch_count"
   fi
   if python3 - "$ROOT/config/isa/linxisa-v0.58.json" <<'PY'
 import json, sys
@@ -170,7 +171,7 @@ fi
 echo "== linx sources =="
 for p in \
   "$GNU_LFS/src/targets/linx64/qemu-linx/meson.build" \
-  "$GNU_LFS/src/targets/linx64/linux-6.18.8-linx/arch/linx/Kconfig"; do
+  "$KERNEL_SRC/arch/linx/Kconfig"; do
   if [[ -e "$p" ]]; then ok "$p"; else warn "not extracted yet: $p"; fi
 done
 

@@ -157,7 +157,7 @@ for t in "${TARGET_LIST[@]}"; do
   esac
 done
 
-# linx64 full regression suite (V1.0.0 baseline; five-target matrix via TARGETS).
+# linx64 full regression suite (V1.1.0 baseline; five-target matrix via TARGETS).
 if [[ " ${TARGET_LIST[*]} " == *" linx64 "* ]]; then
   run bash "$ROOT/tests/test-binutils.sh"
   run bash "$ROOT/tests/test-isa-forms.sh"
