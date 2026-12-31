@@ -1,7 +1,7 @@
 From d989c3cecb4426476cc28b5cdd7747599231d9db Mon Sep 17 00:00:00 2001
 From: LinxISA Project <noreply@linxisa.org>
 Date: Sat, 26 Dec 2026 00:00:00 +0800
-Subject: [PATCH 3/4] kbuild/uapi: wire up LinxISA drivers, ELF machine IDs and
+Subject: [PATCH 3/5] kbuild/uapi: wire up LinxISA drivers, ELF machine IDs and
  clang helpers
 
 Wire LinxISA timer, irqchip (CONFIG_LINX_INTC_DRIVER decoupled from

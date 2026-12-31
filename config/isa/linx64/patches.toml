@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-patches/v1"
+isa = "linx64"
+target_patch_dir = "patches/targets/linx64"
+common_patch_dirs = ["patches/common"]
+layers = ["common", "isa", "target"]
+
+[components]
+binutils = ["patches/targets/linx64/binutils/0001-linx-port.patch"]
+gcc = [
+  "patches/targets/linx64/gcc/0001-linx-skeleton.patch",
+  "patches/targets/linx64/gcc/0002-linx-lib-spec-shared-lc.patch",
+  "patches/targets/linx64/gcc/0003-linx-jump-table-tls.patch",
+]
+gdb = [
+  "patches/targets/linx64/gdb/0001-linx-bfd-opcodes.patch",
+  "patches/targets/linx64/gdb/0002-linx-gdb-target.patch",
+  "patches/targets/linx64/gdb/0003-linx-gdbserver.patch",
+  "patches/targets/linx64/gdb/0004-linx-linux-native.patch",
+  "patches/targets/linx64/gdb/0005-linx-software-single-step.patch",
+]
+glibc = [
+  "patches/targets/linx64/glibc/0001-linx-overlay.patch",
+  "patches/targets/linx64/glibc/0002-linx-prctl-fixed-arity.patch",
+  "patches/targets/linx64/glibc/0003-linx-signal-restorer.patch",
+  "patches/targets/linx64/glibc/0004-linx-static-pie.patch",
+]
+kernel = [
+  "patches/targets/linx64/kernel-7.1.8/0001-linx-arch.patch",
+  "patches/targets/linx64/kernel-7.1.8/0002-linx-drivers.patch",
+  "patches/targets/linx64/kernel-7.1.8/0003-linx-kconfig-build.patch",
+  "patches/targets/linx64/kernel-7.1.8/0004-linx-core-workarounds.patch",
+  "patches/targets/linx64/kernel-7.1.8/0005-linx-kconfig-debug.patch",
+]
+qemu = [
+  "patches/bootstrap/qemu-11.2.0/0001-linx-target-core.patch",
+  "patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch",
+  "patches/bootstrap/qemu-11.2.0/0003-linx-linux-user.patch",
+  "patches/bootstrap/qemu-11.2.0/0004-linx-generic-hooks.patch",
+  "patches/bootstrap/qemu-11.2.0/0005-linx-tests-and-scripts.patch",
+  "patches/bootstrap/qemu-11.2.0/0006-linx-uart-vte-input-race.patch",
+  "patches/bootstrap/qemu-11.2.0/0007-linx-clz-field-width.patch",
+  "patches/bootstrap/qemu-11.2.0/0008-linx-irq-ipending-atomic.patch",
+]
+libcap = ["patches/targets/linx64/libcap/0001-linx-psx-signal-arch.patch"]
+libffi = ["patches/targets/linx64/libffi/0001-linx-port.patch"]
+systemd = [
+  "patches/targets/linx64/systemd/0001-linx-architecture.patch",
+  "patches/targets/linx64/systemd/0002-linx-build-path-dynstr.patch",
+]

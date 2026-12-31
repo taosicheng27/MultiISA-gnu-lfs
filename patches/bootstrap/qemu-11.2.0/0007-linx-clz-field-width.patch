@@ -1,0 +1,27 @@
+From 9bd0730eabf4729f6097c43b3f90335e0fc7ccd2 Mon Sep 17 00:00:00 2001
+From: MultiISA-gnu-lfs Contributors <noreply@github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH 7/8] target/linx: fix sub-64-bit CLZ field-width TCG translation
+
+Compute CLZ relative to the N-bit operand width explicitly instead of returning
+64-bit zero fallback counts for narrow fields.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+--- a/target/linx/translate.c
++++ b/target/linx/translate.c
+@@ -7075,7 +7075,12 @@
+         tcg_gen_andi_i64(field, field, mask);
+     }
+ 
+-    tcg_gen_clzi_i64(out, field, width);
++    /* TCG clz returns the result for the full 64-bit width when the input
++     * is zero; compute the count relative to the N-bit field explicitly. */
++    tcg_gen_clzi_i64(out, field, 64);
++    if (width < 64) {
++        tcg_gen_subi_i64(out, out, 64 - width);
++    }
+     linx_set_dest(a->RegDst, out);
+     return true;
+ }

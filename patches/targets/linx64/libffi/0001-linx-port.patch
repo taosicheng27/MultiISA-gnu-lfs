@@ -1,0 +1,685 @@
+From d23cc9470d829ad16cc2f207a2cec305a9cbcf47 Mon Sep 17 00:00:00 2001
+From: MultiISA-gnu-lfs Contributors <noreply@github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH] linx64: add LinxISA LP64 soft-float FFI call and closure backend
+
+Add src/linx/{ffi.c,ffitarget.h,sysv.S} and configure.host wiring for
+64-bit block-structured LinxISA (ffi_call, invisible-reference structs,
+variadic stack layout, and block-headed closure trampolines).
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+--- a/configure.host
++++ b/configure.host
+@@ -141,6 +141,11 @@
+ 	SOURCES="ffi.c sysv.S"
+ 	;;
+ 
++  linx*-*-*)
++	TARGET=LINX; TARGETDIR=linx
++	SOURCES="ffi.c sysv.S"
++	;;
++
+   loongarch*-*-*)
+ 	if test $ac_cv_sizeof_size_t = 4; then
+ 	  TARGET=LOONGARCH32
+--- /dev/null
++++ b/src/linx/ffi.c
+@@ -0,0 +1,457 @@
++/* -----------------------------------------------------------------------
++   ffi.c - LinxISA (linx64) Foreign Function Interface.
++
++   The linx64 psABI is a soft-float LP64 ABI:
++     - the first 8 scalar/pointer arguments (including f32/f64 bit
++       patterns) use a0-a7; overflow arguments use 8-byte stack slots;
++     - all structs/unions are passed by invisible reference (a pointer
++       to a caller copy in the next integer argument slot or stack slot);
++     - all aggregate returns use a hidden sret pointer;
++     - variadic functions place the complete argument list on the stack
++       (including fixed arguments and the hidden sret pointer), using
++       natural size/alignment (i32 4B/4B, i64/pointer 8B/8B).
++
++   Permission is hereby granted, free of charge, to any person obtaining
++   a copy of this software and associated documentation files (the
++   ``Software''), to deal in the Software without restriction, including
++   without limitation the rights to use, copy, modify, merge, publish,
++   distribute, sublicense, and/or sell copies of the Software, and to
++   permit persons to whom the Software is furnished to do so, subject to
++   the following conditions:
++
++   The above copyright notice and this permission notice shall be included
++   in all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND,
++   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++   NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
++   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++   DEALINGS IN THE SOFTWARE.
++   ----------------------------------------------------------------------- */
++
++#include <ffi.h>
++#include <ffi_common.h>
++#include <stdlib.h>
++#include <stdint.h>
++#include <string.h>
++#include <alloca.h>
++
++#define NARGREG 8
++#define STKALIGN 16
++
++typedef struct call_context {
++    size_t a[8];
++    size_t saved_sp;
++    size_t saved_s0;
++    size_t saved_ra;
++} call_context;
++
++typedef struct call_builder {
++    call_context *aregs;
++    int used_integer;
++    size_t *used_stack;
++    char *stack_base;
++    size_t stack_off;
++    int variadic;
++    char *struct_stack;
++} call_builder;
++
++static int is_aggregate(ffi_type *type) {
++    return type->type == FFI_TYPE_STRUCT;
++}
++
++static uint64_t load_scalar(int type, const void *data) {
++    switch (type) {
++        case FFI_TYPE_UINT8:  return *(const uint8_t *)data;
++        case FFI_TYPE_SINT8:  return (uint64_t)(int64_t)*(const int8_t *)data;
++        case FFI_TYPE_UINT16: return *(const uint16_t *)data;
++        case FFI_TYPE_SINT16: return (uint64_t)(int64_t)*(const int16_t *)data;
++        case FFI_TYPE_UINT32: return *(const uint32_t *)data;
++        case FFI_TYPE_SINT32:
++        case FFI_TYPE_INT:    return (uint64_t)(int64_t)*(const int32_t *)data;
++        case FFI_TYPE_UINT64: return *(const uint64_t *)data;
++        case FFI_TYPE_SINT64: return (uint64_t)*(const int64_t *)data;
++        case FFI_TYPE_POINTER:
++            return (uint64_t)(uintptr_t)*(void * const *)data;
++        case FFI_TYPE_FLOAT: {
++            uint32_t v;
++            memcpy(&v, data, sizeof v);
++            return v;
++        }
++        case FFI_TYPE_DOUBLE: {
++            uint64_t v;
++            memcpy(&v, data, sizeof v);
++            return v;
++        }
++#if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
++        case FFI_TYPE_LONGDOUBLE: {
++            uint64_t v;
++            memcpy(&v, data, sizeof v);
++            return v;
++        }
++#endif
++        default:
++            FFI_ASSERT(0);
++            return 0;
++    }
++}
++
++static void store_scalar(int type, uint64_t value, void *data) {
++    switch (type) {
++        case FFI_TYPE_UINT8:  *(uint8_t *)data = (uint8_t)value; break;
++        case FFI_TYPE_SINT8:  *(int8_t *)data = (int8_t)value; break;
++        case FFI_TYPE_UINT16: *(uint16_t *)data = (uint16_t)value; break;
++        case FFI_TYPE_SINT16: *(int16_t *)data = (int16_t)value; break;
++        case FFI_TYPE_UINT32: *(uint32_t *)data = (uint32_t)value; break;
++        case FFI_TYPE_SINT32:
++        case FFI_TYPE_INT:    *(int32_t *)data = (int32_t)value; break;
++        case FFI_TYPE_UINT64: *(uint64_t *)data = value; break;
++        case FFI_TYPE_SINT64: *(int64_t *)data = (int64_t)value; break;
++        case FFI_TYPE_POINTER:
++            *(void **)data = (void *)(uintptr_t)value;
++            break;
++        case FFI_TYPE_FLOAT: {
++            uint32_t v = (uint32_t)value;
++            memcpy(data, &v, sizeof v);
++            break;
++        }
++        case FFI_TYPE_DOUBLE: {
++            uint64_t v = value;
++            memcpy(data, &v, sizeof v);
++            break;
++        }
++#if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
++        case FFI_TYPE_LONGDOUBLE: {
++            uint64_t v = value;
++            memcpy(data, &v, sizeof v);
++            break;
++        }
++#endif
++        default:
++            FFI_ASSERT(0);
++            break;
++    }
++}
++
++static void push_integer(call_builder *cb, uint64_t value) {
++    if (cb->used_integer < NARGREG)
++        cb->aregs->a[cb->used_integer++] = (size_t)value;
++    else
++        *cb->used_stack++ = (size_t)value;
++}
++
++static uint64_t pop_integer(call_builder *cb) {
++    if (cb->used_integer < NARGREG)
++        return (uint64_t)cb->aregs->a[cb->used_integer++];
++    return (uint64_t)*cb->used_stack++;
++}
++
++/* Variadic arguments use natural size/alignment on the stack: int/float
++   slots are 4B/4B, long/pointer/double slots are 8B/8B.  Fixed arguments
++   of a variadic function follow the same stack layout. */
++static void push_vararg(call_builder *cb, uint64_t value, size_t size,
++                        size_t align) {
++    if (align < 4)
++        align = 4;
++    cb->stack_off = FFI_ALIGN(cb->stack_off, align);
++    if (size <= 4) {
++        uint32_t v = (uint32_t)value;
++        memcpy(cb->stack_base + cb->stack_off, &v, sizeof v);
++        cb->stack_off += sizeof v;
++    } else {
++        memcpy(cb->stack_base + cb->stack_off, &value, sizeof value);
++        cb->stack_off += sizeof value;
++    }
++}
++
++static uint64_t pop_vararg(call_builder *cb, size_t size, size_t align) {
++    uint64_t value = 0;
++    if (align < 4)
++        align = 4;
++    cb->stack_off = FFI_ALIGN(cb->stack_off, align);
++    if (size <= 4) {
++        uint32_t v = 0;
++        memcpy(&v, cb->stack_base + cb->stack_off, sizeof v);
++        value = v;
++        cb->stack_off += sizeof v;
++    } else {
++        memcpy(&value, cb->stack_base + cb->stack_off, sizeof value);
++        cb->stack_off += sizeof value;
++    }
++    return value;
++}
++
++static void marshal_arg(call_builder *cb, ffi_type *type, void *data) {
++    if (is_aggregate(type)) {
++        char *copy = (char *)FFI_ALIGN((uintptr_t)cb->struct_stack, 16);
++        memcpy(copy, data, type->size);
++        cb->struct_stack = copy + FFI_ALIGN(type->size, 16);
++        uint64_t ptr = (uint64_t)(uintptr_t)copy;
++        if (cb->variadic)
++            push_vararg(cb, ptr, 8, 8);
++        else
++            push_integer(cb, ptr);
++        return;
++    }
++
++    uint64_t value = load_scalar(type->type, data);
++    if (cb->variadic) {
++        size_t size = type->size;
++        size_t align = type->alignment;
++        if (size <= 4) {
++            size = 4;
++            align = 4;
++        } else {
++            size = 8;
++            align = 8;
++        }
++        push_vararg(cb, value, size, align);
++    } else {
++        push_integer(cb, value);
++    }
++}
++
++static void *unmarshal_arg(call_builder *cb, ffi_type *type, void *storage) {
++    if (is_aggregate(type)) {
++        uint64_t ptr = cb->variadic ? pop_vararg(cb, 8, 8) : pop_integer(cb);
++        return (void *)(uintptr_t)ptr;
++    }
++
++    uint64_t value;
++    if (cb->variadic) {
++        size_t size = type->size;
++        size_t align = type->alignment;
++        if (size <= 4) {
++            size = 4;
++            align = 4;
++        } else {
++            size = 8;
++            align = 8;
++        }
++        value = pop_vararg(cb, size, align);
++    } else {
++        value = pop_integer(cb);
++    }
++    store_scalar(type->type, value, storage);
++    return storage;
++}
++
++static int is_supported_scalar(int type) {
++    switch (type) {
++        case FFI_TYPE_UINT8:
++        case FFI_TYPE_SINT8:
++        case FFI_TYPE_UINT16:
++        case FFI_TYPE_SINT16:
++        case FFI_TYPE_UINT32:
++        case FFI_TYPE_SINT32:
++        case FFI_TYPE_UINT64:
++        case FFI_TYPE_SINT64:
++        case FFI_TYPE_POINTER:
++        case FFI_TYPE_FLOAT:
++        case FFI_TYPE_DOUBLE:
++        case FFI_TYPE_INT:
++#if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
++        case FFI_TYPE_LONGDOUBLE:
++#endif
++            return 1;
++        default:
++            return 0;
++    }
++}
++
++static ffi_status validate_cif(ffi_cif *cif) {
++    unsigned int i;
++    ffi_type *t = cif->rtype;
++
++    if (t->type != FFI_TYPE_VOID && t->type != FFI_TYPE_STRUCT) {
++        if (t->size > sizeof(uint64_t) || !is_supported_scalar(t->type))
++            return FFI_BAD_TYPEDEF;
++    }
++
++    for (i = 0; i < cif->nargs; i++) {
++        t = cif->arg_types[i];
++        if (t->type == FFI_TYPE_STRUCT)
++            continue;
++        if (t->size > sizeof(uint64_t) || !is_supported_scalar(t->type))
++            return FFI_BAD_TYPEDEF;
++    }
++    return FFI_OK;
++}
++
++ffi_status ffi_prep_cif_machdep(ffi_cif *cif) {
++    cif->linx_nfixedargs = cif->nargs;
++    cif->linx_isvar = 0;
++    return validate_cif(cif);
++}
++
++ffi_status ffi_prep_cif_machdep_var(ffi_cif *cif, unsigned int nfixedargs,
++                                    unsigned int ntotalargs) {
++    (void)ntotalargs;
++    cif->linx_nfixedargs = nfixedargs;
++    cif->linx_isvar = 1;
++    return validate_cif(cif);
++}
++
++extern void ffi_call_asm(void *stack, call_context *regs,
++                         void (*fn)(void), void *closure) FFI_HIDDEN;
++
++static void ffi_call_int(ffi_cif *cif, void (*fn)(void), void *rvalue,
++                         void **avalue, void *closure) {
++    call_builder cb;
++    call_context ctx;
++    unsigned int i;
++    int variadic = cif->linx_isvar;
++    int return_by_ref = (cif->rtype->type == FFI_TYPE_STRUCT);
++    size_t stack_bytes = FFI_ALIGN(16 * ((size_t)cif->nargs + 2) + 16,
++                                   STKALIGN);
++    size_t struct_bytes = 64;
++
++    for (i = 0; i < cif->nargs; i++) {
++        ffi_type *t = cif->arg_types[i];
++        if (t->type == FFI_TYPE_STRUCT)
++            struct_bytes += FFI_ALIGN(t->size, 16) + 16;
++    }
++
++    /* Allocate the struct-copy area and any hidden return buffer before the
++       stack argument area: alloca grows downward, so the stack argument
++       buffer must be the lowest allocation.  ffi_call_asm moves sp to that
++       buffer and the callee's own frame grows below it without touching the
++       struct copies or return buffer above. */
++    char *struct_raw = (char *)alloca(struct_bytes + 16);
++    char *struct_area = (char *)FFI_ALIGN((uintptr_t)struct_raw, 16);
++
++    void *retptr = rvalue;
++    if (return_by_ref && retptr == NULL) {
++        char *tmp = (char *)alloca(cif->rtype->size + 16);
++        retptr = (void *)FFI_ALIGN((uintptr_t)tmp, 16);
++    }
++
++    char *stack_raw = (char *)alloca(stack_bytes + 16);
++    char *stack = (char *)FFI_ALIGN((uintptr_t)stack_raw, STKALIGN);
++
++    memset(&ctx, 0, sizeof ctx);
++    memset(stack, 0, stack_bytes);
++
++    cb.aregs = &ctx;
++    cb.used_integer = 0;
++    cb.used_stack = (size_t *)stack;
++    cb.stack_base = stack;
++    cb.stack_off = 0;
++    cb.variadic = variadic;
++    cb.struct_stack = struct_area;
++
++    if (return_by_ref) {
++        if (variadic)
++            push_vararg(&cb, (uint64_t)(uintptr_t)retptr, 8, 8);
++        else
++            push_integer(&cb, (uint64_t)(uintptr_t)retptr);
++    }
++
++    for (i = 0; i < cif->nargs; i++)
++        marshal_arg(&cb, cif->arg_types[i], avalue[i]);
++
++    ffi_call_asm(stack, &ctx, fn, closure);
++
++    if (!return_by_ref && cif->rtype->type != FFI_TYPE_VOID &&
++        rvalue != NULL) {
++        uint64_t v = (uint64_t)ctx.a[0];
++        store_scalar(cif->rtype->type, v, rvalue);
++    }
++}
++
++void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
++    ffi_call_int(cif, fn, rvalue, avalue, NULL);
++}
++
++extern void ffi_closure_asm(void) FFI_HIDDEN;
++
++/* Runtime closure trampoline (48 bytes):
++     0x00  C.BSTART.STD
++     0x02  addtpc 0, ->x3          ; x3 = codeloc + 2
++     0x06  subi x3, 2, ->x3        ; x3 = codeloc
++     0x0a  ldi [x3, 32], ->x1      ; x1 = closure pointer
++     0x0e  ldi [x3, 40], ->x2      ; x2 = ffi_closure_asm
++     0x12  C.BSTART.STD IND
++     0x14  setc.tgt x2
++     0x18  c.bstop
++     0x1a  padding (6 bytes)
++     0x20  uint64_t closure
++     0x28  uint64_t ffi_closure_asm */
++static const unsigned char linx_trampoline[FFI_TRAMPOLINE_SIZE] = {
++    /* 0x00 */ 0x00, 0x08, 0x87, 0x0b, 0x00, 0x00,
++    /* 0x06 */ 0x95, 0x9b, 0x2b, 0x00, 0x99, 0xba, 0x4b, 0x00,
++    /* 0x0e */ 0x19, 0xbb, 0x5b, 0x00, 0x00, 0x28, 0x3b, 0x40, 0x0b, 0x00,
++    /* 0x18 */ 0x00, 0x00,
++    /* 0x1a */ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    /* 0x20 */ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    /* 0x28 */ 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
++};
++
++ffi_status ffi_prep_closure_loc(ffi_closure *closure, ffi_cif *cif,
++                                void (*fun)(ffi_cif *, void *, void **, void *),
++                                void *user_data, void *codeloc) {
++    if (cif->abi != FFI_SYSV)
++        return FFI_BAD_ABI;
++
++    uint64_t closure_addr = (uint64_t)(uintptr_t)closure;
++    uint64_t fn_addr = (uint64_t)(uintptr_t)ffi_closure_asm;
++
++    memcpy(codeloc, linx_trampoline, FFI_TRAMPOLINE_SIZE);
++    memcpy((char *)codeloc + 32, &closure_addr, sizeof closure_addr);
++    memcpy((char *)codeloc + 40, &fn_addr, sizeof fn_addr);
++    __builtin___clear_cache((char *)codeloc,
++                            (char *)codeloc + FFI_TRAMPOLINE_SIZE);
++
++    closure->cif = cif;
++    closure->fun = fun;
++    closure->user_data = user_data;
++    return FFI_OK;
++}
++
++void FFI_HIDDEN
++ffi_closure_inner(ffi_cif *cif,
++                  void (*fun)(ffi_cif *, void *, void **, void *),
++                  void *user_data, size_t *stack, call_context *aregs) {
++    unsigned int i;
++    int variadic = cif->linx_isvar;
++    int return_by_ref = (cif->rtype->type == FFI_TYPE_STRUCT);
++    void **avalue = (void **)alloca(cif->nargs * sizeof(void *) + 1);
++    char *astorage = (char *)alloca(cif->nargs * 16 + 16);
++    call_builder cb;
++    void *rvalue;
++
++    cb.aregs = aregs;
++    cb.used_integer = 0;
++    cb.used_stack = stack;
++    cb.stack_base = (char *)stack;
++    cb.stack_off = 0;
++    cb.variadic = variadic;
++    cb.struct_stack = NULL;
++
++    if (return_by_ref) {
++        if (variadic)
++            rvalue = (void *)(uintptr_t)pop_vararg(&cb, 8, 8);
++        else
++            rvalue = (void *)(uintptr_t)pop_integer(&cb);
++        aregs->a[0] = (size_t)(uintptr_t)rvalue;
++    } else {
++        size_t rsize = cif->rtype->size ? cif->rtype->size : 8;
++        char *tmp = (char *)alloca(rsize + 16);
++        rvalue = (void *)FFI_ALIGN((uintptr_t)tmp, 16);
++        memset(rvalue, 0, rsize);
++    }
++
++    for (i = 0; i < cif->nargs; i++)
++        avalue[i] = unmarshal_arg(&cb, cif->arg_types[i],
++                                  astorage + i * 16);
++
++    fun(cif, rvalue, avalue, user_data);
++
++    if (!return_by_ref && cif->rtype->type != FFI_TYPE_VOID) {
++        uint64_t v = load_scalar(cif->rtype->type, rvalue);
++        aregs->a[0] = (size_t)v;
++    }
++}
+--- /dev/null
++++ b/src/linx/ffitarget.h
+@@ -0,0 +1,61 @@
++/* -----------------------------------------------------------------*-C-*-
++   ffitarget.h - Target configuration macros for LinxISA (linx64).
++
++   Permission is hereby granted, free of charge, to any person obtaining
++   a copy of this software and associated documentation files (the
++   ``Software''), to deal in the Software without restriction, including
++   without limitation the rights to use, copy, modify, merge, publish,
++   distribute, sublicense, and/or sell copies of the Software, and to
++   permit persons to whom the Software is furnished to do so, subject to
++   the following conditions:
++
++   The above copyright notice and this permission notice shall be included
++   in all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND,
++   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++   NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
++   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++   DEALINGS IN THE SOFTWARE.
++
++   ----------------------------------------------------------------------- */
++
++#ifndef LIBFFI_TARGET_H
++#define LIBFFI_TARGET_H
++
++#ifndef LIBFFI_H
++#error "Please do not include ffitarget.h directly into your source.  Use ffi.h instead."
++#endif
++
++#ifndef __linx__
++#error "libffi was configured for a Linx target but this does not appear to be a Linx compiler."
++#endif
++
++#ifndef LIBFFI_ASM
++
++typedef unsigned long ffi_arg;
++typedef signed long ffi_sarg;
++
++typedef enum ffi_abi {
++    FFI_FIRST_ABI = 0,
++    FFI_SYSV,
++    FFI_LAST_ABI,
++
++    FFI_DEFAULT_ABI = FFI_SYSV
++} ffi_abi;
++
++#endif /* LIBFFI_ASM */
++
++/* ---- Definitions for closures ----------------------------------------- */
++
++#define FFI_CLOSURES 1
++#define FFI_GO_CLOSURES 0
++#define FFI_TRAMPOLINE_SIZE 48
++#define FFI_NATIVE_RAW_API 0
++#define FFI_EXTRA_CIF_FIELDS unsigned linx_nfixedargs; unsigned linx_isvar
++#define FFI_TARGET_SPECIFIC_VARIADIC
++
++#endif
+--- /dev/null
++++ b/src/linx/internal.h
+@@ -0,0 +1,3 @@
++#ifndef LINX_INTERNAL_H
++#define LINX_INTERNAL_H
++#endif
+--- /dev/null
++++ b/src/linx/sysv.S
+@@ -0,0 +1,126 @@
++/* -----------------------------------------------------------------------
++   sysv.S - LinxISA (linx64) Foreign Function Interface assembly support.
++
++   Linx64 uses a block-structured ISA: every basic block starts with a
++   BSTART header, direct/indirect calls use the CALL/ICALL headers and
++   returns use C.BSTART.STD RET + setc.tgt ra + c.bstop.  All scalar
++   arguments (including soft-float f32/f64 bit patterns) live in a0-a7
++   with overflow in 8-byte stack slots; aggregates are passed by
++   reference and returned through a hidden sret pointer.
++
++   Permission is hereby granted, free of charge, to any person obtaining
++   a copy of this software and associated documentation files (the
++   ``Software''), to deal in the Software without restriction, including
++   without limitation the rights to use, copy, modify, merge, publish,
++   distribute, sublicense, and/or sell copies of the Software, and to
++   permit persons to whom the Software is furnished to do so, subject to
++   the following conditions:
++
++   The above copyright notice and this permission notice shall be included
++   in all copies or substantial portions of the Software.
++
++   THE SOFTWARE IS PROVIDED ``AS IS'', WITHOUT WARRANTY OF ANY KIND,
++   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
++   NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
++   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++   DEALINGS IN THE SOFTWARE.
++   ----------------------------------------------------------------------- */
++
++#define LIBFFI_ASM
++#include <fficonfig.h>
++#include <ffi.h>
++
++    .text
++
++/* struct call_context {
++       size_t a[8];        offset 0
++       size_t saved_sp;    offset 64
++       size_t saved_s0;    offset 72
++       size_t saved_ra;    offset 80
++   }
++
++   void ffi_call_asm (void *stackargs, struct call_context *regs,
++                      void (*fn) (void), void *closure);  */
++
++    .globl ffi_call_asm
++    .type ffi_call_asm, @function
++    .hidden ffi_call_asm
++ffi_call_asm:
++    C.BSTART.STD
++    sdi sp, [a1, 64]
++    sdi s0, [a1, 72]
++    sdi ra, [a1, 80]
++    c.movr a1, ->s0
++    c.movr a2, ->x0
++    addi a0, 0, ->sp
++    ldi [s0, 0], ->a0
++    ldi [s0, 8], ->a1
++    ldi [s0, 16], ->a2
++    ldi [s0, 24], ->a3
++    ldi [s0, 32], ->a4
++    ldi [s0, 40], ->a5
++    ldi [s0, 48], ->a6
++    ldi [s0, 56], ->a7
++    c.setc.tgt x0
++    BSTART.ICALL 1f, ->ra
++1:
++    C.BSTART.STD
++    sdi a0, [s0, 0]
++    sdi a1, [s0, 8]
++    ldi [s0, 64], ->sp
++    ldi [s0, 72], ->x0
++    ldi [s0, 80], ->ra
++    c.movr x0, ->s0
++    C.BSTART.STD RET
++    setc.tgt ra
++    c.bstop
++    .size ffi_call_asm, .-ffi_call_asm
++
++/* ffi_closure_asm.  Entered from the dynamic trampoline with x1 holding
++   the address of the ffi_closure structure.  The incoming stack arguments
++   start at the caller's sp (no red zone).  It saves a0-a7 plus ra/s0 in a
++   80-byte frame, calls the C helper ffi_closure_inner, reloads a0/a1 from
++   the saved context and returns.
++
++   void ffi_closure_inner (ffi_cif *cif,
++                           void (*fun) (ffi_cif *, void *, void **, void *),
++                           void *user_data, size_t *stackargs,
++                           struct call_context *regargs);  */
++
++    .globl ffi_closure_asm
++    .type ffi_closure_asm, @function
++    .hidden ffi_closure_asm
++ffi_closure_asm:
++    C.BSTART.STD
++    subi sp, 80, ->sp
++    sdi a0, [sp, 0]
++    sdi a1, [sp, 8]
++    sdi a2, [sp, 16]
++    sdi a3, [sp, 24]
++    sdi a4, [sp, 32]
++    sdi a5, [sp, 40]
++    sdi a6, [sp, 48]
++    sdi a7, [sp, 56]
++    sdi ra, [sp, 64]
++    sdi s0, [sp, 72]
++    addi sp, 0, ->s0
++    ldi [x1, 48], ->a0
++    ldi [x1, 56], ->a1
++    ldi [x1, 64], ->a2
++    addi sp, 80, ->a3
++    addi sp, 0, ->a4
++    HL.BSTART.STD CALL, ffi_closure_inner
++    C.BSTART.STD
++    ldi [s0, 0], ->a0
++    ldi [s0, 8], ->a1
++    ldi [s0, 64], ->ra
++    ldi [s0, 72], ->x0
++    addi s0, 80, ->sp
++    c.movr x0, ->s0
++    C.BSTART.STD RET
++    setc.tgt ra
++    c.bstop
++    .size ffi_closure_asm, .-ffi_closure_asm

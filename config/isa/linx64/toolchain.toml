@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-toolchain/v1"
+isa = "linx64"
+
+[binutils]
+target = "linx64-unknown-linux-gnu"
+patches = ["patches/targets/linx64/binutils/0001-linx-port.patch"]
+
+[gcc]
+target = "linx64-unknown-linux-gnu"
+flags = ["linx-blockify", "PTO note", "soft-fp"]
+patches = [
+  "patches/targets/linx64/gcc/0001-linx-skeleton.patch",
+  "patches/targets/linx64/gcc/0002-linx-lib-spec-shared-lc.patch",
+  "patches/targets/linx64/gcc/0003-linx-jump-table-tls.patch",
+]
+
+[gdb]
+target = "linx64-unknown-linux-gnu"
+patches = [
+  "patches/targets/linx64/gdb/0001-linx-bfd-opcodes.patch",
+  "patches/targets/linx64/gdb/0002-linx-gdb-target.patch",
+  "patches/targets/linx64/gdb/0003-linx-gdbserver.patch",
+  "patches/targets/linx64/gdb/0004-linx-linux-native.patch",
+  "patches/targets/linx64/gdb/0005-linx-software-single-step.patch",
+]
+
+[glibc]
+dynamic_loader = "ld-linux-linx64.so.1"
+patches = [
+  "patches/targets/linx64/glibc/0001-linx-overlay.patch",
+  "patches/targets/linx64/glibc/0002-linx-prctl-fixed-arity.patch",
+  "patches/targets/linx64/glibc/0003-linx-signal-restorer.patch",
+  "patches/targets/linx64/glibc/0004-linx-static-pie.patch",
+]
+
+[notes]
+native_host = false
+upstream_arch = false
+notes = "LinxISA 端口为工作区定制扩展；PTO note 184B，GCC blockify 与 GDB native target 需配套补丁。"

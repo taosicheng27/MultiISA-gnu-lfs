@@ -2,10 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-aarch64) EDK2 AAVMF + GRUB + ext4 根盘场景：相关设备可编程数据结构源码分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 场景：`qemu-system-aarch64 -machine virt -cpu max` + EDK2 AAVMF pflash（`fw-code.fd`/`fw-vars.fd`，各 64 MiB）+ GRUB standalone `arm64-efi` + Linux 7.1.8 `Image-7.1.8` EFI stub + ext4 根盘（LFS 13.1-systemd）
 > 主要源码：
-> - QEMU（工作区 patched 树）：`src/targets/linx64/qemu-linx/hw/arm/`、`hw/intc/`、`hw/char/`、`hw/rtc/`、`hw/acpi/`、`hw/pci-host/`、`hw/virtio/`、`hw/block/`、`hw/nvram/`、`hw/smbios/`、`target/arm/`、`include/hw/arm/`、`include/hw/intc/`、`include/hw/char/`、`include/hw/rtc/`、`include/hw/acpi/`、`include/hw/pci-host/`、`include/standard-headers/linux/`
+> - QEMU（工作区 patched 树）：`src/qemu-11.2.0/hw/arm/`、`hw/intc/`、`hw/char/`、`hw/rtc/`、`hw/acpi/`、`hw/pci-host/`、`hw/virtio/`、`hw/block/`、`hw/nvram/`、`hw/smbios/`、`target/arm/`、`include/hw/arm/`、`include/hw/intc/`、`include/hw/char/`、`include/hw/rtc/`、`include/hw/acpi/`、`include/hw/pci-host/`、`include/standard-headers/linux/`
 > - Linux 7.1.8（aarch64 目标）：`arch/arm64/`、`drivers/irqchip/`、`drivers/clocksource/`、`drivers/tty/serial/amba-pl011.c`、`drivers/rtc/`、`drivers/acpi/`、`drivers/pci/`、`drivers/virtio/`、`drivers/block/`、`drivers/net/`、`drivers/firmware/efi/`、`drivers/firmware/psci/`、`include/acpi/`、`include/uapi/linux/`、`fs/ext4/`、`block/partitions/efi.h`
 > - 固件/引导：工作区 `vendor/firmware/edk2-aarch64-code.fd`（纯源码构建 EDK2 AAVMF code）、`vendor/firmware/edk2-arm-vars.fd`（vars 模板）、`build/targets/aarch64/host/grub-efi/bin/grub-mkstandalone`（纯源码构建 GRUB 2.14，`arm64-efi`）、`scripts/lfs/stages/chapter11-diskboot-uefi.sh`
 >
@@ -3539,7 +3539,7 @@ ext4 关键结构（fs/ext4/ext4.h）
 ## 10. 关键源码位置索引
 
 ```text
-QEMU（src/targets/linx64/qemu-linx/）
+QEMU（src/qemu-11.2.0/）
 ├── hw/arm/virt.c
 │   ├── base_memmap[] / extended_memmap[]（约 171-205 行）
 │   ├── a15irqmap[]（约 242-252 行）

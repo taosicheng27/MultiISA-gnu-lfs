@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+key	value	source	env_var	required	notes
+triplet	aarch64-unknown-linux-gnu	isa.toml:triplet	TARGET_TRIPLET	yes	GNU target triplet
+build_triplet	x86_64-pc-linux-gnu	isa.toml:build_triplet	TARGET_BUILD_TRIPLET	yes	build machine triplet
+meson_cpu_family	aarch64	isa.toml:meson_cpu_family	TARGET_MESON_CPU_FAMILY	yes	meson cpu family
+elf_machine	0xb7	isa.toml:elf_machine	TARGET_ELF_MACHINE	yes	ELF e_machine
+dynamic_loader	ld-linux-aarch64.so.1	isa.toml:dynamic_loader	TARGET_DYNAMIC_LOADER	yes	glibc loader name
+dynamic_loader_path	/lib/ld-linux-aarch64.so.1	isa.toml:dynamic_loader_path	TARGET_DYNAMIC_LOADER_PATH	yes	glibc loader path
+libdir	/usr/lib	isa.toml:libdir	TARGET_LIBDIR	yes	library directory
+slibdir	/lib64	isa.toml:slibdir	TARGET_SLIBDIR	yes	system library directory
+rtlddir	/lib	isa.toml:rtlddir	TARGET_RTLDDIR	yes	rtld directory
+libc_so_path	/lib64/libc.so.6	isa.toml:libc_so_path	TARGET_LIBC_SO_PATH	yes	libc path
+kernel_arch	arm64	kernel.toml:arch	TARGET_KERNEL_ARCH	yes	kernel arch directory
+kernel_config	defconfig	kernel.toml:config	TARGET_KERNEL_CONFIG	yes	kernel defconfig
+kernel_artifact	Image	kernel.toml:artifact	TARGET_KERNEL_ARTIFACT	yes	kernel build artifact
+kernel_boot_image	boot/Image-7.1.8	kernel.toml:boot_image	TARGET_KERNEL_BOOT_IMAGE	yes	kernel boot image in sysroot
+boot_scheme	uefi+grub	boot.toml:scheme		yes	L4 boot chain
+image_file	lfs-aarch64.img	boot.toml:image_file	TARGET_IMAGE_FILE	yes	rootfs image file
+disk_image	lfs-aarch64-disk.img	boot.toml:disk_image		yes	L4 disk image file
+qemu_system_binary	build/host/qemu-11.2.0/qemu-system-aarch64	qemu.toml:system_binary	TARGET_QEMU_SYSTEM	yes	QEMU system emulator
+qemu_user_binary	build/host/qemu-11.2.0/qemu-aarch64	qemu.toml:user_binary	TARGET_QEMU_USER	yes	QEMU user emulator
+qemu_user_static	build/targets/aarch64/host/qemu-static/qemu-aarch64	qemu.toml:user_static_binary	TARGET_QEMU_USER_STATIC	yes	QEMU user emulator static
+isa_baseline	ARMv8-A	isa.toml:profile.baseline		yes	ISA baseline profile
+isa_extensions	LSE,CRC,crypto,SVE(optional),SME(optional),PAC(optional)	isa.toml:profile.extensions		yes	ISA extension list
+conformance	L4	conformance.toml:level	TARGET_CONFORMANCE	yes	conformance level
+stage_count	31	lfs.toml:stage_count		yes	LFS stage count

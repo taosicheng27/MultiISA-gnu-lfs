@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	group	extension	examples	probe	required	notes
+ARM-BASE	AArch64 base	ARMv8-A	add/sub/ldr/str/ldp/stp/b/bl/b.cond	gcc+binutils+qemu	yes	integer and control-flow baseline
+ARM-SIMD	Advanced SIMD (NEON)	ARMv8-A	add v0.4s/mul v1.2d/ld1/st1/uaddlp	gcc+binutils+qemu	yes	baseline vector instructions
+ARM-SYSTEM	system/privileged	ARMv8-A	mrs/msr/svc/eret/brk	gcc+kernel+gdb	yes	system register and exception instructions
+ARM-ATOMIC	atomic/memory ordering	ARMv8-A	ldxr/stxr/ldadd/cas/dmb	binutils+gcc+gdb	yes	load-exclusive/store-exclusive and barriers
+ARM-LSE	optional extension	LSE(optional)	ldadd/ldset/ldclr/cas/swp	binutils+gcc -march=armv8-a+lse	no	large system extensions
+ARM-CRC	optional extension	CRC(optional)	crc32b/crc32h/crc32w/crc32x	binutils+gcc -march=armv8-a+crc	no	CRC instructions
+ARM-CRYPTO	optional extension	crypto(optional)	aese/aesd/aesmc/aesimc/sha256h	binutils+gcc -march=armv8-a+crypto	no	crypto extensions
+ARM-SVE	optional extension	SVE(optional)	add z0.s, p0/m, z1.s, z2.s/ld1w	binutils+gcc -march=armv8-a+sve	no	scalable vector extensions
+ARM-SME	optional extension	SME(optional)	smstart/ld1w za0.s/zero za	binutils+gcc -march=armv9-a+sme	no	scalable matrix extensions
+ARM-PAC	optional extension	PAC(optional)	pacia/autia/paciasp/autiasp	binutils+gcc -march=armv8.3-a	no	pointer authentication

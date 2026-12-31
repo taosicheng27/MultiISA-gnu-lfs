@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# LFS 13.1-systemd extended ecosystem packages (15 official source packages).
+# LFS 13.1-systemd extended ecosystem packages.
 #
-# Adds a portable, high-value subset of 15 official LFS 13.1-systemd packages
-# across all five target architectures:
-#   bc, bison, bzip2, e2fsprogs, flex, gdbm, iana-etc, less,
+# Adds a portable, high-value subset of the official LFS 13.1-systemd package
+# list that was previously missing from the linx64 rootfs:
+#   bc, bison, bzip2, e2fsprogs, flex, gdbm, iana-etc, less, libffi,
 #   lz4, mpdecimal, pkgconf, readline, sqlite, tzdata, zstd
 #
 # Every package is guarded by its own stamp under
@@ -94,6 +94,7 @@ if ! pkg_done bzip2; then
       CFLAGS="$CFLAGS -fPIC -D_FILE_OFFSET_BITS=64" LDFLAGS="$LDFLAGS"
     make PREFIX="$LFS/usr" install
     install -m 0755 libbz2.so.1.0.8 "$LFS/usr/lib/libbz2.so.1.0.8"
+    ln -sfn libbz2.so.1.0.8 "$LFS/usr/lib/libbz2.so.1.0"
     ln -sfn libbz2.so.1.0.8 "$LFS/usr/lib/libbz2.so.1"
     ln -sfn libbz2.so.1.0.8 "$LFS/usr/lib/libbz2.so"
   )
@@ -101,6 +102,9 @@ if ! pkg_done bzip2; then
   require_file "$LFS/usr/lib/libbz2.so"
   pkg_mark bzip2
 fi
+# elfutils/libelf link against the standard SONAME libbz2.so.1.0.
+[[ -e "$LFS/usr/lib/libbz2.so.1.0" ]] || \
+  ln -sfn libbz2.so.1.0.8 "$LFS/usr/lib/libbz2.so.1.0"
 
 # --- e2fsprogs ------------------------------------------------------------
 if ! pkg_done e2fsprogs; then
@@ -175,10 +179,29 @@ if ! pkg_done less; then
 fi
 
 # --- libffi ---------------------------------------------------------------
-# libffi 3.8.0 configure rejects linx64 ("libffi has not been ported to
-# linx64-unknown-linux-gnu"); it needs a dedicated Linx FFI backend.  Keep the
-# source registered for a future phase, but skip it in the default rootfs.
-pkg_log libffi "skipped: upstream libffi has no linx64 port"
+if ! pkg_done libffi; then
+  pkg_log libffi "building"
+  extract_tarball libffi-3.8.0.tar.gz
+  src="$LFS_SRC/libffi-3.8.0"
+  lfs_apply_patches libffi "$src"
+  build="$LFS_BUILD/extra-libffi"; rm -rf "$build"; mkdir -p "$build"; cd "$build"
+  # libffi builds shared+static libraries; the global -pie LDFLAGS conflicts
+  # with the shared-library link (same as mpdecimal).  Install into /usr/lib
+  # on every target (matching the rest of the rootfs) instead of libtool's
+  # GCC multi-os subdir (lib64 on x86_64/aarch64/riscv64/loongarch64).
+  LDFLAGS="" configure_autotools "$src" --disable-multi-os-directory
+  # Out-of-tree automake depfiles need the per-target .deps directory; the
+  # Linx backend adds a new src/linx target directory.
+  find "$build/src" -mindepth 1 -maxdepth 1 -type d \
+    -exec mkdir -p {}/.deps \; 2>/dev/null || true
+  make -j"$JOBS" LDFLAGS=""
+  make DESTDIR="$LFS" install
+  require_file "$LFS/usr/include/ffi.h"
+  require_file "$LFS/usr/include/ffitarget.h"
+  require_file "$LFS/usr/lib/libffi.so"
+  require_file "$LFS/usr/lib/libffi.a"
+  pkg_mark libffi
+fi
 
 # --- lz4 ------------------------------------------------------------------
 if ! pkg_done lz4; then
@@ -247,15 +270,12 @@ if ! pkg_done sqlite; then
   extract_tarball sqlite-autoconf-3530400.tar.gz
   src="$LFS_SRC/sqlite-autoconf-3530400"
   # sqlite 3.53 uses autosetup with its own autosetup-config.sub; replace it
-  # with the Linx/cross-aware config.sub/config.guess from the binutils tree.
-  lfs_use_config_sub "$src"
-  cp "$src/config.sub" "$src/autosetup/autosetup-config.sub"
-  for _cg in "$(dirname "$TARGET_CONFIG_SUB_REF")/config.guess" "$LFS_SRC/binutils-2.47/config.guess"; do
-    if [[ -f "$_cg" ]]; then
-      cp "$_cg" "$src/autosetup/autosetup-config.guess"
-      break
-    fi
-  done
+  # with the resolved config.sub/config.guess (supports both linx64 and
+  # mainstream targets even after clean-target clears $LFS_SRC).
+  cfgsub="$(lfs_resolve_config_sub)"
+  cfgguess="$(lfs_resolve_config_guess)"
+  cp "$cfgsub" "$src/autosetup/autosetup-config.sub"
+  cp "$cfgguess" "$src/autosetup/autosetup-config.guess"
   build="$LFS_BUILD/extra-sqlite"; rm -rf "$build"; mkdir -p "$build"; cd "$build"
   LDFLAGS="" configure_autotools "$src" --disable-static --enable-fts5 --enable-rtree
   make -j"$JOBS" LDFLAGS=""
@@ -304,5 +324,76 @@ if ! pkg_done zstd; then
   require_file "$LFS/usr/lib/libzstd.so"
   pkg_mark zstd
 fi
+
+# --- elfutils -------------------------------------------------------------
+if ! pkg_done elfutils; then
+  pkg_log elfutils "building"
+  extract_tarball elfutils-0.195.tar.bz2
+  src="$LFS_SRC/elfutils-0.195"
+  build="$LFS_BUILD/extra-elfutils"; rm -rf "$build"; mkdir -p "$build"; cd "$build"
+  configure_autotools "$src" --disable-debuginfod --disable-libdebuginfod \
+    --disable-nls --disable-werror
+  make -j"$JOBS"
+  make DESTDIR="$LFS" install
+  require_file "$LFS/usr/bin/eu-readelf"
+  require_file "$LFS/usr/lib/libelf.so"
+  require_file "$LFS/usr/lib/libdw.so"
+  pkg_mark elfutils
+fi
+
+# --- gettext --------------------------------------------------------------
+if ! pkg_done gettext; then
+  pkg_log gettext "building"
+  extract_tarball gettext-1.0.tar.xz
+  src="$LFS_SRC/gettext-1.0"
+  build="$LFS_BUILD/extra-gettext"; rm -rf "$build"; mkdir -p "$build"; cd "$build"
+  configure_autotools "$src" --disable-shared --disable-nls --disable-cache \
+    --disable-acl --disable-openmp
+  make -j"$JOBS"
+  make DESTDIR="$LFS" install
+  require_file "$LFS/usr/bin/gettext"
+  require_file "$LFS/usr/bin/msgfmt"
+  pkg_mark gettext
+fi
+
+# --- libpipeline ----------------------------------------------------------
+if ! pkg_done libpipeline; then
+  pkg_log libpipeline "building"
+  extract_tarball libpipeline-1.5.8.tar.gz
+  src="$LFS_SRC/libpipeline-1.5.8"
+  build="$LFS_BUILD/extra-libpipeline"; rm -rf "$build"; mkdir -p "$build"; cd "$build"
+  configure_autotools "$src" --disable-static
+  make -j"$JOBS"
+  make DESTDIR="$LFS" install
+  require_file "$LFS/usr/lib/libpipeline.so"
+  pkg_mark libpipeline
+fi
+
+# --- ninja ----------------------------------------------------------------
+if ! pkg_done ninja; then
+  pkg_log ninja "building"
+  extract_tarball ninja-1.13.2.tar.gz
+  src="$LFS_SRC/ninja-1.13.2"
+  build="$LFS_BUILD/extra-ninja"; rm -rf "$build"; mkdir -p "$build"
+  cp -a "$src"/. "$build"/
+  (
+    cd "$build"
+    # Do not use configure.py --bootstrap: it tries to execute the freshly
+    # cross-built ./ninja on the build host (Exec format error).  Generate
+    # build.ninja with the cross toolchain and let the host ninja link it.
+    host_ninja="${NINJA_HOST:-$(command -v ninja || true)}"
+    [[ -n "$host_ninja" ]] || { echo "ERROR: host ninja not found" >&2; exit 1; }
+    CXX="$CXX" AR="$AR" CXXFLAGS="$CXXFLAGS" LDFLAGS="$LDFLAGS" \
+      python3 configure.py
+    CXX="$CXX" AR="$AR" CXXFLAGS="$CXXFLAGS" LDFLAGS="$LDFLAGS" \
+      "$host_ninja" -j "$JOBS" ninja
+    install -Dm755 ninja "$LFS/usr/bin/ninja"
+  )
+  require_file "$LFS/usr/bin/ninja"
+  pkg_mark ninja
+fi
+
+# --- Cross Perl/Python toolchain + packaging stack ------------------------
+bash "$ROOT/scripts/lfs/chapter08-perl-python.sh"
 
 log "chapter08 extra ecosystem packages installed"

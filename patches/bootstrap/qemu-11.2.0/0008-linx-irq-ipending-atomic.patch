@@ -1,0 +1,172 @@
+From 66b1b8bebfcb152862ba116f4653bbd0e18e0b1e Mon Sep 17 00:00:00 2001
+From: MultiISA-gnu-lfs Contributors <noreply@github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH 8/8] target/linx: make timer/external SSR IPENDING updates atomic
+
+Use qatomic_fetch_or/qatomic_and/qatomic_read on env->ssr_acr[][LINX_SSR_IPENDING]
+to eliminate timer callback vs vCPU EOIEI/TIMECMP cold-boot race conditions.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+--- a/target/linx/cpu.c
++++ b/target/linx/cpu.c
+@@ -25,6 +25,7 @@
+ #include "accel/tcg/cpu-loop.h"
+ #include "system/runstate.h"
+ #include "qemu/timer.h"
++#include "qemu/atomic.h"
+ #include "system/address-spaces.h"
+ #include "system/memory.h"
+ #include "hw/core/qdev-properties.h"
+@@ -1706,7 +1707,7 @@
+ static inline void linx_irq_kick_if_allowed(CPUState *cs, CPULinxState *env,
+                                             uint32_t dst_acr)
+ {
+-    if (env->ssr_acr[dst_acr][LINX_SSR_IPENDING] == 0) {
++    if (qatomic_read(&env->ssr_acr[dst_acr][LINX_SSR_IPENDING]) == 0) {
+         return;
+     }
+     /*
+@@ -1731,12 +1732,14 @@
+         return;
+     }
+ 
+-    /* Set pending bit and raise a hard interrupt. */
+-    const uint64_t before = env->ssr_acr[1][LINX_SSR_IPENDING];
+-    const uint64_t after = before | (1ull << LINX_IRQ_TIMER0);
++    /* Set pending bit and raise a hard interrupt.  The callback may run
++     * outside the BQL (and concurrently with vCPU EOIEI/TIMECMP updates), so
++     * the IPENDING latch must be updated atomically. */
++    const uint64_t bit = 1ull << LINX_IRQ_TIMER0;
++    const uint64_t before = qatomic_fetch_or(&env->ssr_acr[1][LINX_SSR_IPENDING], bit);
++    const uint64_t after = qatomic_read(&env->ssr_acr[1][LINX_SSR_IPENDING]);
+     const uint64_t now = (uint64_t)qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     trace_linx_timer_fire(now, before, after);
+-    env->ssr_acr[1][LINX_SSR_IPENDING] = after;
+     linx_irq_kick_if_allowed(cs, env, 1);
+ }
+ 
+@@ -1846,7 +1849,7 @@
+          * The hard-interrupt request bit can lag behind IPENDING updates.
+          * Do not deliver EXCP_INTERRUPT without a live pending source.
+          */
+-        if (env->ssr_acr[1][LINX_SSR_IPENDING] == 0) {
++        if (qatomic_read(&env->ssr_acr[1][LINX_SSR_IPENDING]) == 0) {
+             cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+             return false;
+         }
+@@ -2395,7 +2398,7 @@
+         /* Find an IRQ ID from IPENDING (simple bitmap model). */
+         uint32_t irq_id = LINX_IRQ_TIMER0;
+         {
+-            const uint64_t ip = env->ssr_acr[dst_acr][LINX_SSR_IPENDING];
++            const uint64_t ip = qatomic_read(&env->ssr_acr[dst_acr][LINX_SSR_IPENDING]);
+             if (ip) {
+                 irq_id = (uint32_t)ctz64(ip);
+             }
+@@ -2404,7 +2407,7 @@
+         trace_linx_deliver_async_irq(src_acr, dst_acr, irq_id, 1u,
+                                      resume_pc, resume_bpc, resume_pc,
+                                      evbase, src_cstate,
+-                                     env->ssr_acr[dst_acr][LINX_SSR_IPENDING]);
++                                     qatomic_read(&env->ssr_acr[dst_acr][LINX_SSR_IPENDING]));
+ 
+         env->ssr_acr[dst_acr][LINX_SSR_TRAPNO] =
+             linx_trapno_make(false, true, 0, LINX_TRAPNUM_INTERRUPT);
+--- a/target/linx/helper.c
++++ b/target/linx/helper.c
+@@ -34,6 +34,7 @@
+ #include "accel/tcg/probe.h"
+ #include "qemu/main-loop.h"
+ #include "qemu/timer.h"
++#include "qemu/atomic.h"
+ #include "system/runstate.h"
+ #include "exec/memopidx.h"
+ #include "accel/tcg/cpu-ldst-common.h"
+@@ -6931,7 +6932,7 @@
+     (void)dst_acr;
+ #else
+     CPUState *cs = env_cpu(env);
+-    if (env->ssr_acr[dst_acr][LINX_SSR_IPENDING] == 0) {
++    if (qatomic_read(&env->ssr_acr[dst_acr][LINX_SSR_IPENDING]) == 0) {
+         return;
+     }
+     /*
+@@ -7344,17 +7345,19 @@
+                 CPUState *cs = env_cpu(env);
+                 const uint32_t irq_id = (uint32_t)value & 63u;
+                 const uint64_t bit = (1ull << irq_id);
+-                const uint64_t before = env->ssr_acr[bank][LINX_SSR_IPENDING];
++                const uint64_t before = qatomic_read(&env->ssr_acr[bank][LINX_SSR_IPENDING]);
++                const uint64_t level = qatomic_read(&env->irq_level_acr[bank]);
+                 uint64_t after;
+ 
+-                after = before & ~bit;
+-                if (env->irq_level_acr[bank] & bit) {
+-                    after |= bit;
++                /* Atomic RMW so concurrent timer/virtio IRQ arrivals are not
++                 * overwritten by EOIEI. */
++                after = qatomic_fetch_and(&env->ssr_acr[bank][LINX_SSR_IPENDING], ~bit) & ~bit;
++                if (level & bit) {
++                    after = qatomic_fetch_or(&env->ssr_acr[bank][LINX_SSR_IPENDING], bit) | bit;
+                 }
+-                trace_linx_eoiei_write(bank, irq_id, before, after, env->irq_level_acr[bank]);
+-                env->ssr_acr[bank][LINX_SSR_IPENDING] = after;
++                trace_linx_eoiei_write(bank, irq_id, before, after, level);
+ 
+-                if (env->ssr_acr[bank][LINX_SSR_IPENDING] == 0) {
++                if (qatomic_read(&env->ssr_acr[bank][LINX_SSR_IPENDING]) == 0) {
+                     cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+                 } else {
+                     linx_irq_kick_if_allowed(env, bank);
+@@ -7382,13 +7385,16 @@
+                     CPUState *cs = env_cpu(env);
+                     if (value == 0) {
+                         timer_del(env->timer);
+-                        env->ssr_acr[1][LINX_SSR_IPENDING] &= ~(1ull << LINX_IRQ_TIMER0);
++                        qatomic_fetch_and(&env->ssr_acr[1][LINX_SSR_IPENDING],
++                                          ~(1ull << LINX_IRQ_TIMER0));
+                         cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+                         return;
+                     }
+ 
+                     if (value <= now) {
+-                        env->ssr_acr[1][LINX_SSR_IPENDING] |= (1ull << LINX_IRQ_TIMER0);
++                        timer_del(env->timer);
++                        qatomic_fetch_or(&env->ssr_acr[1][LINX_SSR_IPENDING],
++                                         1ull << LINX_IRQ_TIMER0);
+                         linx_irq_kick_if_allowed(env, 1);
+                         return;
+                     }
+--- a/hw/linx/virt.c
++++ b/hw/linx/virt.c
+@@ -27,6 +27,7 @@
+ #include "chardev/char.h"
+ #include "chardev/char-fe.h"
+ #include "qemu/qemu-print.h"
++#include "qemu/atomic.h"
+ #include "system/system.h"
+ 
+ #include "cpu.h"
+@@ -590,16 +591,16 @@
+     const uint64_t bit = (1ull << irq_id);
+ 
+     if (level) {
+-        env->irq_level_acr[1] |= bit;
+-        env->ssr_acr[1][LINX_SSR_IPENDING] |= bit;
++        qatomic_fetch_or(&env->irq_level_acr[1], bit);
++        qatomic_fetch_or(&env->ssr_acr[1][LINX_SSR_IPENDING], bit);
+         cpu_interrupt(cs, CPU_INTERRUPT_HARD);
+     } else {
+         /*
+          * Keep IPENDING latched until the guest EOIs the IRQ via EOIEI.
+          * This avoids dropping edge-like pulses before trap delivery.
+          */
+-        env->irq_level_acr[1] &= ~bit;
+-        if (env->ssr_acr[1][LINX_SSR_IPENDING] == 0) {
++        qatomic_fetch_and(&env->irq_level_acr[1], ~bit);
++        if (qatomic_read(&env->ssr_acr[1][LINX_SSR_IPENDING]) == 0) {
+             cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+         }
+     }

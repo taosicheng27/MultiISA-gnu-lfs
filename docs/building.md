@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 构建、运行与复现指南：五指令集 GNU 工具链与 LFS 13.1-systemd（V1.1.0）
+# 构建、运行与复现指南：五指令集 GNU 工具链与 LFS 13.1-systemd（V1.2.0）
 
-- **工程版本**：[`V1.1.0`](../VERSION)
+- **工程版本**：[`V1.2.0`](../VERSION)
 - **支持目标架构**：`linx64`（默认）、`x86_64`、`aarch64`、`riscv64`、`loongarch64`
 - **开源许可证**：[`BSD-3-Clause`](../LICENSE)（第三方上游组件许可证与归属声明见 [`../NOTICE`](../NOTICE) 与 [`../LICENSES/`](../LICENSES/)）
 - **配套参考**：[双模式基础依赖引导](bootstrap-dependencies.md)、[重新编译与全量测试调用树](rebuild-test-process.md)、[发布包制作与还原](release.md)
 
-本指南说明如何在任意本地工作区目录（`$WORKSPACE`）下通过双模式零二进制入口准备基础依赖、按目标构建五指令集 GNU 工具链与 31 阶段 LFS 13.1-systemd 系统镜像（直至 L4 独立虚拟磁盘引导），并运行完整回归测试。全仓脚本均采用纯相对路径推导，无需配置任何机器绝对路径。
+本指南说明如何在任意本地工作区目录（`$WORKSPACE`）下通过双模式零二进制入口准备基础依赖、按目标构建五指令集 GNU 工具链与 31 阶段 LFS 13.1-systemd 系统镜像（73/87 官方包已安装、有效完整度 100%，直至 L4 独立虚拟磁盘引导），并运行完整回归测试。全仓脚本均采用纯相对路径推导，无需配置任何机器绝对路径。
 
 ---
 
@@ -32,7 +32,7 @@ sudo apt-get install -y libc6-dev libglib2.0-dev libpcre2-dev zlib1g-dev
 #    若未预装，65-build-firmware.sh 将在对应目标完成第 5 章交叉 GCC 后由 L4 阶段按需构建）
 sudo apt-get install -y gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu gcc-loongarch64-linux-gnu
 
-# 4. （可选）构建带 GTK3 图形窗口的系统态 QEMU（make qemu-system-gtk）及 CI 脚本检查
+# 4. （可选）构建带 GTK3 图形窗口的系统态 QEMU（make qemu-unified 自动检测启用）及 CI 脚本检查
 sudo apt-get install -y libgtk-3-dev libpixman-1-dev shellcheck
 ```
 
@@ -47,13 +47,14 @@ sudo apt-get install -y libgtk-3-dev libpixman-1-dev shellcheck
 
 | 子系统 | 上游锁定版本 | 补丁目录 | 自动化验证入口 |
 |---|---|---|---|
-| 双模式引导底座 | 5-ISA LLVM 23 / 10×QEMU 10.2.50 / SeaBIOS / OpenSBI 1.6 / EDK2 202408.01 / musl 1.2.5 | `patches/bootstrap/{llvm,musl}/` | `make bootstrap-verify` |
+| 双模式引导底座与统一 QEMU | 5-ISA LLVM 23 / 统一 QEMU 11.2.0 / SeaBIOS / OpenSBI 1.8.1 / EDK2 202408.01 / musl 1.2.5 | `patches/bootstrap/{llvm,musl}/` + `patches/bootstrap/qemu-11.2.0/0001..0008` | `make bootstrap-verify`、`make qemu-paths-check`、`make qemu-paths-test`（4 项） |
+| 五架构声明式 ISA 配置 | 5 ISA 模块 (`config/isa/<isa>/`) | — | `make isa-config-check`、`make isa-coverage`（五目标 100%） |
 | GNU Binutils | 2.47 | `patches/targets/linx64/binutils/` | `make binutils-test`（25 项）、`make isa-forms-test`（773 形式）、`make isa-profile-test`（9 项） |
 | GNU GCC（C / C++） | 16.2.0 | `patches/common/gcc/` + `patches/targets/linx64/gcc/` | `make gcc-test`（31 项）、`make tls-test`（11 项）、`make cxx-eh-test`（3 项） |
-| GNU C Library（glibc） | 2.44 | `patches/common/glibc/` + `patches/targets/linx64/glibc/` | `make dynamic-test`（3 项）、`make static-pie-test`（5 项）、`make pto-note-test`（26 项） |
-| GNU GDB 调试栈 | 18.1 | `patches/targets/linx64/gdb/` + `patches/targets/linx64/qemu/0006..0008` | `make gdb-test`（10 项）、`make qemu-gdbstub-test`（3 项）、`make gdbserver-test TARGET=<t>`（13 项） |
-| Linux 内核 | 五架构统一 `7.1.8`（`linx64`：`7.1.8-linx`） | `patches/targets/linx64/kernel-7.1.8/0001..0004` | `make kernel-selftests-test`（4 项）、`make attempt-merge-test`（4 项）、`make stability-test`（3 项） |
-| LFS 13.1-systemd & GRUB | systemd 261.2 / GRUB 2.14 / 61 个官方纯源码包 | `patches/targets/linx64/{libcap,systemd,qemu/0009}` | `make systemd-boot-test TARGET=<t>`（20 项）、`make lfs-ecosystem-test TARGET=<t>`（26 项）、`make matrix` |
+| GNU C Library（glibc）& `libffi` | 2.44 / 3.8.0 | `patches/common/glibc/` + `patches/targets/linx64/{glibc,libffi}/` | `make dynamic-test`（3 项）、`make static-pie-test`（7 项）、`make pto-note-test`（26 项） |
+| GNU GDB 调试栈 | 18.1 | `patches/targets/linx64/gdb/` + `patches/bootstrap/qemu-11.2.0/0001` | `make gdb-test`（10 项）、`make qemu-gdbstub-test`（3 项）、`make gdbserver-test TARGET=<t>`（13 项） |
+| Linux 内核 | 五架构统一 `7.1.8`（`linx64`：`7.1.8-linx`） | `patches/targets/linx64/kernel-7.1.8/0001..0005` | `make kernel-selftests-test`（4 项）、`make attempt-merge-test`（4 项）、`make stability-test`（3 项） |
+| LFS 13.1-systemd & GRUB | systemd 261.2 / Perl 5.44.0 / Python 3.14.7 / GRUB 2.14 / 76 个官方纯源码包 | `patches/common/{perl,systemd}/` + `patches/targets/linx64/{libcap,systemd}/` | `make systemd-boot-test TARGET=<t>`（20 项）、`make lfs-ecosystem-test TARGET=<t>`（50 项）、`make lfs-completeness`、`make matrix` |
 
 ---
 
@@ -64,10 +65,10 @@ sudo apt-get install -y libgtk-3-dev libpixman-1-dev shellcheck
 ```bash
 cd "$WORKSPACE"
 
-# 先运行无需网络的离线静态合规与五目标隔离门禁
+# 先运行无需网络的离线静态合规、五目标隔离与五架构 ISA 配置门禁
 make static-check
 
-# 入口 A（100% 纯源码构建）：拉取 8 个锁定 Commit 仓库与 61 个官方纯源码包，全量编译 LLVM/QEMU/固件/基线
+# 入口 A（100% 纯源码构建）：拉取 6 个锁定 Commit 仓库与 76 个官方纯源码包，全量编译 LLVM/QEMU 11.2.0/固件/基线
 ./bootstrap.sh --from-source
 
 # 入口 B（预构建依赖快速初始化）：从 GitHub Release 下载并核验 5 个模块化路径中性依赖包
@@ -86,12 +87,12 @@ make assets
 
 ## 3. 第二步：构建五指令集 31 阶段 LFS 13.1-systemd 系统
 
-### 3.1 （可选）构建 `linx64` 宿主机独立调试与静态用户态模拟器
+### 3.1 构建统一动态 QEMU 11.2.0 与五目标静态用户态模拟器
 
 ```bash
 cd "$WORKSPACE"
-make qemu-static         # 产出 build/targets/linx64/host/qemu-static/qemu-linx64（供 binfmt_misc/chroot 使用）
-make qemu-system-gtk     # 产出 build/targets/linx64/host/qemu-system-gtk/qemu-system-linx64
+make qemu-unified        # 产出 build/host/qemu-11.2.0/ 五架构 10 个动态模拟器并同步 vendor/qemu/bin/
+make qemu-static         # 产出 build/targets/<t>/host/qemu-static/qemu-<arch>（五目标全量，供 binfmt_misc/chroot 使用）
 ```
 
 ### 3.2 按目标运行 31 阶段幂等流水线
@@ -109,8 +110,7 @@ make lfs TARGET=linx64
 make lfs TARGET=riscv64
 
 # 单独重跑指定阶段（例如单独执行第 31 阶段 L4 独立磁盘封装与启动验收）
-rm -f build/targets/x86_64/lfs-stamps/chapter11-diskboot.done
-make lfs TARGET=x86_64 RUN_LFS_ARGS="--only chapter11-diskboot"
+CI_FORCE_STAGE=1 make lfs TARGET=x86_64 RUN_LFS_ARGS="--only chapter11-diskboot"
 ```
 
 ### 3.3 使用交叉工具链编译与运行用户态程序
@@ -139,7 +139,7 @@ LFS_TARGET_NAME=linx64 source scripts/lfs/00-env.sh
 
 ```bash
 cd "$WORKSPACE"
-source config/versions.env
+LFS_TARGET_NAME=linx64 source scripts/lfs/00-env.sh
 "$QEMU_SYSTEM" -machine virt -m 512M -smp 1 \
   -drive if=none,id=vd0,file=images/targets/linx64/lfs-linx-disk.img,format=raw,snapshot=on \
   -device virtio-blk-device,drive=vd0 \
@@ -148,14 +148,16 @@ source config/versions.env
   -append 'lpj=1000000 loglevel=4 console=ttyS0 earlycon panic=-1 root=/dev/vda2 rw rootwait init=/sbin/init'
 ```
 
-- **主流四架构（`x86_64` / `aarch64` / `riscv64` / `loongarch64`）L4 UEFI + GRUB 2.14 独立磁盘启动**：参见 [`multi-target-l4-mainstream.md`](multi-target-l4-mainstream.md)（完全不传 `-kernel` 与 `-append`，由纯源码构建的 EDK2 / OpenSBI 固件自动加载 GPT ESP 分区中的纯源码 GRUB standalone `BOOT*.EFI` 并引导 `/dev/vda2` 根分区）。
+- **主流四架构（`x86_64` / `aarch64` / `riscv64` / `loongarch64`）L4 UEFI + GRUB 2.14 独立磁盘启动**：参见 [`multi-target-l4-mainstream.md`](multi-target-l4-mainstream.md)（完全不传 `-kernel` 与 `-append`，由纯源码构建的 EDK2 / OpenSBI `v1.8.1` 固件自动加载 GPT ESP 分区中的纯源码 GRUB standalone `BOOT*.EFI` 并引导 `/dev/vda2` 根分区）。
 
 ---
 
-## 5. 符合性矩阵、证据核验与发布打包
+## 5. 符合性矩阵、覆盖度核验与发布打包
 
 ```bash
 cd "$WORKSPACE"
+make isa-coverage        # 生成并核验五架构 L0–L4 ISA 覆盖度（100%）
+make lfs-completeness    # 核验 LFS 13.1-systemd 87 包完整度（73/87 已安装，有效 100%）
 make matrix              # 生成并核验 5 目标 × L0–L4 符合性矩阵（docs/conformance-matrix.md）
 make verify-evidence     # 核验五目标 L4 镜像哈希、软链、31 印章与启动日志证据链
 make release-deps        # 打包 5 个模块化引导依赖归档包（GitHub Release 唯一线上发布资产）

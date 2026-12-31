@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 外部联网获取官方原版纯源码包登记表（全部 61 个 LFS 13.1-systemd、五架构内核/GRUB/GDB 与生态纯源码包；严禁任何 .deb/.rpm 预编译二进制）。
+# 外部联网获取官方原版纯源码包登记表（全部 76 个 LFS 13.1-systemd、五架构统一内核/QEMU 11.2.0/GRUB/GDB 与 P1 生态纯源码包；严禁任何 .deb/.rpm 预编译二进制）。
 # 策略：默认离线检查；首次运行 `./bootstrap.sh --from-source`（或显式 ALLOW_NETWORK=1 `make ext-fetch`）时：
 #   1) 依据本表官方 HTTPS URL 下载至 $WORKSPACE/tmp；
 #   2) 严格核验 64 位小写 SHA-256 通过后原子移入 vendor/lfs13.1sd/；
 #   3) scripts/check-policy.sh 逐条校验列数、https 协议、纯源码扩展名、sha256 格式、工作区内相对路径及实际文件哈希。
 # 格式（TAB 分隔，5 列）：
-#   baseline    登记所属基线版本（V0.7.0 / V1.0.0 / V1.1.0）
+#   baseline    登记所属基线版本（V0.7.0 / V1.0.0 / V1.1.0 / V1.2.0）
 #   url         完整官方下载地址（https）
 #   sha256      64 位小写十六进制校验和
 #   local_path  相对于仓库根 $WORKSPACE 的落盘路径
@@ -63,7 +63,7 @@ V1.0.0	https://github.com/westes/flex/releases/download/v2.6.4/flex-2.6.4.tar.gz
 V1.0.0	https://ftpmirror.gnu.org/gdbm/gdbm-1.26.tar.gz	6a24504a14de4a744103dcb936be976df6fbe88ccff26065e54c1c47946f4a5e	vendor/lfs13.1sd/gdbm-1.26.tar.gz	LFS 13.1-systemd 生态包（gdbm 1.26）
 V1.0.0	https://github.com/Mic92/iana-etc/releases/download/20260805/iana-etc-20260805.tar.gz	29270860664e324107537f32ea476a333ca52d71b59c74bc06ecc3b0fa9cf490	vendor/lfs13.1sd/iana-etc-20260805.tar.gz	LFS 13.1-systemd 生态包（iana-etc 20260805）
 V1.0.0	https://www.greenwoodsoftware.com/less/less-704.tar.gz	20a0b0a2bb2525fa53c7eee9beb854b4c9cf172eabb209af7020743547bfe9fb	vendor/lfs13.1sd/less-704.tar.gz	LFS 13.1-systemd 生态包（less 704）
-V1.0.0	https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz	7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4	vendor/lfs13.1sd/libffi-3.8.0.tar.gz	LFS 13.1-systemd 登记源码包（libffi 3.8.0）
+V1.0.0	https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz	7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4	vendor/lfs13.1sd/libffi-3.8.0.tar.gz	LFS 13.1-systemd 生态包（libffi 3.8.0，linx64 叠加 src/linx 后端补丁）
 V1.0.0	https://github.com/lz4/lz4/releases/download/v1.10.0/lz4-1.10.0.tar.gz	537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b	vendor/lfs13.1sd/lz4-1.10.0.tar.gz	LFS 13.1-systemd 生态包（lz4 1.10.0）
 V1.0.0	https://www.bytereef.org/software/mpdecimal/releases/mpdecimal-4.0.1.tar.gz	96d33abb4bb0070c7be0fed4246cd38416188325f820468214471938545b1ac8	vendor/lfs13.1sd/mpdecimal-4.0.1.tar.gz	LFS 13.1-systemd 生态包（mpdecimal 4.0.1）
 V1.0.0	https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.5.tar.xz	3acd3a8a3cce65a8d620321855d92fb602e026cbe8e13ee36bdec58483b59ace	vendor/lfs13.1sd/pkgconf-3.0.5.tar.xz	LFS 13.1-systemd 生态包（pkgconf 3.0.5）
@@ -71,5 +71,20 @@ V1.0.0	https://ftpmirror.gnu.org/readline/readline-8.3.tar.gz	fe5383204467828cd4
 V1.0.0	https://sqlite.org/2026/sqlite-autoconf-3530400.tar.gz	0e9483900e92cd5de8fd48d16bf9200145a61f7fd5be542a5ac81d8a9516eb9c	vendor/lfs13.1sd/sqlite-autoconf-3530400.tar.gz	LFS 13.1-systemd 生态包（sqlite 3.53.4）
 V1.0.0	https://www.iana.org/time-zones/repository/releases/tzdata2026c.tar.gz	e4a178a4477f3d0ea77cc31828ff72aa38feff8d61aa13e7e99e142e9d902be4	vendor/lfs13.1sd/tzdata2026c.tar.gz	LFS 13.1-systemd 生态包（tzdata 2026c）
 V1.0.0	https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz	eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3	vendor/lfs13.1sd/zstd-1.5.7.tar.gz	LFS 13.1-systemd 生态包（zstd 1.5.7）
-V1.0.0	https://www.python.org/ftp/python/3.14.7/Python-3.14.7.tar.xz	3b48dac8fb59f62eaa67ac83c1eb12bda1b7a08406dd286e252c11a66be27f81	vendor/lfs13.1sd/Python-3.14.7.tar.xz	LFS 13.1-systemd 解释器登记源码包（Python 3.14.7）
-V1.0.0	https://www.cpan.org/src/5.0/perl-5.44.0.tar.xz	505cf43912e9480495c344c70260452e32aa2a73c546a026b3f100053b23ce91	vendor/lfs13.1sd/perl-5.44.0.tar.xz	LFS 13.1-systemd 解释器登记源码包（Perl 5.44.0）
+V1.0.0	https://www.python.org/ftp/python/3.14.7/Python-3.14.7.tar.xz	3b48dac8fb59f62eaa67ac83c1eb12bda1b7a08406dd286e252c11a66be27f81	vendor/lfs13.1sd/Python-3.14.7.tar.xz	LFS 13.1-systemd 解释器源码包（Python 3.14.7）
+V1.0.0	https://www.cpan.org/src/5.0/perl-5.44.0.tar.xz	505cf43912e9480495c344c70260452e32aa2a73c546a026b3f100053b23ce91	vendor/lfs13.1sd/perl-5.44.0.tar.xz	LFS 13.1-systemd 解释器源码包（Perl 5.44.0）
+V1.2.0	https://download.qemu.org/qemu-11.2.0.tar.xz	baae6eac4a6dbeffaff194e23f0fe7f72514480071bb2d0f0e9b70c3b4aaded5	vendor/lfs13.1sd/qemu-11.2.0.tar.xz	五指令集统一 QEMU 11.2.0 官方原版源码包（构建前剔除全部预编译异构二进制）
+V1.2.0	https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.xz	71132a3fb71e68245b8f2ac4e9e97137d3e5c02f415636eb508ae607bc01add7	vendor/lfs13.1sd/gettext-1.0.tar.xz	LFS 13.1-systemd 生态包（gettext 1.0）
+V1.2.0	https://download.savannah.gnu.org/releases/libpipeline/libpipeline-1.5.8.tar.gz	1b1203ca152ccd63983c3f2112f7fe6fa5afd453218ede5153d1b31e11bb8405	vendor/lfs13.1sd/libpipeline-1.5.8.tar.gz	LFS 13.1-systemd 生态包（libpipeline 1.5.8）
+V1.2.0	https://github.com/ninja-build/ninja/archive/v1.13.2/ninja-1.13.2.tar.gz	974d6b2f4eeefa25625d34da3cb36bdcebe7fbce40f4c16ac0835fd1c0cbae17	vendor/lfs13.1sd/ninja-1.13.2.tar.gz	LFS 13.1-systemd 生态包（ninja 1.13.2）
+V1.2.0	https://sourceware.org/pub/elfutils/0.195/elfutils-0.195.tar.bz2	37629fdf7f1f3dc2818e138fca2b8094177d6c2d0f701d3bb650a561218dc026	vendor/lfs13.1sd/elfutils-0.195.tar.bz2	LFS 13.1-systemd 生态包（elfutils 0.195）
+V1.2.0	https://ftpmirror.gnu.org/autoconf/autoconf-2.73.tar.xz	9fd672b1c8425fac2fa67fa0477b990987268b90ff36d5f016dae57be0d6b52e	vendor/lfs13.1sd/autoconf-2.73.tar.xz	LFS 13.1-systemd 交叉构建工具包（autoconf 2.73）
+V1.2.0	https://ftpmirror.gnu.org/automake/automake-1.18.1.tar.xz	168aa363278351b89af56684448f525a5bce5079d0b6842bd910fdd3f1646887	vendor/lfs13.1sd/automake-1.18.1.tar.xz	LFS 13.1-systemd 交叉构建工具包（automake 1.18.1）
+V1.2.0	https://ftpmirror.gnu.org/libtool/libtool-2.6.2.tar.xz	2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e	vendor/lfs13.1sd/libtool-2.6.2.tar.xz	LFS 13.1-systemd 交叉构建工具包（libtool 2.6.2）
+V1.2.0	https://pypi.org/packages/source/f/flit-core/flit_core-4.0.2.tar.gz	b6929defd93884b584d7c87829e0e7b5c26ed6be17b0b873979019314aa841c8	vendor/lfs13.1sd/flit_core-4.0.2.tar.gz	LFS 13.1-systemd Python 打包栈源码包（flit_core 4.0.2）
+V1.2.0	https://pypi.org/packages/source/J/Jinja2/jinja2-3.1.6.tar.gz	0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d	vendor/lfs13.1sd/jinja2-3.1.6.tar.gz	LFS 13.1-systemd Python 打包栈源码包（Jinja2 3.1.6）
+V1.2.0	https://pypi.org/packages/source/M/MarkupSafe/markupsafe-3.0.3.tar.gz	722695808f4b6457b320fdc131280796bdceb04ab50fe1795cd540799ebe1698	vendor/lfs13.1sd/markupsafe-3.0.3.tar.gz	LFS 13.1-systemd Python 打包栈源码包（MarkupSafe 3.0.3）
+V1.2.0	https://github.com/mesonbuild/meson/releases/download/1.12.0/meson-1.12.0.tar.gz	88afe0c20e52030218924ac37d0c81c59b4b5f3ae3752c8c6d7470c7d365886c	vendor/lfs13.1sd/meson-1.12.0.tar.gz	LFS 13.1-systemd Python 打包栈源码包（Meson 1.12.0）
+V1.2.0	https://files.pythonhosted.org/packages/source/p/packaging/packaging-26.3.tar.gz	94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79	vendor/lfs13.1sd/packaging-26.3.tar.gz	LFS 13.1-systemd Python 打包栈源码包（packaging 26.3）
+V1.2.0	https://pypi.org/packages/source/s/setuptools/setuptools-84.0.0.tar.gz	f4695c21257f0d9b537ec2692c941d02ee143b7cc1276941349a546573b2ef73	vendor/lfs13.1sd/setuptools-84.0.0.tar.gz	LFS 13.1-systemd Python 打包栈源码包（setuptools 84.0.0）
+V1.2.0	https://pypi.org/packages/source/w/wheel/wheel-0.48.0.tar.gz	94800765601e9171bf5d58d066e640662842bcedcbab982b2c90787a2c987322	vendor/lfs13.1sd/wheel-0.48.0.tar.gz	LFS 13.1-systemd Python 打包栈源码包（wheel 0.48.0）

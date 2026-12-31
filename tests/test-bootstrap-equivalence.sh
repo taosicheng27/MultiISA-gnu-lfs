@@ -69,11 +69,11 @@ fi
 # ----------------------------------------------------------------------
 # QEMU Foreign Prebuilt Blobs Elimination
 # ----------------------------------------------------------------------
-echo "== [QEMU-Blob-Free] QEMU Foreign Prebuilt Blobs Elimination (src/targets/linx64/qemu-linx) =="
-foreign_vdso="$(find "$ROOT/src/targets/linx64/qemu-linx/linux-user" -type f -name 'vdso*.so' 2>/dev/null | wc -l)"
-foreign_rom="$(find "$ROOT/src/targets/linx64/qemu-linx/pc-bios" -maxdepth 2 -type f \( -name '*.bin' -o -name '*.rom' -o -name '*.img' -o -name '*.lid' -o -name '*.ndrv' -o -name '*.bz2' -o -name '*.dtb' -o -name 'openbios-*' -o -name 'palcode-*' -o -name 'u-boot*' \) 2>/dev/null | wc -l)"
+echo "== [QEMU-Blob-Free] QEMU Foreign Prebuilt Blobs Elimination (src/qemu-11.2.0) =="
+foreign_vdso="$(find "$ROOT/src/qemu-11.2.0/linux-user" -type f -name 'vdso*.so' 2>/dev/null | wc -l)"
+foreign_rom="$(find "$ROOT/src/qemu-11.2.0/pc-bios" -maxdepth 2 -type f \( -name '*.bin' -o -name '*.rom' -o -name '*.img' -o -name '*.lid' -o -name '*.ndrv' -o -name '*.bz2' -o -name '*.dtb' -o -name 'openbios-*' -o -name 'palcode-*' -o -name 'u-boot*' \) 2>/dev/null | wc -l)"
 if (( foreign_vdso == 0 && foreign_rom == 0 )); then
-  pass "Foreign blobs eliminated: 0 foreign vdso*.so and 0 foreign pc-bios binary blobs in src/targets/linx64/qemu-linx"
+  pass "Foreign blobs eliminated: 0 foreign vdso*.so and 0 foreign pc-bios binary blobs in src/qemu-11.2.0"
 else
   fail "Remaining foreign blobs: vdso=$foreign_vdso rom=$foreign_rom"
 fi
@@ -299,7 +299,7 @@ done
 # ----------------------------------------------------------------------
 # MultiISA-QEMU: QEMU User & System Emulators Version, Path Audit & Runtime Equivalence
 # ----------------------------------------------------------------------
-echo "== [MultiISA-QEMU] QEMU 10.2.50 User & System Emulators =="
+echo "== [MultiISA-QEMU] QEMU 11.2.0 User & System Emulators =="
 qver_new="$("$NEW_VENDOR/qemu/bin/qemu-linx64" --version | head -n 1)"
 qver_ref="$("$REF_VENDOR/qemu/bin/qemu-linx64" --version | head -n 1)"
 if [[ "$qver_new" == "$qver_ref" ]]; then

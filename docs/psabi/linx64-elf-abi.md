@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# LinxISA 64-bit ELF psABI 工程规范（V1.1.0）
+# LinxISA 64-bit ELF psABI 工程规范（V1.2.0）
 
-- 状态：**工程规范**，用于 GCC / Binutils / glibc / GDB 四方对齐。当前实现（`V1.1.0`）已通过 GCC/Binutils/glibc/GDB/LFS 全链路回归。
+- 状态：**工程规范**，用于 GCC / Binutils / glibc / GDB 四方对齐。当前实现（`V1.2.0`）已通过 GCC/Binutils/glibc/GDB/LFS 全链路回归。
 - 基线：LinxISA v0.58.6；LLVM fork `3d79447`；Linux `7.1.8-linx`（`arch/linx`）；musl `arch/linx64`；glibc Linx fork `34132ac`。
 - 原则：**以 LLVM 后端代码、Linux UAPI 与仓内回归测试为准**，本规范与工具链实现严格保持同步。
 - 参考：
@@ -388,7 +388,7 @@ GCC/binutils/glibc 必须共同通过：
 
 ## 12. 当前 ABI 闭环范围与后续扩展边界
 
-- **已闭环契约（`V1.1.0`）**：
+- **已闭环契约（`V1.2.0`）**：
   - 结构体/联合体统一 `byval`/`sret` 传递，`varargs` 全栈槽布局与 Clang 双向混链兼容；
   - `e_flags = 0`、动态加载器 `/lib/ld-linux-linx64.so.1`、184 字节规范 `.note.pto.isa`；
   - `SSR 0` 线程指针（`TLS_DTV_AT_TP`）与 `local-exec`/`initial-exec` 多线程 TLS；

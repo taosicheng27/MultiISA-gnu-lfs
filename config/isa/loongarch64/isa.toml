@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-module/v1"
+isa = "loongarch64"
+arch_label = "loongarch64"
+triplet = "loongarch64-unknown-linux-gnu"
+build_triplet = "x86_64-pc-linux-gnu"
+meson_cpu_family = "loongarch64"
+elf_machine = "0x102"
+dynamic_loader = "ld-linux-loongarch-lp64d.so.1"
+dynamic_loader_path = "/lib64/ld-linux-loongarch-lp64d.so.1"
+libdir = "/usr/lib64"
+slibdir = "/lib64"
+rtlddir = "/lib64"
+libc_so_path = "/lib64/libc.so.6"
+os_name = "LoongArch64 LFS"
+os_id = "loongarch64-lfs"
+min_kernel = "5.19"
+linx_overlay = false
+
+[profile]
+baseline = "LoongArch64 (LA64)"
+extensions = ["LSX(optional)", "LASX(optional)"]
+
+[abi]
+data_model = "LP64D"
+endian = "little"

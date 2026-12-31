@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-boot/v1"
+isa = "loongarch64"
+scheme = "uefi+grub"
+image_file = "lfs-loongarch64.img"
+disk_image = "lfs-loongarch64-disk.img"
+partitions = "GPT: p1 FAT32 ESP + p2 ext4 root"
+firmware_code = "vendor/firmware/edk2-loongarch64-code.fd"
+firmware_vars = "vendor/firmware/edk2-loongarch64-vars.fd"
+grub_format = "loongarch64-efi"
+efi_name = "BOOTLOONGARCH64.EFI"
+cmdline = "root=/dev/vda2 rw console=ttyS0 loglevel=2 panic=-1 init=/sbin/init"

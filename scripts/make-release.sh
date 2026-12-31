@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 生成路径中性的 MultiISA-gnu-lfs 发布归档包（默认读取 VERSION = V1.1.0）。
+# 生成路径中性的 MultiISA-gnu-lfs 发布归档包（默认读取 VERSION = V1.2.0）。
 #
 #   1) --deps-only（供 ./bootstrap.sh --from-release 使用，适配 GitHub Release 单包体积上限）：
 #        生成 5 个独立语义化 `.tar.zst` 组件包 + `SHA256SUMS`，全部通过流式路径中性二进制泄漏审计：
 #          - multiisa-gnu-lfs-<VER>-deps-host-tools.tar.zst      (vendor/llvm + vendor/qemu + vendor/LICENSES)
-#          - multiisa-gnu-lfs-<VER>-deps-sys-firmware.tar.zst    (vendor/{kernel,musl,isa,hello,firmware} + src/targets/linx64/{qemu-linx,linux-7.1.8-linx})
+#          - multiisa-gnu-lfs-<VER>-deps-sys-firmware.tar.zst    (vendor/{kernel,musl,isa,hello,firmware} + src/qemu-11.2.0 + src/targets/linx64/linux-7.1.8-linx)
 #          - multiisa-gnu-lfs-<VER>-deps-lfs-toolchain.tar.zst   (vendor/lfs13.1sd 核心工具链与 GDB 7 包)
 #          - multiisa-gnu-lfs-<VER>-deps-lfs-kernel-boot.tar.zst (vendor/lfs13.1sd linux-7.1.8 + grub-2.14)
-#          - multiisa-gnu-lfs-<VER>-deps-lfs-system.tar.zst      (vendor/lfs13.1sd 其余 52 个系统与生态包 + md5sums/wget-list)
+#          - multiisa-gnu-lfs-<VER>-deps-lfs-system.tar.zst      (vendor/lfs13.1sd 其余 66 个系统与生态包 + md5sums/wget-list)
 #          - multiisa-gnu-lfs-<VER>-deps.SHA256SUMS
 #   2) 默认全量/多目标发布模式：
 #        生成分卷 `repro` 归档包，以及对已完成 L4 的指定目标生成 `target-<arch>` 预构建分卷与发布清单。
@@ -23,7 +23,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-DEFAULT_VER="V1.1.0"
+DEFAULT_VER="V1.2.0"
 if [[ -f "$GNU_LFS_ROOT/VERSION" ]]; then
   DEFAULT_VER="$(tr -d '[:space:]' <"$GNU_LFS_ROOT/VERSION")"
 fi
@@ -142,7 +142,7 @@ require_dir "$LFS_PACKAGES"
 for vsub in "${VENDOR_SUBS[@]}"; do
   require_dir "$BASELINE/$vsub"
 done
-QEMU_SRC_TREE="$GNU_LFS_ROOT/src/targets/linx64/qemu-linx"
+QEMU_SRC_TREE="$QEMU_SRC"
 require_dir "$QEMU_SRC_TREE"
 require_file "$WORKSPACE/LICENSE"
 require_file "$WORKSPACE/NOTICE"
@@ -201,6 +201,15 @@ stage_linx_kernel_src() {
     cp -a "$e" "$dst/$name"
   done
   [[ -d "$KERNEL_SRC/arch/linx" ]] && cp -a "$KERNEL_SRC/arch/linx" "$dst/arch/"
+  local kdir kf rel_kf
+  for kdir in arch Documentation samples rust; do
+    [[ -d "$KERNEL_SRC/$kdir" ]] || continue
+    while IFS= read -r -d '' kf; do
+      rel_kf="${kf#"$KERNEL_SRC"/}"
+      mkdir -p "$dst/$(dirname "$rel_kf")"
+      cp -a "$kf" "$dst/$rel_kf"
+    done < <(find "$KERNEL_SRC/$kdir" -type f -name 'Kconfig*' -print0)
+  done
   for te in include scripts build arch; do
     [[ -e "$KERNEL_SRC/tools/$te" ]] && cp -a "$KERNEL_SRC/tools/$te" "$dst/tools/$te"
   done
@@ -230,7 +239,7 @@ if (( DEPS_ONLY )); then
   pack_det_tar_zst "$S1" "$A1" "$ZSTD_LEVEL"
   rm -rf "$S1"
 
-  # 2. deps-sys-firmware: vendor/{kernel,musl,isa,hello,firmware} + provenance + src/targets/linx64/{qemu-linx,linux-7.1.8-linx}
+  # 2. deps-sys-firmware: vendor/{kernel,musl,isa,hello,firmware} + provenance + src/qemu-11.2.0 + src/targets/linx64/linux-7.1.8-linx
   S2="$STAGE/sys-firmware"
   copy_compliance_licenses "$S2"
   mkdir -p "$S2/src/targets/linx64"
@@ -238,8 +247,11 @@ if (( DEPS_ONLY )); then
     cp -a "$BASELINE/$vsub" "$S2/vendor/$vsub"
   done
   cp -a "$UPSTREAM_REPOS_LOCK" "$S2/vendor/bootstrap-provenance.tsv"
-  cp -a "$QEMU_SRC_TREE" "$S2/src/targets/linx64/qemu-linx"
-  rm -rf "$S2/src/targets/linx64/qemu-linx/.git" "$S2/src/targets/linx64/qemu-linx/subprojects/.wraplock"
+  cp -a "$QEMU_SRC_TREE" "$S2/src/qemu-11.2.0"
+  rm -rf "$S2/src/qemu-11.2.0/.git" "$S2/src/qemu-11.2.0/subprojects/.wraplock"
+  if [[ -d "$S2/src/qemu-11.2.0/roms" ]]; then
+    find "$S2/src/qemu-11.2.0/roms" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+  fi
   stage_linx_kernel_src "$S2/src/targets/linx64/linux-7.1.8-linx"
   A2="$OUT_DIR/${PKG_PREFIX}-${VERSION}-deps-sys-firmware.tar.zst"
   pack_det_tar_zst "$S2" "$A2" "$ZSTD_LEVEL"
@@ -275,6 +287,7 @@ if (( DEPS_ONLY )); then
   KB_PKGS=(
     "linux-${MAINSTREAM_KERNEL_VERSION}.tar.xz"
     "grub-${GRUB_VERSION}.tar.xz"
+    "qemu-${QEMU_VERSION}.tar.xz"
   )
   for p in "${KB_PKGS[@]}"; do
     require_file "$LFS_PACKAGES/$p"
@@ -319,7 +332,7 @@ if (( DEPS_ONLY )); then
 fi
 
 mkdir -p "$STAGE/repro"
-log "staging repro bundle (repository sources + 61-package pool + baseline deps)"
+log "staging repro bundle (repository sources + 76-package pool + baseline deps)"
 CORE_ITEMS=(
   LICENSE NOTICE LICENSES REUSE.toml CITATION.cff CODE_OF_CONDUCT.md SECURITY.md CHANGELOG.md CONTRIBUTING.md
   VERSION Makefile README.md bootstrap.sh
@@ -338,8 +351,8 @@ done
 strip_host_elves_under "$STAGE/repro/vendor/llvm"
 strip_host_elves_under "$STAGE/repro/vendor/qemu"
 cp -a "$UPSTREAM_REPOS_LOCK" "$STAGE/repro/vendor/bootstrap-provenance.tsv"
-cp -a "$QEMU_SRC_TREE" "$STAGE/repro/src/targets/linx64/qemu-linx"
-rm -rf "$STAGE/repro/src/targets/linx64/qemu-linx/.git"
+cp -a "$QEMU_SRC_TREE" "$STAGE/repro/src/qemu-11.2.0"
+rm -rf "$STAGE/repro/src/qemu-11.2.0/.git"
 
 if [[ -d "$KERNEL_SRC" ]]; then
   stage_linx_kernel_src "$STAGE/repro/src/targets/linx64/linux-7.1.8-linx"

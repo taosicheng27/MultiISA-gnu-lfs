@@ -46,11 +46,17 @@ export TARGET_ROOT TARGET_HOST_BUILD_ROOT TARGET_OUT_ROOT TARGET_SRC_ROOT TARGET
 resolve_cmd() {
   local c="$1"
   if [[ "$c" == */* ]]; then
-    printf '%s\n' "$c"
+    if [[ -x "$c" ]]; then
+      printf '%s\n' "$c"
+    elif [[ -x "$BASELINE/qemu/bin/$(basename "$c")" ]]; then
+      printf '%s\n' "$BASELINE/qemu/bin/$(basename "$c")"
+    else
+      printf '%s\n' "$c"
+    fi
+  elif [[ -x "$QEMU_BIN_DIR/$c" ]]; then
+    printf '%s\n' "$QEMU_BIN_DIR/$c"
   elif [[ -x "$BASELINE/qemu/bin/$c" ]]; then
     printf '%s\n' "$BASELINE/qemu/bin/$c"
-  elif [[ -x "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c" ]]; then
-    printf '%s\n' "$GNU_LFS_ROOT/build/targets/linx64/host/qemu-static/$c"
   elif command -v "$c" >/dev/null 2>&1; then
     command -v "$c"
   else
@@ -79,11 +85,13 @@ export PYTHONDONTWRITEBYTECODE=1
 unset CROSS_COMPILE ARCH PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR \
   CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH
 # 目标侧 QEMU 用户态/系统态（linx64 为 vendor 基线，其它目标为宿主 qemu-*）。
+export QEMU_BIN_DIR
 export QEMU_USER="$(resolve_cmd "$TARGET_QEMU_USER")"
 export QEMU_SYSTEM="$(resolve_cmd "$TARGET_QEMU_SYSTEM")"
-export TARGET_QEMU_USER_STATIC="$(resolve_cmd "$TARGET_QEMU_USER_STATIC")"
+export QEMU_USER_STATIC="$(resolve_cmd "$TARGET_QEMU_USER_STATIC")"
 export TARGET_QEMU_USER="$QEMU_USER"
 export TARGET_QEMU_SYSTEM="$QEMU_SYSTEM"
+export TARGET_QEMU_USER_STATIC="$QEMU_USER_STATIC"
 # 编译并发自适应宿主 CPU 核心数（支持 JOBS / MAX_JOBS 覆盖）。
 export MAKEFLAGS="-j$JOBS"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}" # 2026-01-01
@@ -125,6 +133,8 @@ require_exec() { [[ -x "$1" ]] || die "missing executable: $1"; }
 # QEMU 系统测试/启动冒烟串行锁与可选负载门限（见 qemu-test-lock.sh）。
 # shellcheck source=../qemu-test-lock.sh
 source "$GNU_LFS_ROOT/scripts/qemu-test-lock.sh"
+# shellcheck source=../qemu-boot-retry.sh
+source "$GNU_LFS_ROOT/scripts/qemu-boot-retry.sh"
 
 # 应用目标内核补丁集（官方源码 + 补丁模式）。首次应用后写 marker，
 # 避免后续阶段对新增 arch/linx 文件重复判定。补丁集目录由 target.env
@@ -138,7 +148,7 @@ lfs_apply_kernel_patchset() {
     return 0
   fi
   local marker="$root/.linx-kernel-patchset-${TARGET_KERNEL_VERSION}.applied"
-  if [[ -f "$marker" ]]; then
+  if [[ -f "$marker" ]] && grep -q '^config LINX_DEBUG$' "$root/arch/linx/Kconfig.debug" 2>/dev/null; then
     return 0
   fi
   local patch_file base
@@ -171,7 +181,10 @@ lfs_apply_kernel_patchset() {
 # 再按 TARGET_KERNEL_PATCH_DIR 应用目标补丁集。
 lfs_ensure_kernel_source() {
   local root="$1"
-  if [[ -f "$root/Makefile" ]]; then
+  if [[ -f "$root/Makefile" && -f "$root/arch/Kconfig" && \
+        -f "$root/arch/x86/ras/Kconfig" && -f "$root/Documentation/Kconfig" && \
+        -f "$root/samples/Kconfig" && -f "$root/samples/rust/Kconfig" && \
+        -f "$root/samples/damon/Kconfig" ]]; then
     lfs_apply_kernel_patchset "$root"
     return 0
   fi
@@ -224,29 +237,79 @@ extract_tarball() {
   [[ -d "$LFS_SRC/$name" ]] || die "unexpected tarball layout: $tarball"
 }
 
-# Older autotools tarballs do not know linx64 (and some do not know the
-# LFS cross triplets).  Reuse the patched config.sub from the binutils tree.
-lfs_use_config_sub() {
-  local dir="$1"
+# Resolve a target-aware config.sub (including linx64 support when
+# TARGET_HAS_LINX_OVERLAY=1), falling back to extracting directly from the
+# official binutils tarball if no extracted binutils tree exists (e.g. on
+# mainstream targets or after clean-target).
+lfs_resolve_config_sub() {
   local ref="$TARGET_CONFIG_SUB_REF"
   if [[ ! -f "$ref" ]]; then
-    ref="$TARGET_SRC_ROOT/binutils-2.47/config.sub"
+    ref="$TARGET_SRC_ROOT/binutils-${BINUTILS_VERSION}/config.sub"
   fi
   if [[ ! -f "$ref" ]]; then
-    ref="$LFS_SRC/binutils-2.47/config.sub"
+    ref="$LFS_SRC/binutils-${BINUTILS_VERSION}/config.sub"
+  fi
+  if [[ ! -f "$ref" && "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 && \
+        -f "$GNU_LFS_ROOT/src/targets/linx64/binutils-${BINUTILS_VERSION}/config.sub" ]]; then
+    ref="$GNU_LFS_ROOT/src/targets/linx64/binutils-${BINUTILS_VERSION}/config.sub"
   fi
   if [[ ! -f "$ref" ]]; then
-    # Non-linx targets have no extracted binutils tree yet at chapter06
-    # start; pull config.sub straight from the read-only 13.1 tarball.
     ref="$LFS_BUILD/.ref-config.sub"
     if [[ ! -f "$ref" ]]; then
       local tarball="$LFS_SOURCES/binutils-${BINUTILS_VERSION}.tar.xz"
       require_file "$tarball"
+      mkdir -p "$LFS_BUILD"
       tar -xOf "$tarball" "binutils-${BINUTILS_VERSION}/config.sub" >"$ref"
+    fi
+    if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]] && ! grep -q '| linx64 ' "$ref"; then
+      python3 - "$ref" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+needle = "\t\t\t| lm32 \\\n"
+add = "\t\t\t| linx32 \\\n\t\t\t| linx64 \\\n"
+assert needle in txt, f"unexpected config.sub format in {p}"
+p.write_text(txt.replace(needle, needle + add, 1), encoding="utf-8")
+PY
     fi
     chmod +x "$ref"
   fi
   require_file "$ref"
+  printf '%s\n' "$ref"
+}
+
+# Resolve config.guess using the same hierarchy and official tarball fallback.
+lfs_resolve_config_guess() {
+  local ref="" cand
+  for cand in \
+    "$(dirname "$TARGET_CONFIG_SUB_REF")/config.guess" \
+    "$TARGET_SRC_ROOT/binutils-${BINUTILS_VERSION}/config.guess" \
+    "$LFS_SRC/binutils-${BINUTILS_VERSION}/config.guess"; do
+    if [[ -f "$cand" ]]; then
+      ref="$cand"
+      break
+    fi
+  done
+  if [[ -z "$ref" ]]; then
+    ref="$LFS_BUILD/.ref-config.guess"
+    if [[ ! -f "$ref" ]]; then
+      local tarball="$LFS_SOURCES/binutils-${BINUTILS_VERSION}.tar.xz"
+      require_file "$tarball"
+      mkdir -p "$LFS_BUILD"
+      tar -xOf "$tarball" "binutils-${BINUTILS_VERSION}/config.guess" >"$ref"
+    fi
+    chmod +x "$ref"
+  fi
+  require_file "$ref"
+  printf '%s\n' "$ref"
+}
+
+# Older autotools tarballs do not know linx64 (and some do not know the
+# LFS cross triplets).  Reuse the patched config.sub from the binutils tree.
+lfs_use_config_sub() {
+  local dir="$1"
+  local ref
+  ref="$(lfs_resolve_config_sub)"
   cp "$ref" "$dir/config.sub"
   # Link-style config.sub files use a project-provided "config.sub" in
   # nested dirs such as build-aux/config.sub, build-aux/m4-autogen/config.sub,

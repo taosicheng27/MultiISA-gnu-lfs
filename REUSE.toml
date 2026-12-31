@@ -25,6 +25,12 @@ SPDX-FileCopyrightText = "2026 Tao Sicheng and MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
+path = ["config/isa/core/schema/isa-module.schema.json"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
 path = ["config/isa/linxisa-v0.58.json"]
 precedence = "override"
 SPDX-FileCopyrightText = "LinxISA Project"
@@ -107,13 +113,13 @@ SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors
 SPDX-License-Identifier = "GPL-2.0-only"
 
 [[annotations]]
-path = ["patches/targets/linx64/qemu/*.patch"]
+path = ["patches/bootstrap/qemu-11.2.0/*.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
 [[annotations]]
-path = ["patches/targets/linx64/qemu/0006-linx-gdbstub.patch"]
+path = ["patches/bootstrap/qemu-11.2.0/0001-linx-target-core.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 LinxISA Project and MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "GPL-2.0-or-later AND LGPL-2.1-or-later AND FSFAP"
@@ -123,3 +129,15 @@ path = ["patches/targets/linx64/libcap/*.patch"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
 SPDX-License-Identifier = "BSD-3-Clause OR GPL-2.0-only"
+
+[[annotations]]
+path = ["patches/targets/linx64/libffi/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["patches/common/perl/*.patch"]
+precedence = "override"
+SPDX-FileCopyrightText = "1987-2026 Larry Wall and Perl 5 Porters; 2026 MultiISA-gnu-lfs Contributors"
+SPDX-License-Identifier = "Artistic-1.0-Perl OR GPL-1.0-or-later"

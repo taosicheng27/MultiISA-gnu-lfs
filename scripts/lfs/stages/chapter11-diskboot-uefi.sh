@@ -11,7 +11,7 @@
 #
 # Boot chain (100% pure-source firmware from vendor/firmware/):
 #   x86_64 / aarch64 / loongarch64 : pure-source EDK2 UEFI firmware (pflash) -> GRUB -> kernel
-#   riscv64                        : pure-source OpenSBI v1.6 + RISC-V EDK2 UEFI (pflash) -> GRUB -> kernel
+#   riscv64                        : pure-source OpenSBI v1.8.1 + RISC-V EDK2 UEFI (pflash) -> GRUB -> kernel
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -75,7 +75,7 @@ case "$TARGET_NAME" in
     FW_CODE_FD="edk2-riscv-code.fd"
     FW_VARS_FD="edk2-riscv-vars.fd"
     FW_MARKERS=("OpenSBI v" "RISC-V EDK2 firmware" "GRUB_START")
-    BOOT_SCHEME="OpenSBI+UEFI+GRUB (pure-source OpenSBI v1.6 + RISC-V EDK2 pflash + pure-source GRUB 2.14 riscv64-efi; ESP p1 + ext4 root p2)"
+    BOOT_SCHEME="OpenSBI+UEFI+GRUB (pure-source OpenSBI v1.8.1 + RISC-V EDK2 pflash + pure-source GRUB 2.14 riscv64-efi; ESP p1 + ext4 root p2)"
     ;;
   loongarch64)
     GRUB_FORMAT="loongarch64-efi"

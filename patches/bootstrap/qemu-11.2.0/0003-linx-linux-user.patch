@@ -1,0 +1,960 @@
+From 18f52ee1af29f865d00e30d9afa91f523ba5f2f2 Mon Sep 17 00:00:00 2001
+From: LinxISA Project <noreply@linxisa.org>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH 3/8] linux-user/linx: add LinxISA 64-bit linux-user emulation and signal frame
+
+Add linx64 linux-user syscall, ELF note, TLS, and SA_RESTORER signal trampoline
+support for QEMU 11.2.0.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+diff --git a/include/elf.h b/include/elf.h
+index bbfac05..84a38eb 100644
+--- a/include/elf.h
++++ b/include/elf.h
+@@ -191,6 +191,8 @@ typedef struct mips_elf_abiflags_v0 {
+ #define EM_NANOMIPS         249 /* Wave Computing nanoMIPS */
+ 
+ #define EM_LOONGARCH        258 /* LoongArch */
++#define EM_LINX             233 /* LinxISA toolchain ABI */
++#define EM_LINX_LEGACY      261 /* Alternate LinxISA ELF machine number */
+ 
+ /*
+  * This is an interim value that we will use until the committee comes
+diff --git a/linux-user/linx/cpu_loop.c b/linux-user/linx/cpu_loop.c
+new file mode 100644
+index 0000000..5faaef9
+--- /dev/null
++++ b/linux-user/linx/cpu_loop.c
+@@ -0,0 +1,87 @@
++/*
++ * LinxISA Linux user CPU loop, adapted from the QEMU 7 Linx user target.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu.h"
++#include "user-internals.h"
++#include "user/cpu_loop.h"
++#include "signal-common.h"
++
++void cpu_loop(CPULinxState *env)
++{
++    CPUState *cs = env_cpu(env);
++    abi_long ret;
++    int trapnr;
++
++    for (;;) {
++        cpu_exec_start(cs);
++        trapnr = cpu_exec(cs);
++        cpu_exec_end(cs);
++        qemu_process_cpu_events(cs);
++
++        switch (trapnr) {
++        case EXCP_INTERRUPT:
++            break;
++        case EXCP_ATOMIC:
++            cpu_exec_step_atomic(cs);
++            break;
++        case LINX_EXCP_SYSCALL:
++            if (env->gpr[LINX_REG_A7] == TARGET_NR_linx_flush_icache) {
++                ret = 0;
++            } else {
++                ret = do_syscall(env, env->gpr[LINX_REG_A7],
++                                 env->gpr[LINX_REG_A0], env->gpr[LINX_REG_A1],
++                                 env->gpr[LINX_REG_A2], env->gpr[LINX_REG_A3],
++                                 env->gpr[LINX_REG_A4], env->gpr[LINX_REG_A5],
++                                 0, 0);
++            }
++            if (ret == -QEMU_ERESTARTSYS) {
++                env->pc = env->user_syscall_pc;
++            } else if (ret != -QEMU_ESIGRETURN) {
++                env->gpr[LINX_REG_A0] = ret;
++            }
++            if (cpu_single_stepping(cs)) {
++                force_sig_fault(TARGET_SIGTRAP, TARGET_TRAP_BRKPT, env->pc);
++            }
++            break;
++        case LINX_EXCP_BREAKPOINT:
++        case LINX_EXCP_HW_BREAKPOINT:
++        case LINX_EXCP_HW_WATCHPOINT:
++        case EXCP_DEBUG:
++            force_sig_fault(TARGET_SIGTRAP, TARGET_TRAP_BRKPT, env->pc);
++            break;
++        case LINX_EXCP_INST_ACCESS_FAULT:
++        case LINX_EXCP_LOAD_ACCESS_FAULT:
++        case LINX_EXCP_STORE_ACCESS_FAULT:
++            force_sig_fault(TARGET_SIGSEGV, TARGET_SEGV_MAPERR,
++                            env->pending_trap_arg0);
++            break;
++        case LINX_EXCP_ILLEGAL_INST:
++        case LINX_EXCP_BAD_BRANCH_TARGET:
++        case LINX_EXCP_BLOCK_FAULT:
++        case LINX_EXCP_EXEC_STATE_CHECK:
++        case LINX_EXCP_TILE_FAULT:
++        case LINX_EXCP_EXTENSION_FIRST_USE:
++            force_sig_fault(TARGET_SIGILL, TARGET_ILL_ILLOPC, env->pc);
++            break;
++        default:
++            EXCP_DUMP(env, "qemu-linx64: unhandled CPU exception %#x\n",
++                      trapnr);
++            exit(EXIT_FAILURE);
++        }
++        process_pending_signals(env);
++    }
++}
++
++void init_main_thread(CPUState *cs, struct image_info *info)
++{
++    CPULinxState *env = cpu_env(cs);
++
++    env->pc = info->entry;
++    env->gpr[LINX_REG_SP] = info->start_stack;
++    env->acr = 2;
++    env->ssr[0x20] = 2; /* CSTATE.ACR */
++}
+diff --git a/linux-user/linx/elfload.c b/linux-user/linx/elfload.c
+new file mode 100644
+index 0000000..e1d4505
+--- /dev/null
++++ b/linux-user/linx/elfload.c
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include "qemu/osdep.h"
++#include "qemu.h"
++#include "loader.h"
++
++const char *get_elf_cpu_model(uint32_t eflags)
++{
++    return "linx";
++}
+diff --git a/linux-user/linx/signal.c b/linux-user/linx/signal.c
+new file mode 100644
+index 0000000..4c0b7f7
+--- /dev/null
++++ b/linux-user/linx/signal.c
+@@ -0,0 +1,217 @@
++/*
++ * LinxISA Linux user signal delivery.
++ * Based on the Linx QEMU 7 signal frame implementation.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu.h"
++#include "user-internals.h"
++#include "signal-common.h"
++#include "linux-user/trace.h"
++
++struct target_sigcontext {
++    abi_ulong pc;
++    abi_ulong gpr[LINX_GPR_COUNT];
++    uint64_t fpr[32]; /* Reserved by the Linx Linux signal ABI. */
++    uint32_t fcsr;
++    uint32_t __pad;
++    /* QEMU's block continuation, carried across a nested signal. */
++    abi_ulong tp;
++    abi_ulong bpc;
++    abi_ulong tgt;
++    abi_ulong body_tpc;
++    abi_ulong body_end;
++    abi_ulong return_pc;
++    abi_ulong vec_p;
++    abi_ulong tq[4];
++    abi_ulong uq[4];
++    abi_uint cond;
++    abi_uint carg;
++    abi_uint brtype;
++    abi_uint blocktype;
++    abi_uint in_body;
++    abi_uint call_ra_set;
++};
++
++struct target_ucontext {
++    abi_ulong uc_flags;
++    abi_ptr uc_link;
++    target_stack_t uc_stack;
++    target_sigset_t uc_sigmask;
++    uint8_t reserved[1024 / 8 - sizeof(target_sigset_t)];
++    struct target_sigcontext uc_mcontext QEMU_ALIGNED(16);
++};
++
++struct target_rt_sigframe {
++    struct target_siginfo info;
++    struct target_ucontext uc;
++};
++
++static abi_ulong get_sigframe(struct target_sigaction *ka,
++                              CPULinxState *env, size_t framesize)
++{
++    abi_ulong sp = get_sp_from_cpustate(env);
++
++    if (on_sig_stack(sp) && !likely(on_sig_stack(sp - framesize))) {
++        return -1L;
++    }
++    return (target_sigsp(sp, ka) - framesize) & ~15UL;
++}
++
++static void save_sigcontext(struct target_sigcontext *sc, CPULinxState *env)
++{
++    __put_user(env->pc, &sc->pc);
++    for (unsigned i = 0; i < LINX_GPR_COUNT; i++) {
++        __put_user(env->gpr[i], &sc->gpr[i]);
++    }
++    for (unsigned i = 0; i < ARRAY_SIZE(sc->fpr); i++) {
++        __put_user(0, &sc->fpr[i]);
++    }
++    __put_user(env->fcsr, &sc->fcsr);
++    __put_user(env->ssr[0], &sc->tp);
++    __put_user(env->bpc, &sc->bpc);
++    __put_user(env->tgt, &sc->tgt);
++    __put_user(env->body_tpc, &sc->body_tpc);
++    __put_user(env->body_end, &sc->body_end);
++    __put_user(env->return_pc, &sc->return_pc);
++    __put_user(env->vec_p, &sc->vec_p);
++    for (unsigned i = 0; i < 4; i++) {
++        __put_user(env->tq[i], &sc->tq[i]);
++        __put_user(env->uq[i], &sc->uq[i]);
++    }
++    __put_user(env->cond, &sc->cond);
++    __put_user(env->carg, &sc->carg);
++    __put_user(env->brtype, &sc->brtype);
++    __put_user(env->blocktype, &sc->blocktype);
++    __put_user(env->in_body, &sc->in_body);
++    __put_user(env->call_ra_set, &sc->call_ra_set);
++}
++
++static void save_ucontext(struct target_ucontext *uc, CPULinxState *env,
++                          target_sigset_t *set)
++{
++    __put_user(0, &uc->uc_flags);
++    __put_user(0, &uc->uc_link);
++    target_save_altstack(&uc->uc_stack, env);
++    for (unsigned i = 0; i < TARGET_NSIG_WORDS; i++) {
++        __put_user(set->sig[i], &uc->uc_sigmask.sig[i]);
++    }
++    save_sigcontext(&uc->uc_mcontext, env);
++}
++
++void setup_rt_frame(int sig, struct target_sigaction *ka,
++                    target_siginfo_t *info, target_sigset_t *set,
++                    CPULinxState *env)
++{
++    abi_ulong frame_addr = get_sigframe(ka, env,
++                                       sizeof(struct target_rt_sigframe));
++    struct target_rt_sigframe *frame;
++
++    trace_user_setup_rt_frame(env, frame_addr);
++    if (!lock_user_struct(VERIFY_WRITE, frame, frame_addr, 0)) {
++        goto badframe;
++    }
++    save_ucontext(&frame->uc, env, set);
++    frame->info = *info;
++
++    /* Start the handler at a block header, independent of interrupted state. */
++    env->in_body = 0;
++    env->brtype = 0;
++    env->blocktype = 0;
++    env->carg = 0;
++    env->cond = 0;
++    env->bpc = ka->_sa_handler;
++    env->pc = ka->_sa_handler;
++    env->gpr[LINX_REG_SP] = frame_addr;
++    env->gpr[LINX_REG_A0] = sig;
++    env->gpr[LINX_REG_A1] = frame_addr +
++                            offsetof(struct target_rt_sigframe, info);
++    env->gpr[LINX_REG_A2] = frame_addr +
++                            offsetof(struct target_rt_sigframe, uc);
++    env->gpr[LINX_REG_RA] = default_rt_sigreturn;
++    return;
++
++badframe:
++    unlock_user_struct(frame, frame_addr, 1);
++    if (sig == TARGET_SIGSEGV) {
++        ka->_sa_handler = TARGET_SIG_DFL;
++    }
++    force_sig(TARGET_SIGSEGV);
++}
++
++static void restore_sigcontext(CPULinxState *env, struct target_sigcontext *sc)
++{
++    __get_user(env->pc, &sc->pc);
++    for (unsigned i = 0; i < LINX_GPR_COUNT; i++) {
++        __get_user(env->gpr[i], &sc->gpr[i]);
++    }
++    env->gpr[LINX_REG_ZERO] = 0;
++    __get_user(env->fcsr, &sc->fcsr);
++    __get_user(env->ssr[0], &sc->tp);
++    __get_user(env->bpc, &sc->bpc);
++    __get_user(env->tgt, &sc->tgt);
++    __get_user(env->body_tpc, &sc->body_tpc);
++    __get_user(env->body_end, &sc->body_end);
++    __get_user(env->return_pc, &sc->return_pc);
++    __get_user(env->vec_p, &sc->vec_p);
++    for (unsigned i = 0; i < 4; i++) {
++        __get_user(env->tq[i], &sc->tq[i]);
++        __get_user(env->uq[i], &sc->uq[i]);
++    }
++    __get_user(env->cond, &sc->cond);
++    __get_user(env->carg, &sc->carg);
++    __get_user(env->brtype, &sc->brtype);
++    __get_user(env->blocktype, &sc->blocktype);
++    __get_user(env->in_body, &sc->in_body);
++    __get_user(env->call_ra_set, &sc->call_ra_set);
++}
++
++long do_rt_sigreturn(CPULinxState *env)
++{
++    abi_ulong frame_addr = env->gpr[LINX_REG_SP];
++    struct target_rt_sigframe *frame;
++    sigset_t blocked;
++    target_sigset_t target_set;
++
++    trace_user_do_sigreturn(env, frame_addr);
++    if (!lock_user_struct(VERIFY_READ, frame, frame_addr, 1)) {
++        goto badframe;
++    }
++    target_sigemptyset(&target_set);
++    for (unsigned i = 0; i < TARGET_NSIG_WORDS; i++) {
++        __get_user(target_set.sig[i], &frame->uc.uc_sigmask.sig[i]);
++    }
++    target_to_host_sigset_internal(&blocked, &target_set);
++    set_sigmask(&blocked);
++    restore_sigcontext(env, &frame->uc.uc_mcontext);
++    target_restore_altstack(&frame->uc.uc_stack, env);
++    unlock_user_struct(frame, frame_addr, 0);
++    return -QEMU_ESIGRETURN;
++
++badframe:
++    unlock_user_struct(frame, frame_addr, 0);
++    force_sig(TARGET_SIGSEGV);
++    return 0;
++}
++
++void setup_sigtramp(abi_ulong sigtramp_page)
++{
++    uint8_t *tramp = lock_user(VERIFY_WRITE, sigtramp_page, 14, 0);
++    assert(tramp != NULL);
++
++    /*
++     * BSTART.SYS; ADDI a7, x0, 139; ACRC.SYS; C.BSTOP.
++     * The Linx Linux syscall ABI takes the syscall number in a7 (like the
++     * kernel vDSO __vdso_rt_sigreturn), not x1; writing x1 made every
++     * sigreturn dispatch the wrong syscall and killed the process.
++     */
++    __put_user(0x00001081u, (uint32_t *)(tramp + 0));
++    __put_user(0x08b00495u, (uint32_t *)(tramp + 4));
++    __put_user(0x0010302bu, (uint32_t *)(tramp + 8));
++    __put_user(0x0000u, (uint16_t *)(tramp + 12));
++
++    default_rt_sigreturn = sigtramp_page;
++    unlock_user(tramp, sigtramp_page, 14);
++}
+diff --git a/linux-user/linx/sockbits.h b/linux-user/linx/sockbits.h
+new file mode 100644
+index 0000000..0e4c8f0
+--- /dev/null
++++ b/linux-user/linx/sockbits.h
+@@ -0,0 +1 @@
++#include "../generic/sockbits.h"
+diff --git a/linux-user/linx/syscall64_nr.h b/linux-user/linx/syscall64_nr.h
+new file mode 100644
+index 0000000..5772f00
+--- /dev/null
++++ b/linux-user/linx/syscall64_nr.h
+@@ -0,0 +1,313 @@
++/*
++ * This file contains the system call numbers.
++ * Do not modify.
++ * This file is generated by scripts/gensyscalls.sh
++ */
++#ifndef LINUX_USER_LINX_SYSCALL64_NR_H
++#define LINUX_USER_LINX_SYSCALL64_NR_H
++
++#define TARGET_NR_io_setup 0
++#define TARGET_NR_io_destroy 1
++#define TARGET_NR_io_submit 2
++#define TARGET_NR_io_cancel 3
++#define TARGET_NR_io_getevents 4
++#define TARGET_NR_setxattr 5
++#define TARGET_NR_lsetxattr 6
++#define TARGET_NR_fsetxattr 7
++#define TARGET_NR_getxattr 8
++#define TARGET_NR_lgetxattr 9
++#define TARGET_NR_fgetxattr 10
++#define TARGET_NR_listxattr 11
++#define TARGET_NR_llistxattr 12
++#define TARGET_NR_flistxattr 13
++#define TARGET_NR_removexattr 14
++#define TARGET_NR_lremovexattr 15
++#define TARGET_NR_fremovexattr 16
++#define TARGET_NR_getcwd 17
++#define TARGET_NR_lookup_dcookie 18
++#define TARGET_NR_eventfd2 19
++#define TARGET_NR_epoll_create1 20
++#define TARGET_NR_epoll_ctl 21
++#define TARGET_NR_epoll_pwait 22
++#define TARGET_NR_dup 23
++#define TARGET_NR_dup3 24
++#define TARGET_NR_fcntl 25
++#define TARGET_NR_inotify_init1 26
++#define TARGET_NR_inotify_add_watch 27
++#define TARGET_NR_inotify_rm_watch 28
++#define TARGET_NR_ioctl 29
++#define TARGET_NR_ioprio_set 30
++#define TARGET_NR_ioprio_get 31
++#define TARGET_NR_flock 32
++#define TARGET_NR_mknodat 33
++#define TARGET_NR_mkdirat 34
++#define TARGET_NR_unlinkat 35
++#define TARGET_NR_symlinkat 36
++#define TARGET_NR_linkat 37
++#define TARGET_NR_umount2 39
++#define TARGET_NR_mount 40
++#define TARGET_NR_pivot_root 41
++#define TARGET_NR_nfsservctl 42
++#define TARGET_NR_statfs 43
++#define TARGET_NR_fstatfs 44
++#define TARGET_NR_truncate 45
++#define TARGET_NR_ftruncate 46
++#define TARGET_NR_fallocate 47
++#define TARGET_NR_faccessat 48
++#define TARGET_NR_chdir 49
++#define TARGET_NR_fchdir 50
++#define TARGET_NR_chroot 51
++#define TARGET_NR_fchmod 52
++#define TARGET_NR_fchmodat 53
++#define TARGET_NR_fchownat 54
++#define TARGET_NR_fchown 55
++#define TARGET_NR_openat 56
++#define TARGET_NR_close 57
++#define TARGET_NR_vhangup 58
++#define TARGET_NR_pipe2 59
++#define TARGET_NR_quotactl 60
++#define TARGET_NR_getdents64 61
++#define TARGET_NR_lseek 62
++#define TARGET_NR_read 63
++#define TARGET_NR_write 64
++#define TARGET_NR_readv 65
++#define TARGET_NR_writev 66
++#define TARGET_NR_pread64 67
++#define TARGET_NR_pwrite64 68
++#define TARGET_NR_preadv 69
++#define TARGET_NR_pwritev 70
++#define TARGET_NR_sendfile 71
++#define TARGET_NR_pselect6 72
++#define TARGET_NR_ppoll 73
++#define TARGET_NR_signalfd4 74
++#define TARGET_NR_vmsplice 75
++#define TARGET_NR_splice 76
++#define TARGET_NR_tee 77
++#define TARGET_NR_readlinkat 78
++#define TARGET_NR_newfstatat 79
++#define TARGET_NR_fstat 80
++#define TARGET_NR_sync 81
++#define TARGET_NR_fsync 82
++#define TARGET_NR_fdatasync 83
++#define TARGET_NR_sync_file_range 84
++#define TARGET_NR_timerfd_create 85
++#define TARGET_NR_timerfd_settime 86
++#define TARGET_NR_timerfd_gettime 87
++#define TARGET_NR_utimensat 88
++#define TARGET_NR_acct 89
++#define TARGET_NR_capget 90
++#define TARGET_NR_capset 91
++#define TARGET_NR_personality 92
++#define TARGET_NR_exit 93
++#define TARGET_NR_exit_group 94
++#define TARGET_NR_waitid 95
++#define TARGET_NR_set_tid_address 96
++#define TARGET_NR_unshare 97
++#define TARGET_NR_futex 98
++#define TARGET_NR_set_robust_list 99
++#define TARGET_NR_get_robust_list 100
++#define TARGET_NR_nanosleep 101
++#define TARGET_NR_getitimer 102
++#define TARGET_NR_setitimer 103
++#define TARGET_NR_kexec_load 104
++#define TARGET_NR_init_module 105
++#define TARGET_NR_delete_module 106
++#define TARGET_NR_timer_create 107
++#define TARGET_NR_timer_gettime 108
++#define TARGET_NR_timer_getoverrun 109
++#define TARGET_NR_timer_settime 110
++#define TARGET_NR_timer_delete 111
++#define TARGET_NR_clock_settime 112
++#define TARGET_NR_clock_gettime 113
++#define TARGET_NR_clock_getres 114
++#define TARGET_NR_clock_nanosleep 115
++#define TARGET_NR_syslog 116
++#define TARGET_NR_ptrace 117
++#define TARGET_NR_sched_setparam 118
++#define TARGET_NR_sched_setscheduler 119
++#define TARGET_NR_sched_getscheduler 120
++#define TARGET_NR_sched_getparam 121
++#define TARGET_NR_sched_setaffinity 122
++#define TARGET_NR_sched_getaffinity 123
++#define TARGET_NR_sched_yield 124
++#define TARGET_NR_sched_get_priority_max 125
++#define TARGET_NR_sched_get_priority_min 126
++#define TARGET_NR_sched_rr_get_interval 127
++#define TARGET_NR_restart_syscall 128
++#define TARGET_NR_kill 129
++#define TARGET_NR_tkill 130
++#define TARGET_NR_tgkill 131
++#define TARGET_NR_sigaltstack 132
++#define TARGET_NR_rt_sigsuspend 133
++#define TARGET_NR_rt_sigaction 134
++#define TARGET_NR_rt_sigprocmask 135
++#define TARGET_NR_rt_sigpending 136
++#define TARGET_NR_rt_sigtimedwait 137
++#define TARGET_NR_rt_sigqueueinfo 138
++#define TARGET_NR_rt_sigreturn 139
++#define TARGET_NR_setpriority 140
++#define TARGET_NR_getpriority 141
++#define TARGET_NR_reboot 142
++#define TARGET_NR_setregid 143
++#define TARGET_NR_setgid 144
++#define TARGET_NR_setreuid 145
++#define TARGET_NR_setuid 146
++#define TARGET_NR_setresuid 147
++#define TARGET_NR_getresuid 148
++#define TARGET_NR_setresgid 149
++#define TARGET_NR_getresgid 150
++#define TARGET_NR_setfsuid 151
++#define TARGET_NR_setfsgid 152
++#define TARGET_NR_times 153
++#define TARGET_NR_setpgid 154
++#define TARGET_NR_getpgid 155
++#define TARGET_NR_getsid 156
++#define TARGET_NR_setsid 157
++#define TARGET_NR_getgroups 158
++#define TARGET_NR_setgroups 159
++#define TARGET_NR_uname 160
++#define TARGET_NR_sethostname 161
++#define TARGET_NR_setdomainname 162
++#define TARGET_NR_getrlimit 163
++#define TARGET_NR_setrlimit 164
++#define TARGET_NR_getrusage 165
++#define TARGET_NR_umask 166
++#define TARGET_NR_prctl 167
++#define TARGET_NR_getcpu 168
++#define TARGET_NR_gettimeofday 169
++#define TARGET_NR_settimeofday 170
++#define TARGET_NR_adjtimex 171
++#define TARGET_NR_getpid 172
++#define TARGET_NR_getppid 173
++#define TARGET_NR_getuid 174
++#define TARGET_NR_geteuid 175
++#define TARGET_NR_getgid 176
++#define TARGET_NR_getegid 177
++#define TARGET_NR_gettid 178
++#define TARGET_NR_sysinfo 179
++#define TARGET_NR_mq_open 180
++#define TARGET_NR_mq_unlink 181
++#define TARGET_NR_mq_timedsend 182
++#define TARGET_NR_mq_timedreceive 183
++#define TARGET_NR_mq_notify 184
++#define TARGET_NR_mq_getsetattr 185
++#define TARGET_NR_msgget 186
++#define TARGET_NR_msgctl 187
++#define TARGET_NR_msgrcv 188
++#define TARGET_NR_msgsnd 189
++#define TARGET_NR_semget 190
++#define TARGET_NR_semctl 191
++#define TARGET_NR_semtimedop 192
++#define TARGET_NR_semop 193
++#define TARGET_NR_shmget 194
++#define TARGET_NR_shmctl 195
++#define TARGET_NR_shmat 196
++#define TARGET_NR_shmdt 197
++#define TARGET_NR_socket 198
++#define TARGET_NR_socketpair 199
++#define TARGET_NR_bind 200
++#define TARGET_NR_listen 201
++#define TARGET_NR_accept 202
++#define TARGET_NR_connect 203
++#define TARGET_NR_getsockname 204
++#define TARGET_NR_getpeername 205
++#define TARGET_NR_sendto 206
++#define TARGET_NR_recvfrom 207
++#define TARGET_NR_setsockopt 208
++#define TARGET_NR_getsockopt 209
++#define TARGET_NR_shutdown 210
++#define TARGET_NR_sendmsg 211
++#define TARGET_NR_recvmsg 212
++#define TARGET_NR_readahead 213
++#define TARGET_NR_brk 214
++#define TARGET_NR_munmap 215
++#define TARGET_NR_mremap 216
++#define TARGET_NR_add_key 217
++#define TARGET_NR_request_key 218
++#define TARGET_NR_keyctl 219
++#define TARGET_NR_clone 220
++#define TARGET_NR_execve 221
++#define TARGET_NR_mmap 222
++#define TARGET_NR_fadvise64 223
++#define TARGET_NR_swapon 224
++#define TARGET_NR_swapoff 225
++#define TARGET_NR_mprotect 226
++#define TARGET_NR_msync 227
++#define TARGET_NR_mlock 228
++#define TARGET_NR_munlock 229
++#define TARGET_NR_mlockall 230
++#define TARGET_NR_munlockall 231
++#define TARGET_NR_mincore 232
++#define TARGET_NR_madvise 233
++#define TARGET_NR_remap_file_pages 234
++#define TARGET_NR_mbind 235
++#define TARGET_NR_get_mempolicy 236
++#define TARGET_NR_set_mempolicy 237
++#define TARGET_NR_migrate_pages 238
++#define TARGET_NR_move_pages 239
++#define TARGET_NR_rt_tgsigqueueinfo 240
++#define TARGET_NR_perf_event_open 241
++#define TARGET_NR_accept4 242
++#define TARGET_NR_recvmmsg 243
++#define TARGET_NR_arch_specific_syscall 244
++#define TARGET_NR_linx_flush_icache (TARGET_NR_arch_specific_syscall + 15)
++#define TARGET_NR_wait4 260
++#define TARGET_NR_prlimit64 261
++#define TARGET_NR_fanotify_init 262
++#define TARGET_NR_fanotify_mark 263
++#define TARGET_NR_name_to_handle_at 264
++#define TARGET_NR_open_by_handle_at 265
++#define TARGET_NR_clock_adjtime 266
++#define TARGET_NR_syncfs 267
++#define TARGET_NR_setns 268
++#define TARGET_NR_sendmmsg 269
++#define TARGET_NR_process_vm_readv 270
++#define TARGET_NR_process_vm_writev 271
++#define TARGET_NR_kcmp 272
++#define TARGET_NR_finit_module 273
++#define TARGET_NR_sched_setattr 274
++#define TARGET_NR_sched_getattr 275
++#define TARGET_NR_renameat2 276
++#define TARGET_NR_seccomp 277
++#define TARGET_NR_getrandom 278
++#define TARGET_NR_memfd_create 279
++#define TARGET_NR_bpf 280
++#define TARGET_NR_execveat 281
++#define TARGET_NR_userfaultfd 282
++#define TARGET_NR_membarrier 283
++#define TARGET_NR_mlock2 284
++#define TARGET_NR_copy_file_range 285
++#define TARGET_NR_preadv2 286
++#define TARGET_NR_pwritev2 287
++#define TARGET_NR_pkey_mprotect 288
++#define TARGET_NR_pkey_alloc 289
++#define TARGET_NR_pkey_free 290
++#define TARGET_NR_statx 291
++#define TARGET_NR_io_pgetevents 292
++#define TARGET_NR_rseq 293
++#define TARGET_NR_kexec_file_load 294
++#define TARGET_NR_pidfd_send_signal 424
++#define TARGET_NR_io_uring_setup 425
++#define TARGET_NR_io_uring_enter 426
++#define TARGET_NR_io_uring_register 427
++#define TARGET_NR_open_tree 428
++#define TARGET_NR_move_mount 429
++#define TARGET_NR_fsopen 430
++#define TARGET_NR_fsconfig 431
++#define TARGET_NR_fsmount 432
++#define TARGET_NR_fspick 433
++#define TARGET_NR_pidfd_open 434
++#define TARGET_NR_clone3 435
++#define TARGET_NR_close_range 436
++#define TARGET_NR_openat2 437
++#define TARGET_NR_pidfd_getfd 438
++#define TARGET_NR_faccessat2 439
++#define TARGET_NR_process_madvise 440
++#define TARGET_NR_epoll_pwait2 441
++#define TARGET_NR_mount_setattr 442
++#define TARGET_NR_landlock_create_ruleset 444
++#define TARGET_NR_landlock_add_rule 445
++#define TARGET_NR_landlock_restrict_self 446
++#define TARGET_NR_syscalls 447
++
++#endif /* LINUX_USER_LINX_SYSCALL64_NR_H */
+diff --git a/linux-user/linx/syscall_nr.h b/linux-user/linx/syscall_nr.h
+new file mode 100644
+index 0000000..9a146f0
+--- /dev/null
++++ b/linux-user/linx/syscall_nr.h
+@@ -0,0 +1,11 @@
++/*
++ * Syscall numbers from asm-generic, common for most
++ * of recently-added arches including LINX.
++ */
++
++#ifndef LINUX_USER_LINX_SYSCALL_NR_H
++#define LINUX_USER_LINX_SYSCALL_NR_H
++
++#include "syscall64_nr.h"
++
++#endif
+diff --git a/linux-user/linx/target_cpu.h b/linux-user/linx/target_cpu.h
+new file mode 100644
+index 0000000..0223236
+--- /dev/null
++++ b/linux-user/linx/target_cpu.h
+@@ -0,0 +1,27 @@
++#ifndef LINX_TARGET_CPU_H
++#define LINX_TARGET_CPU_H
++
++static inline void cpu_clone_regs_child(CPULinxState *env, target_ulong newsp,
++                                        unsigned flags)
++{
++    if (newsp) {
++        env->gpr[LINX_REG_SP] = newsp;
++    }
++
++    env->gpr[LINX_REG_A0] = 0;
++}
++
++static inline void cpu_clone_regs_parent(CPULinxState *env, unsigned flags)
++{
++}
++
++static inline void cpu_set_tls(CPULinxState *env, target_ulong newtls)
++{
++    env->ssr[0] = newtls;
++}
++
++static inline abi_ulong get_sp_from_cpustate(CPULinxState *state)
++{
++   return state->gpr[LINX_REG_SP];
++}
++#endif
+diff --git a/linux-user/linx/target_elf.h b/linux-user/linx/target_elf.h
+new file mode 100644
+index 0000000..4a90eb4
+--- /dev/null
++++ b/linux-user/linx/target_elf.h
+@@ -0,0 +1,8 @@
++#ifndef LINX_TARGET_ELF_H
++#define LINX_TARGET_ELF_H
++
++#define ELF_CLASS ELFCLASS64
++#define ELF_MACHINE EM_LINX
++#define elf_check_machine(x) ((x) == EM_LINX || (x) == EM_LINX_LEGACY)
++
++#endif
+diff --git a/linux-user/linx/target_errno_defs.h b/linux-user/linx/target_errno_defs.h
+new file mode 100644
+index 0000000..368a421
+--- /dev/null
++++ b/linux-user/linx/target_errno_defs.h
+@@ -0,0 +1,7 @@
++#ifndef LINX_TARGET_ERRNO_DEFS_H
++#define LINX_TARGET_ERRNO_DEFS_H
++
++/* Target uses generic errno */
++#include "../generic/target_errno_defs.h"
++
++#endif
+diff --git a/linux-user/linx/target_fcntl.h b/linux-user/linx/target_fcntl.h
+new file mode 100644
+index 0000000..ca599a0
+--- /dev/null
++++ b/linux-user/linx/target_fcntl.h
+@@ -0,0 +1,11 @@
++/*
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation, or (at your option) any
++ * later version. See the COPYING file in the top-level directory.
++ */
++
++#ifndef LINX_TARGET_FCNTL_H
++#define LINX_TARGET_FCNTL_H
++#include "../generic/fcntl.h"
++#endif
+diff --git a/linux-user/linx/target_mman.h b/linux-user/linx/target_mman.h
+new file mode 100644
+index 0000000..f271ee1
+--- /dev/null
++++ b/linux-user/linx/target_mman.h
+@@ -0,0 +1,11 @@
++#ifndef LINX_TARGET_MMAN_H
++#define LINX_TARGET_MMAN_H
++
++/* Linux NOMMU uses a 4 GiB user address window. */
++#define TASK_UNMAPPED_BASE TARGET_PAGE_ALIGN(0xffffffffull / 3)
++#define ELF_ET_DYN_BASE (TASK_UNMAPPED_BASE * 2)
++
++/* The 64-bit Linx Linux ABI uses the generic mmap flags. */
++#include "../generic/target_mman.h"
++
++#endif
+diff --git a/linux-user/linx/target_prctl.h b/linux-user/linx/target_prctl.h
+new file mode 100644
+index 0000000..cd503e0
+--- /dev/null
++++ b/linux-user/linx/target_prctl.h
+@@ -0,0 +1 @@
++/* No Linx-specific prctl operations. */
+diff --git a/linux-user/linx/target_proc.h b/linux-user/linx/target_proc.h
+new file mode 100644
+index 0000000..91ff60c
+--- /dev/null
++++ b/linux-user/linx/target_proc.h
+@@ -0,0 +1 @@
++/* No Linx-specific proc files. */
+diff --git a/linux-user/linx/target_resource.h b/linux-user/linx/target_resource.h
+new file mode 100644
+index 0000000..1f52055
+--- /dev/null
++++ b/linux-user/linx/target_resource.h
+@@ -0,0 +1,4 @@
++#ifndef LINX_TARGET_RESOURCE_H
++#define LINX_TARGET_RESOURCE_H
++#include "../generic/target_resource.h"
++#endif /* LINX_TARGET_RESOURCE_H */
+diff --git a/linux-user/linx/target_signal.h b/linux-user/linx/target_signal.h
+new file mode 100644
+index 0000000..03f291f
+--- /dev/null
++++ b/linux-user/linx/target_signal.h
+@@ -0,0 +1,6 @@
++#ifndef LINX_TARGET_SIGNAL_H
++#define LINX_TARGET_SIGNAL_H
++#include "../generic/signal.h"
++#define TARGET_SIGSTKSZ 8192
++#define TARGET_ARCH_HAS_SIGTRAMP_PAGE 1
++#endif /* LINX_TARGET_SIGNAL_H */
+diff --git a/linux-user/linx/target_structs.h b/linux-user/linx/target_structs.h
+new file mode 100644
+index 0000000..3b89743
+--- /dev/null
++++ b/linux-user/linx/target_structs.h
+@@ -0,0 +1,46 @@
++/*
++ * LINX specific structures for linux-user
++ *
++ * This is a copy of ../aarch64/target_structs.h atm.
++ *
++ */
++#ifndef LINX_TARGET_STRUCTS_H
++#define LINX_TARGET_STRUCTS_H
++
++struct target_ipc_perm {
++    abi_int __key;                      /* Key.  */
++    abi_uint uid;                       /* Owner's user ID.  */
++    abi_uint gid;                       /* Owner's group ID.  */
++    abi_uint cuid;                      /* Creator's user ID.  */
++    abi_uint cgid;                      /* Creator's group ID.  */
++    abi_ushort mode;                    /* Read/write permission.  */
++    abi_ushort __pad1;
++    abi_ushort __seq;                   /* Sequence number.  */
++    abi_ushort __pad2;
++    abi_ulong __unused1;
++    abi_ulong __unused2;
++};
++
++struct target_shmid_ds {
++    struct target_ipc_perm shm_perm;    /* operation permission struct */
++    abi_long shm_segsz;                 /* size of segment in bytes */
++    abi_ulong shm_atime;                /* time of last shmat() */
++#if TARGET_ABI_BITS == 32
++    abi_ulong __unused1;
++#endif
++    abi_ulong shm_dtime;                /* time of last shmdt() */
++#if TARGET_ABI_BITS == 32
++    abi_ulong __unused2;
++#endif
++    abi_ulong shm_ctime;                /* time of last change by shmctl() */
++#if TARGET_ABI_BITS == 32
++    abi_ulong __unused3;
++#endif
++    abi_int shm_cpid;                   /* pid of creator */
++    abi_int shm_lpid;                   /* pid of last shmop */
++    abi_ulong shm_nattch;               /* number of current attaches */
++    abi_ulong __unused4;
++    abi_ulong __unused5;
++};
++
++#endif
+diff --git a/linux-user/linx/target_syscall.h b/linux-user/linx/target_syscall.h
+new file mode 100644
+index 0000000..041a343
+--- /dev/null
++++ b/linux-user/linx/target_syscall.h
+@@ -0,0 +1,23 @@
++/*
++ * This struct defines the way the registers are stored on the
++ *  stack during a system call.
++ *
++ * Reference: linux/arch/riscv/include/uapi/asm/ptrace.h
++ */
++
++#ifndef LINUX_USER_LINX_TARGET_SYSCALL_H
++#define LINUX_USER_LINX_TARGET_SYSCALL_H
++
++#define UNAME_MACHINE "linx"
++#define UNAME_MINIMUM_RELEASE "4.15.0"
++
++#define TARGET_MINSIGSTKSZ 2048
++#define TARGET_MCL_CURRENT 1
++#define TARGET_MCL_FUTURE  2
++#define TARGET_MCL_ONFAULT 4
++
++/* clone(flags, newsp, ptidptr, tls, ctidptr) for LINX */
++/* This comes from linux/kernel/fork.c, CONFIG_CLONE_BACKWARDS */
++#define TARGET_CLONE_BACKWARDS
++
++#endif
+diff --git a/linux-user/linx/termbits.h b/linux-user/linx/termbits.h
+new file mode 100644
+index 0000000..b1d4f4f
+--- /dev/null
++++ b/linux-user/linx/termbits.h
+@@ -0,0 +1 @@
++#include "../generic/termbits.h"
+diff --git a/linux-user/syscall_defs.h b/linux-user/syscall_defs.h
+index f5831a6..1ef489f 100644
+--- a/linux-user/syscall_defs.h
++++ b/linux-user/syscall_defs.h
+@@ -74,7 +74,8 @@
+     || defined(TARGET_M68K)                                             \
+     || defined(TARGET_S390X) || defined(TARGET_OR1K)                    \
+     || defined(TARGET_RISCV)                                            \
+-    || defined(TARGET_XTENSA) || defined(TARGET_LOONGARCH64)
++    || defined(TARGET_XTENSA) || defined(TARGET_LOONGARCH64)            \
++    || defined(TARGET_LINX64)
+ 
+ #define TARGET_IOC_SIZEBITS     14
+ #define TARGET_IOC_DIRBITS      2
+@@ -1977,7 +1978,8 @@ struct target_stat64  {
+ };
+ 
+ #elif defined(TARGET_OR1K) \
+-    || defined(TARGET_RISCV) || defined(TARGET_HEXAGON) || defined(TARGET_LOONGARCH)
++    || defined(TARGET_RISCV) || defined(TARGET_HEXAGON) || defined(TARGET_LOONGARCH) \
++    || defined(TARGET_LINX64)
+ 
+ /* These are the asm-generic versions of the stat and stat64 structures */
+ 
+@@ -2005,7 +2007,7 @@ struct target_stat {
+     abi_uint __unused5;
+ };
+ 
+-#if !defined(TARGET_RISCV64) && !defined(TARGET_LOONGARCH64)
++#if !defined(TARGET_RISCV64) && !defined(TARGET_LOONGARCH64) && !defined(TARGET_LINX64)
+ #define TARGET_HAS_STRUCT_STAT64
+ struct target_stat64 {
+     abi_ullong st_dev;
+@@ -2149,7 +2151,8 @@ struct target_statfs64 {
+ };
+ #elif (defined(TARGET_PPC64) || defined(TARGET_X86_64) ||       \
+        defined(TARGET_SPARC64) || defined(TARGET_AARCH64) ||    \
+-       defined(TARGET_RISCV) || defined(TARGET_LOONGARCH64)) && \
++       defined(TARGET_RISCV) || defined(TARGET_LOONGARCH64) || \
++       defined(TARGET_LINX64)) && \
+     !defined(TARGET_ABI32)
+ struct target_statfs {
+     abi_long f_type;

@@ -36,28 +36,23 @@ LICENSES/.
      https://github.com/LinxISA/linux (upstream LinxISA arch/linx port adapted
      to Linux 7.1.8)
    - Reference upstream port commit: 1055a743f16eaebfc371e0aabec8c861ab44858f
-   - Used by: patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch and
+   - Used by: patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch and
      config/kernel/config-linx-fixed
    - License: GPL-2.0-only (LICENSES/GPL-2.0-only.txt)
 
-5. QEMU 10.2.50 (LinxISA/qemu) and Subprojects (keycodemapdb, dtc)
-   - Source: https://github.com/LinxISA/qemu,
-     https://gitlab.com/qemu-project/keycodemapdb, and
-     https://gitlab.com/qemu-project/dtc
-   - Pinned commits:
-     - LinxISA/qemu: bfd46ef40864cd3c0536c54722359e667babd8a1
-     - keycodemapdb: f5772a62ec52591ff6870b7e8ef32482371f22c6
-     - dtc: b6910bec11614980a21e46fbccc35934b671bd81
-   - Used by: patches/targets/linx64/qemu/0000..0009-*.patch
+5. QEMU 11.2.0 (Five-ISA Unified Emulator Baseline & LinxISA Port) and dtc
+   - Source: https://download.qemu.org/qemu-11.2.0.tar.xz (official release
+     archive, purged of all foreign prebuilt blobs prior to compilation),
+     https://github.com/LinxISA/qemu (upstream LinxISA target reference
+     adapted to QEMU 11.2.0), and https://gitlab.com/qemu-project/dtc
+     (pinned commit b6910bec11614980a21e46fbccc35934b671bd81)
+   - Used by: patches/bootstrap/qemu-11.2.0/0001..0008-*.patch
    - License: GPL-2.0-or-later (LICENSES/GPL-2.0-or-later.txt), with
-     target/linx/gdbstub.c in 0006-linx-gdbstub.patch under LGPL-2.1-or-later
+     target/linx/gdbstub.c in 0001-linx-target-core.patch under LGPL-2.1-or-later
      (LICENSES/LGPL-2.1-or-later.txt) and GDB target XML descriptor
-     gdb-xml/linx-core.xml under the FSF All-Permissive License (FSFAP,
-     LICENSES/FSFAP.txt); upstream dtc is dual-licensed under
+     gdbstub/gdb-xml/linx-core.xml under the FSF All-Permissive License
+     (FSFAP, LICENSES/FSFAP.txt); upstream dtc is dual-licensed under
      GPL-2.0-or-later OR BSD-2-Clause.
-   - Note: patches/targets/linx64/qemu/0000-linx-usermode-support.patch
-     originates from the official LinxISA v0.58.6 bring-up baseline (adapted
-     for offline blob-free builds) and is included as a baseline patch.
 
 6. LLVM Project (LinxISA/llvm-project)
    - Source: https://github.com/LinxISA/llvm-project
@@ -114,7 +109,16 @@ LICENSES/.
       scripts/build-grub-efi.sh
     - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt)
 
-13. Standalone ELF64 / DWARF Regression Test Fixture (myrelf)
+13. libffi 3.8.0 and Perl 5.44.0 Cross-Compilation Support
+    - Source: https://github.com/libffi/libffi (libffi 3.8.0) and
+      https://www.perl.org/ (Perl 5.44.0)
+    - Used by: patches/targets/linx64/libffi/0001-linx-port.patch and
+      patches/common/perl/0001-cross-configure-run-try.patch
+    - License: libffi backend patch under MIT (LICENSES/MIT.txt); Perl
+      Configure cross-probe patch under Artistic-1.0-Perl OR GPL-1.0-or-later
+      (LICENSES/Artistic-1.0-Perl.txt, LICENSES/GPL-1.0-or-later.txt)
+
+14. Standalone ELF64 / DWARF Regression Test Fixture (myrelf)
     - Used by: tests/fixtures/myrelf/myrelf.c (invoked exclusively as an
       isolated standalone test workload by tests/test-myrelf.sh)
     - Incorporates DWARF LEB128 and ELF note structure excerpts derived from
@@ -125,9 +129,9 @@ LICENSES/.
     - License: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt,
       LICENSES/Apache-2.0.txt)
 
-14. Pure-Source Virtual Firmware (SeaBIOS rel-1.16.3, OpenSBI v1.6, TianoCore EDK2 202408.01)
+15. Pure-Source Virtual Firmware (SeaBIOS rel-1.16.3, OpenSBI v1.8.1, TianoCore EDK2 202408.01)
     - Source: https://gitlab.com/qemu-project/seabios (a6ed6b70...),
-      https://github.com/riscv-software-src/opensbi (bd613dd9...), and
+      https://github.com/riscv-software-src/opensbi (74434f25...), and
       https://github.com/tianocore/edk2 (4dfdca63...)
     - Used by: scripts/bootstrap/65-build-firmware.sh and
       scripts/build-edk2-firmware.sh (fetched and compiled from upstream source
@@ -136,12 +140,13 @@ LICENSES/.
       BSD-2-Clause-Patent (EDK2), preserved within each cloned upstream tree
       and copied into vendor/LICENSES/ when packaging bootstrap archives.
 
-15. Upstream Source Tarballs in vendor/lfs13.1sd/ (61 archives, gitignored)
+16. Upstream Source Tarballs in vendor/lfs13.1sd/ (76 archives, gitignored)
     - Official source tarballs verified by SHA-256 in
-      config/external-sources.tsv (including vim 9.2.1025, bc 7.0.3,
-      bison 3.8.2, bzip2 1.0.8, e2fsprogs 1.47.4, flex 2.6.4, gdbm 1.26,
-      iana-etc 20260805, less 704, lz4 1.10.0, mpdecimal 4.0.1, pkgconf 3.0.5,
-      readline 8.3, sqlite 3.53.4, tzdata 2026c, zstd 1.5.7).
+      config/external-sources.tsv (including QEMU 11.2.0, Linux 7.1.8, GRUB 2.14,
+      GDB 18.1, Vim 9.2.1025, Perl 5.44.0, Python 3.14.7, libffi 3.8.0,
+      elfutils 0.195, gettext 1.0, libpipeline 1.5.8, ninja 1.13.2,
+      autoconf 2.73, automake 1.18.1, libtool 2.6.2, Meson 1.12.0, and the
+      Python packaging stack).
     - License: each package retains its upstream license inside its official
       source archive.
 

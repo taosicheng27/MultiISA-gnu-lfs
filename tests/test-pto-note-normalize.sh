@@ -17,7 +17,7 @@ AS="$TOOLS/$LFS_TGT-as"
 LD="$TOOLS/$LFS_TGT-ld"
 OBJCOPY="$TOOLS/$LFS_TGT-objcopy"
 NORMALIZE="$ROOT/scripts/normalize-pto-note.py"
-QEMU="$TARGET_HOST_BUILD_ROOT/qemu-static/qemu-linx64"
+QEMU="$QEMU_USER_STATIC"
 if [[ ! -x "$QEMU" && -x "$QEMU_USER" ]]; then
   QEMU="$QEMU_USER"
 fi

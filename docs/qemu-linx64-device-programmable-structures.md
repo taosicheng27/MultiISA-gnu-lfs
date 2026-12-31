@@ -2,12 +2,12 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-linx64) + QEMU virt 内置 MBR 磁盘引导 ROM 场景：相关设备可编程数据结构源码分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 场景：`qemu-system-linx64 -machine virt` + QEMU virt 内置 MBR 磁盘引导 ROM（无 UEFI/BIOS/GRUB）+ 裸 ELF 内核分区 p1 + ext4 根盘 p2（LFS 13.1-systemd，Linux 7.1.8-linx）
 > 主要源码：
-> - QEMU 工作区树（`VERSION=10.2.50`）：`src/targets/linx64/qemu-linx/hw/linx/virt.c`、`target/linx/cpu.c`、`target/linx/helper.c`、`target/linx/cpu.h`、`target/linx/first_use.c`、`hw/virtio/virtio-mmio.c`、`include/hw/virtio/virtio-mmio.h`、`hw/block/virtio-blk.c`、`hw/net/virtio-net.c`、`hw/linx/trace-events`
+> - QEMU 工作区树（`VERSION=10.2.50`）：`src/qemu-11.2.0/hw/linx/virt.c`、`target/linx/cpu.c`、`target/linx/helper.c`、`target/linx/cpu.h`、`target/linx/first_use.c`、`hw/virtio/virtio-mmio.c`、`include/hw/virtio/virtio-mmio.h`、`hw/block/virtio-blk.c`、`hw/net/virtio-net.c`、`hw/linx/trace-events`
 > - Linux 7.1.8-linx（linx64 目标）：`src/targets/linx64/linux-7.1.8-linx/arch/linx/`、`drivers/clocksource/timer-linx.c`、`drivers/irqchip/irq-linx-cpu-intc.c`、`drivers/irqchip/irq-linx-intc.c`、`drivers/tty/serial/linx_virt_uart.c`、`drivers/virtio/virtio_mmio.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`、`fs/ext4/`、`block/partitions/`、`include/uapi/linux/virtio_mmio.h`、`include/uapi/linux/virtio_blk.h`、`include/uapi/linux/virtio_net.h`、`include/uapi/linux/virtio_ring.h`
-> - 引导/构建：`patches/targets/linx64/qemu/0009-linx-disk-boot.patch`、`scripts/lfs/stages/chapter11-diskboot.sh`、`build/targets/linx64/L4.done`
+> - 引导/构建：`patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch`、`scripts/lfs/stages/chapter11-diskboot.sh`、`build/targets/linx64/L4.done`
 >
 > 证据来源：
 > - `build/targets/linx64/L4.done`（disk SHA256 `449884e35ec9c7a26ada4df3f89b410fe50132bc60fab2645b40988a2ba34a41`、kernel ELF SHA256 `4d0d77260539ede9ee3e6ce3c716bf82a995a2e62e2068d1a36379208ec18bc1`、rootfs SHA256 `aa467da96a3761470d582c286f477865593f3cd1bf1d347e29bfc6bf6e407703`）
@@ -29,7 +29,7 @@
 
 ```text
 QEMU (LFS-linx64) L4 启动命令（scripts/lfs/stages/chapter11-diskboot.sh: 步骤 3）
-└── qemu-system-linx64（工作区树 QEMU 10.2.50；patched hw/linx/virt.c）
+└── qemu-system-linx64（工作区树 QEMU 11.2.0；patched hw/linx/virt.c）
     ├── -machine virt（TYPE_LINX_VIRT_MACHINE = "virt"，desc = "QEMU LinxISA Virtual Machine"）
     │   ├── 默认 CPU：TYPE_LINX_CPU_LINX（"linx"）
     │   ├── default_cpus = 1；max_cpus = 4
@@ -2531,7 +2531,7 @@ Linux 块设备/分区数据结构（与本场景相关）
 
 ## 7. 源码位置索引、实测证据与结论
 
-### 7.1 QEMU 源码索引（工作区 `src/targets/linx64/qemu-linx/`）
+### 7.1 QEMU 源码索引（工作区 `src/qemu-11.2.0/`）
 
 ```text
 文件/行号（约）                               函数/内容
@@ -2581,7 +2581,7 @@ hw/block/virtio-blk.c:1135-1225                 virtio_blk_update_config
 hw/block/virtio-blk.c:1700-1790                 queue_size/num_queues 默认与队列创建
 hw/net/virtio-net.c:108-230                     virtio_net_config 布局与 get/set_config
 trace-events:9-13                               linx_virt_reset/loaded_elf/fdt trace 点
-patches/targets/linx64/qemu/0009-linx-disk-boot.patch  MBR 磁盘引导补丁
+patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch  MBR 磁盘引导补丁
 ```
 
 ### 7.2 Linux 7.1.8-linx 源码索引

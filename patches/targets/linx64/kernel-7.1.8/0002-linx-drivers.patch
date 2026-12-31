@@ -1,7 +1,7 @@
 From 630c3fdf39f419c36b1a77c96601c1ef668df169 Mon Sep 17 00:00:00 2001
 From: LinxISA Project <noreply@linxisa.org>
 Date: Sat, 26 Dec 2026 00:00:00 +0800
-Subject: [PATCH 2/4] linx: add timer, irqchip, virt-uart drivers and initramfs
+Subject: [PATCH 2/5] linx: add timer, irqchip, virt-uart drivers and initramfs
  sources
 
 Add LinxISA clocksource timer, CPU/external interrupt controller, QEMU

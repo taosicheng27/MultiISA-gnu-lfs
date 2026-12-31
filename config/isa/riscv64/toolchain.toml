@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-toolchain/v1"
+isa = "riscv64"
+
+[binutils]
+target = "riscv64-unknown-linux-gnu"
+patches = []
+
+[gcc]
+target = "riscv64-unknown-linux-gnu"
+flags = ["-march=rv64gc", "-mabi=lp64d"]
+patches = []
+
+[gdb]
+target = "riscv64-unknown-linux-gnu"
+patches = []
+
+[glibc]
+dynamic_loader = "ld-linux-riscv64-lp64d.so.1"
+patches = []
+
+[notes]
+native_host = false
+upstream_arch = true
+notes = "使用 GNU 官方 riscv64 支持；ISA 扩展通过 -march 扩展列表和 /proc/cpuinfo isa 探测。"

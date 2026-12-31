@@ -51,7 +51,8 @@ AR="$LFS_TGT-ar" \
 AR_FOR_TARGET="$LFS_TGT-ar" \
 RANLIB="$LFS_TGT-ranlib" \
 RANLIB_FOR_TARGET="$LFS_TGT-ranlib" \
-CFLAGS="-O2 -fPIE" \
+CFLAGS="${GCC_PASS2_CFLAGS:--O2 -fPIE}" \
+CXXFLAGS="${GCC_PASS2_CXXFLAGS:--O2 -fPIE}" \
 LDFLAGS="-pie" \
 "$SRC/configure" \
   --prefix=/usr \
@@ -90,4 +91,21 @@ make DESTDIR="$LFS" install
 
 require_file "$LFS/usr/bin/gcc"
 require_file "$LFS/usr/bin/g++"
+# riscv/loongarch GCC 的 STARTFILE_PREFIX_SPEC 在 guest 内（sysroot=/）解析
+# glibc startfile 时依赖 gcc_exec_prefix；gcc-pass2 install 会覆盖 GCC 内部
+# 库目录，因此在安装后重新提供同一组 startfile（与 chapter05-glibc 一致）。
+if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" != 1 ]]; then
+  for gccdir in "$LFS"/usr/lib*/gcc/"$LFS_TGT"/*; do
+    [[ -d "$gccdir" ]] || continue
+    for startfile in crt1.o Scrt1.o rcrt1.o gcrt1.o crti.o crtn.o; do
+      [[ -f "$LFS$TARGET_LIBDIR/$startfile" ]] || continue
+      if [[ "$startfile" == crti.o || "$startfile" == crtn.o ]] &&
+         [[ -f "$gccdir/$startfile" ]]; then
+        continue
+      fi
+      cp -f "$LFS$TARGET_LIBDIR/$startfile" "$gccdir/$startfile"
+    done
+  done
+fi
+
 touch "$STAMP"

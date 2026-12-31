@@ -6,44 +6,44 @@
 
 ## English Overview
 
-**MultiISA-gnu-lfs** (`V1.1.0`) is an independent, reproducible, 100% pure-text open-source toolchain porting and full-system operating system build framework covering **five 64-bit instruction set architectures**: **`linx64` (block-structured LinxISA)**, **`x86_64`**, **`aarch64`**, **`riscv64`**, and **`loongarch64`**.
+**MultiISA-gnu-lfs** (`V1.2.0`) is an independent, reproducible, 100% pure-text open-source toolchain porting and full-system operating system build framework covering **five 64-bit instruction set architectures**: **`linx64` (block-structured LinxISA)**, **`x86_64`**, **`aarch64`**, **`riscv64`**, and **`loongarch64`**.
 
-Built strictly from official upstream source tarballs and pinned git commits, it brings **GNU Binutils 2.47**, **GCC 16.2.0** (C/C++, TLS, static-PIE, jump tables), **glibc 2.44**, **GDB 18.1** (`gdb-multiarch`, `gdbserver`, native `gdb`), **unified Linux 7.1.8** (`7.1.8-linx` on `linx64`), and **Linux From Scratch (LFS) 13.1-systemd** (31 build stages + 15 ecosystem packages) to full **L0–L4 standalone disk-boot parity** across all five architectures.
+Built strictly from official upstream source tarballs and pinned git commits, it brings **GNU Binutils 2.47**, **GCC 16.2.0** (C/C++, TLS, static-PIE, jump tables), **glibc 2.44**, **GDB 18.1** (`gdb-multiarch`, `gdbserver`, native `gdb`), **unified Linux 7.1.8** (`7.1.8-linx` on `linx64`), **unified QEMU 11.2.0** (5×`softmmu` + 5×`linux-user` + 5×static user), and **Linux From Scratch (LFS) 13.1-systemd** (31 build stages, **73/87 official packages installed — 100% effective completeness** including cross `libffi 3.8.0`, `Perl 5.44.0`, `Python 3.14.7` with `_ctypes`, autotools, and the Python packaging stack) to full **L0–L4 standalone disk-boot parity** across all five architectures.
 
-- **100% Zero Prebuilt Binaries & Dual-Mode Bootstrap**: Git tracks strictly pure-text scripts, 36 standardized `git format-patch` patches, machine-readable ISA/stage manifests, and 24 automated regression suites. [`bootstrap.sh`](bootstrap.sh) supports both `--from-source` (compiling 5-ISA LLVM/Clang with native Linx DWARF4 support, all 10 QEMU user/system emulators with pure-source `vdso.S`, SeaBIOS, OpenSBI, EDK2 UEFI firmware, and Linx 7.1.8 baseline from 8 pinned git repositories & 61 SHA-256 verified source tarballs) and `--from-release` (unpacking 5 path-neutral modular `.tar.zst` archives from GitHub Releases).
-- **Five-ISA Unified Linux 7.1.8 & L0–L4 Conformance Matrix**: All five architectures build from the official `linux-7.1.8.tar.xz` source tarball — mainstream targets (`x86_64`, `aarch64`, `riscv64`, `loongarch64`) boot Linux 7.1.8 via pure-source EDK2/OpenSBI UEFI + pure-source GNU GRUB 2.14 GPT disks; `linx64` boots Linux 7.1.8-linx via QEMU `virt` MBR disk boot ROM (`p1` ELF kernel + `p2` ext4 rootfs) into multi-user `systemd 261.2` with `systemd-resolved`, native GCC 16.2.0, native GDB 18.1, and Vim 9.2.
+- **100% Zero Prebuilt Binaries & Dual-Mode Bootstrap**: Git tracks strictly pure-text scripts, 37 standardized `git format-patch` patches, declarative 5-ISA configuration modules (`config/isa/`), and 24 automated regression suites. [`bootstrap.sh`](bootstrap.sh) supports both `--from-source` (compiling 5-ISA LLVM/Clang with native Linx DWARF4 support, unified QEMU 11.2.0 user/system emulators with pure-source `vdso.S`, SeaBIOS, OpenSBI v1.8.1, EDK2 UEFI firmware, and Linx 7.1.8 baseline from 6 pinned git repositories & 76 SHA-256 verified source tarballs) and `--from-release` (unpacking 5 path-neutral modular `.tar.zst` archives from GitHub Releases).
+- **Five-ISA Unified Linux 7.1.8, Declarative ISA Config & L0–L4 Conformance Matrix**: All five architectures are governed by machine-validated ISA contracts (`make isa-config-check` / `make isa-coverage` 100%) and build from the official `linux-7.1.8.tar.xz` source tarball — mainstream targets (`x86_64`, `aarch64`, `riscv64`, `loongarch64`) boot Linux 7.1.8 via pure-source EDK2 / OpenSBI v1.8.1 UEFI + pure-source GNU GRUB 2.14 GPT disks; `linx64` boots Linux 7.1.8-linx via QEMU 11.2.0 `virt` MBR disk boot ROM (`p1` ELF kernel + `p2` ext4 rootfs) into multi-user `systemd 261.2` with `systemd-resolved`, native GCC 16.2.0, native GDB 18.1, Perl 5.44.0, Python 3.14.7, and Vim 9.2.
 
 ---
 
 ## 项目简介
 
-**MultiISA-gnu-lfs**（当前版本：`V1.1.0`）是一个**面向五大 64 位指令集（`linx64`、`x86_64`、`aarch64`、`riscv64`、`loongarch64`）** 的 GNU 工具链移植与 **LFS 13.1-systemd** 操作系统全栈构建工程。
+**MultiISA-gnu-lfs**（当前版本：`V1.2.0`）是一个**面向五大 64 位指令集（`linx64`、`x86_64`、`aarch64`、`riscv64`、`loongarch64`）** 的 GNU 工具链移植与 **LFS 13.1-systemd** 操作系统全栈构建工程。
 
 ### 核心特性
 
-1. **五指令集统一治理与 5×L4 独立根盘引导**：
-   - 采用统一的 `config/targets/<t>/`、`patches/{bootstrap,common,targets/<t>}/`、`build/targets/<t>/` 隔离目录模型（默认 `TARGET=linx64`）；
-   - 五大架构全部走通 **31/31 个 LFS 阶段**，达成 **L0（交叉工具链）→ L1（chroot 用户态）→ L2（systemd 多用户与网络启动）→ L3（目标机原生 GCC/GDB 自举开发）→ L4（无 `-kernel` 独立虚拟磁盘引导）**。
-2. **`linx64` 生产级工具链、全栈 GDB 调试与内核稳定性闭环**：
+1. **五指令集声明式配置治理与 5×L4 独立根盘引导**：
+   - 采用统一的 `config/isa/<isa>/`、`config/targets/<t>/`、`patches/{bootstrap,common,targets/<t>}/`、`build/targets/<t>/` 隔离目录模型（默认 `TARGET=linx64`），提供五架构配置表、指令清单与 L0–L4 覆盖度 100% 自动审计（`make isa-config-check`、`make isa-coverage`）；
+   - 五大架构全部走通 **31/31 个 LFS 阶段**，达成 **L0（交叉工具链）→ L1（chroot 用户态）→ L2（systemd 多用户与网络启动）→ L3（目标机原生 GCC/GDB/Perl/Python 自举开发）→ L4（无 `-kernel` 独立虚拟磁盘引导）**。
+2. **`linx64` 生产级工具链、统一 QEMU 11.2.0 与 LFS 有效包 100% 全闭环**：
    - **Binutils 2.47**：基于 [`config/isa/linxisa-v0.58.json`](config/isa/linxisa-v0.58.json) 派生 773 条反汇编与 764 条汇编规则，通过全 773 形式 GNU/LLVM 逐条差分回归（GNU 侧 0 差异）并支持 `--profile=0.58|0.59.2`；
-   - **GCC 16.2.0 & glibc 2.44**：完整支持块化重组 pass、64 位 PC-relative `switch` 块跳转表、SSR 0 原生 `local-exec`/`initial-exec` 多线程 TLS、C/C++ `-static-pie` 自重定位及 DWARF 异常展开；
-   - **GDB 18.1 全栈调试**：支持宿主机 `gdb-multiarch`、QEMU `gdbstub`（含块头 `BSTART` 软断点）、目标端 `gdbserver` 与客户机原生 `gdb` 块结构软件单步调试；
-   - **五架构统一 Linux 7.1.8（`7.1.8-linx`）& LFS 生态**：五目标统一采用官方 `linux-7.1.8.tar.xz`（`linx64` 叠加 `kernel-7.1.8/0001..0004` 标准补丁），包含原生 DWARF4 调试符号、`attempt_merge` 块写回 Oops 修复、共享 OpenSSL + `systemd-resolved`、`vim 9.2` 及 15 个官方 LFS 生态包（有效完整度 **76.7%**，56/73）。
+   - **GCC 16.2.0、glibc 2.44 & libffi 3.8.0**：完整支持块化重组 pass、64 位 PC-relative `switch` 块跳转表、SSR 0 原生 `local-exec`/`initial-exec` 多线程 TLS、C/C++ `-static-pie` 自重定位、DWARF 异常展开及 `linx64` `ffi_call`/`ffi_closure` 48B 闭包 trampoline；
+   - **GDB 18.1 & 统一 QEMU 11.2.0**：统一从官方 `qemu-11.2.0.tar.xz` 叠加 `qemu-11.2.0/0001..0008` 构建五架构 10 个动态模拟器与 5 个静态用户态模拟器（含窄位宽 `CLZ` 修正与 `LINX_SSR_IPENDING` 原子中断同步），全面支持宿主机 `gdb-multiarch`、QEMU `gdbstub`、目标端 `gdbserver` 与客户机原生 `gdb` 块结构单步调试；
+   - **五架构统一 Linux 7.1.8（`7.1.8-linx`）& LFS 生态 100% 有效覆盖**：五目标统一采用官方 `linux-7.1.8.tar.xz`（`linx64` 叠加 `kernel-7.1.8/0001..0005` 标准补丁），并完成交叉 `Perl 5.44.0`、`Python 3.14.7`（含 `_ctypes`）、`autoconf`/`automake`/`libtool`、Python 打包栈与 19 个扩展生态包集成——LFS 官方包安装达 **73/87（总体 83.9%，有效完整度 100.0%，73/73，`blocked=0`，`missing=0`）**。
 3. **100% 零预编译二进制双模式引导（`./bootstrap.sh`）**：
-   - **`--from-source`**：按 [`config/upstream-repos.tsv`](config/upstream-repos.tsv) 锁定的 8 个官方仓库 40 位 Commit 与 [`config/external-sources.tsv`](config/external-sources.tsv) 登记的 61 个官方纯源码包（零 `.deb` 二进制包），从源码全量编译 5 后端 LLVM/Clang、10 个 QEMU 模拟器（含 `vdso.S` 汇编构建）、SeaBIOS、OpenSBI、EDK2 UEFI 固件及 Linx 7.1.8 基线；
+   - **`--from-source`**：按 [`config/upstream-repos.tsv`](config/upstream-repos.tsv) 锁定的 6 个官方仓库 40 位 Commit 与 [`config/external-sources.tsv`](config/external-sources.tsv) 登记的 76 个官方纯源码包（零 `.deb` 二进制包、零预编译固件/vDSO blob），从源码全量编译 5 后端 LLVM/Clang、统一 QEMU 11.2.0 模拟器（含 `vdso.S` 汇编构建）、SeaBIOS、OpenSBI `v1.8.1`、EDK2 UEFI 固件及 Linx 7.1.8 基线；
    - **`--from-release`**：从 GitHub Release 下载经路径中性二进制泄漏审计与 SHA-256 校验的 5 个模块化 `.tar.zst` 依赖归档包，开箱即用。
 
 ---
 
 ## 五指令集完成度总览
 
-| 目标架构 | 目标三元组 | 内核与 L4 独立磁盘引导方案 | 阶段进度 | 等级 |
-|---|---|---|---|---|
-| `linx64`（默认） | `linx64-unknown-linux-gnu` | Linux 7.1.8-linx + QEMU `virt` 内置 MBR 磁盘引导 ROM（p1 ELF 内核 + p2 ext4） | 31/31 | **L4** |
-| `x86_64` | `x86_64-lfs-linux-gnu` | Linux 7.1.8 (`bzImage`) + 纯源码 EDK2 OVMF + 纯源码 GRUB 2.14 (`x86_64-efi`) | 31/31 | **L4** |
-| `aarch64` | `aarch64-unknown-linux-gnu` | Linux 7.1.8 (`Image`) + 纯源码 EDK2 AAVMF + 纯源码 GRUB 2.14 (`arm64-efi`) | 31/31 | **L4** |
-| `riscv64` | `riscv64-unknown-linux-gnu` | Linux 7.1.8 (`Image`) + 纯源码 OpenSBI v1.6 + RISC-V EDK2 + GRUB 2.14 (`riscv64-efi`) | 31/31 | **L4** |
-| `loongarch64` | `loongarch64-unknown-linux-gnu` | Linux 7.1.8 (`vmlinux.efi`) + 纯源码 EDK2 LoongArchVirt + GRUB 2.14 (`loongarch64-efi`) | 31/31 | **L4** |
+| 目标架构 | 目标三元组 | 内核与 L4 独立磁盘引导方案 | 阶段进度 | 有效包完整度 | 等级 |
+|---|---|---|---|---|---|
+| `linx64`（默认） | `linx64-unknown-linux-gnu` | Linux 7.1.8-linx + QEMU 11.2.0 `virt` 内置 MBR 磁盘引导 ROM（p1 ELF 内核 + p2 ext4） | 31/31 | 73/73 (100%) | **L4** |
+| `x86_64` | `x86_64-lfs-linux-gnu` | Linux 7.1.8 (`bzImage`) + 纯源码 EDK2 OVMF + 纯源码 GRUB 2.14 (`x86_64-efi`) | 31/31 | 73/73 (100%) | **L4** |
+| `aarch64` | `aarch64-unknown-linux-gnu` | Linux 7.1.8 (`Image`) + 纯源码 EDK2 AAVMF + 纯源码 GRUB 2.14 (`arm64-efi`) | 31/31 | 73/73 (100%) | **L4** |
+| `riscv64` | `riscv64-unknown-linux-gnu` | Linux 7.1.8 (`Image`) + 纯源码 OpenSBI v1.8.1 + RISC-V EDK2 + GRUB 2.14 (`riscv64-efi`) | 31/31 | 73/73 (100%) | **L4** |
+| `loongarch64` | `loongarch64-unknown-linux-gnu` | Linux 7.1.8 (`vmlinux.efi`) + 纯源码 EDK2 LoongArchVirt + GRUB 2.14 (`loongarch64-efi`) | 31/31 | 73/73 (100%) | **L4** |
 
 ---
 
@@ -55,10 +55,10 @@ Built strictly from official upstream source tarballs and pinned git commits, it
 git clone https://github.com/taosicheng27/MultiISA-gnu-lfs.git
 cd MultiISA-gnu-lfs
 
-# 无需任何外部缓存，验证补丁头、SPDX、五目标隔离与零宿主机路径泄漏
+# 无需任何外部缓存，验证 37 个补丁头、FSFE REUSE v3.2、五目标隔离、五架构 ISA 配置与零宿主机路径泄漏
 make static-check
 
-# 方式 A：100% 从官方锁定源码全量构建五架构引导依赖与虚拟固件
+# 方式 A：100% 从官方锁定源码全量构建五架构引导依赖、QEMU 11.2.0 与虚拟固件
 ./bootstrap.sh --from-source
 
 # 方式 B：从 GitHub Release 下载并校验 5 个模块化预构建依赖归档包
@@ -78,22 +78,25 @@ make lfs TARGET=riscv64
 make lfs TARGET=x86_64 RUN_LFS_ARGS="--only chapter11-diskboot"
 ```
 
-### 3. 运行回归测试与符合性矩阵
+### 3. 运行回归测试、ISA 覆盖度与符合性矩阵
 
 ```bash
 # linx64 工具链与 ABI 核心回归（binutils / 773 形式差分 / profile / GCC / C++ EH / TLS / static-pie）
 make check
 
-# GDB / gdbstub / gdbserver 调试链路回归
+# GDB / gdbstub / gdbserver 调试链路与 QEMU 路径规范回归
 make gdb-test
 make qemu-gdbstub-test
 make gdbserver-test TARGET=linx64
+make qemu-paths-test
 
-# QEMU systemd 完整启动（20 项）与 LFS 生态包验证（26 项）
+# QEMU systemd 完整启动（20 项）与 LFS 全生态包验证（50 项，含 libffi / Perl / Python ctypes）
 make systemd-boot-test TARGET=linx64
 make lfs-ecosystem-test TARGET=linx64
 
-# 生成并校验 5 目标 × L0–L4 符合性矩阵与证据链
+# 生成并校验五架构 ISA 覆盖度（100%）、LFS 87 包完整度（73/73 有效）、5×L4 符合性矩阵与证据链
+make isa-coverage
+make lfs-completeness TARGET=linx64
 make matrix
 make verify-evidence
 ```
@@ -130,4 +133,4 @@ make release TARGETS="linx64 x86_64 aarch64 riscv64 loongarch64"
 
 ## 开源许可与独立声明
 
-本仓库采用遵循 **FSFE REUSE v3.2** 规范的分层许可证治理：原创构建脚本、代码生成器、构建配置、回归测试与文档采用 **BSD-3-Clause** 许可证（见 [`LICENSE`](LICENSE)）；针对各上游开源组件的补丁以及派生自上游的内核配置、ISA 规范表与独立测试夹具（如 [`tests/fixtures/myrelf/`](tests/fixtures/myrelf/README.md)）严格遵循对应上游许可证（机器可读映射见 [`REUSE.toml`](REUSE.toml)，许可证全文位于 [`LICENSES/`](LICENSES/)，第三方归属声明见 [`NOTICE`](NOTICE)）。本项目为独立开源研究与教学工程，非任何商业公司或上游基金会的官方产品。
+本仓库采用遵循 **FSFE REUSE v3.2** 规范的分层许可证治理：原创构建脚本、代码生成器、构建配置、回归测试与文档采用 **BSD-3-Clause** 许可证（见 [`LICENSE`](LICENSE)）；针对各上游开源组件的补丁以及派生自上游的内核配置、ISA 规范表与独立测试夹具（如 [`tests/fixtures/myrelf/`](tests/fixtures/myrelf/README.md)）严格遵循对应上游许可证（机器可读映射见 [`REUSE.toml`](REUSE.toml)，13 套许可证全文位于 [`LICENSES/`](LICENSES/)，第三方归属声明见 [`NOTICE`](NOTICE)）。本项目为独立开源研究与教学工程，非任何商业公司或上游基金会的官方产品。

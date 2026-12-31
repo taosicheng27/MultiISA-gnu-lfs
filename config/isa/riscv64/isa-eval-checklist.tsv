@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	level	category	item	check_type	arg	expected	required	note
+L0-CONFIG-TABLE	L0	config	ISA config table complete and consistent	config-table-valid	config/isa/{isa}/isa-config-table.tsv	all	yes	config table rows match module TOML and target.env
+L0-INSTRUCTION-LIST	L0	config	ISA instruction list complete and consistent	instruction-list-valid	config/isa/{isa}/isa-instruction-list.tsv	all	yes	instruction groups and profile extensions coverage
+L0-TRIPLET	L0	abi	target triplet	config-eq	TARGET_TRIPLET	riscv64-unknown-linux-gnu	yes	GNU triplet
+L0-ELF-MACHINE	L0	abi	ELF machine	config-eq	TARGET_ELF_MACHINE	0xf3	yes	ELF e_machine
+L0-DYNAMIC-LOADER	L0	abi	dynamic loader path	config-eq	TARGET_DYNAMIC_LOADER_PATH	/lib/ld-linux-riscv64-lp64d.so.1	yes	glibc loader path
+L0-KERNEL-ARCH	L0	kernel	kernel architecture	config-eq	TARGET_KERNEL_ARCH	riscv	yes	Linux arch directory
+L0-CONFORMANCE	L0	conformance	conformance level	config-eq	TARGET_CONFORMANCE	L4	yes	project conformance matrix level
+L1-ISA-MODULE	L1	config	ISA module manifest	file-exists	config/isa/{isa}/isa.toml		yes	module contract entry
+L1-EVAL-CHECKLIST	L1	config	ISA evaluation checklist	file-exists	config/isa/{isa}/isa-eval-checklist.tsv		yes	this checklist
+L1-STAGES-PLAN	L1	lfs	LFS stage plan	file-exists	config/targets/{target}/lfs-stages.tsv		yes	31-stage plan
+L1-PATCH-DIR	L1	patches	target patch directory	dir-exists	patches/targets/{target}		yes	target-specific patch root
+L1-QEMU-SYSTEM	L1	qemu	QEMU system emulator	file-exists	build/host/qemu-11.2.0/qemu-system-riscv64		yes	unified GTK system binary
+L1-QEMU-USER	L1	qemu	QEMU user emulator	file-exists	build/host/qemu-11.2.0/qemu-riscv64		yes	unified user-mode binary
+L2-QEMU-USER-STATIC	L2	qemu	QEMU user static binary	file-exists	build/targets/riscv64/host/qemu-static/qemu-riscv64		yes	chroot/binfmt static user emulator
+L2-LFS-STAGES	L2	lfs	all LFS stages completed	stamps-done	build/targets/{target}/lfs-stamps	31	yes	count of *.done stamps
+L2-ROOTFS-IMAGE	L2	lfs	rootfs image built	file-exists	build/targets/{target}/lfs-build/chapter10-image/lfs-riscv64.img		yes	chapter10-image output
+L2-CHROOT-SMOKE	L2	lfs	chroot/userland smoke log	file-nonempty	logs/targets/{target}/tests/test-ch05-smoke.log		yes	chapter05 smoke evidence
+L3-DISK-IMAGE	L3	boot	L4 disk image built	file-exists	build/targets/{target}/lfs-build/chapter11-diskboot/lfs-riscv64-disk.img		yes	independent disk boot image
+L3-L4-RECORD	L3	conformance	L4 evidence record	file-nonempty	build/targets/{target}/L4.done		yes	L4.done written by chapter11
+L3-SYSTEMD-BOOT	L3	boot	systemd boot test log	file-nonempty	logs/targets/{target}/tests/test-systemd-boot.log		yes	systemd boot verification
+L3-GDBSERVER	L3	tests	gdbserver test log	file-nonempty	logs/targets/{target}/tests/test-gdbserver.log		yes	debug/runtime evidence
+L4-EVIDENCE-PASS	L4	conformance	five-target evidence verification	evidence-pass	logs/evidence-verify.tsv	31	yes	status PASS and stages >= 31
+L4-LFS-RESULTS	L4	lfs	LFS stage results table	file-nonempty	logs/targets/{target}/lfs/results.tsv		yes	per-stage result record
+L4-OPENSBI-PROBE	L4	boot	OpenSBI probe log	file-nonempty	logs/targets/riscv64/tests/opensbi-probe.log		yes	OpenSBI firmware probe
+L4-BOOT-MARKER	L4	boot	OpenSBI + GRUB boot marker	file-contains	logs/targets/{target}/lfs/chapter11-diskboot-boot.clean.log	GRUB_LINUX_OK	yes	GRUB standalone loaded kernel

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-boot/v1"
+isa = "x86_64"
+scheme = "uefi+grub"
+image_file = "lfs-x86_64.img"
+disk_image = "lfs-x86_64-disk.img"
+partitions = "GPT: p1 FAT32 ESP + p2 ext4 root"
+firmware_code = "vendor/firmware/edk2-x86_64-code.fd"
+firmware_vars = "vendor/firmware/edk2-i386-vars.fd"
+grub_format = "x86_64-efi"
+efi_name = "BOOTX64.EFI"
+cmdline = "root=/dev/vda2 rw console=ttyS0 earlycon loglevel=2 panic=-1 init=/sbin/init"

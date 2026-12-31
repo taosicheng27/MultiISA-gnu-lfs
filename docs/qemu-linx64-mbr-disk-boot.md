@@ -2,9 +2,9 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-linx64) + QEMU virt 内置 MBR 磁盘引导 ROM 源码分析与启动全流程
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 目标：linx64（LFS 13.1-systemd，Linux 7.1.8-linx）
-> 相关源码：`src/targets/linx64/qemu-linx/`、`src/targets/linx64/linux-7.1.8-linx/`、`patches/targets/linx64/qemu/0009-linx-disk-boot.patch`
+> 相关源码：`src/qemu-11.2.0/`、`src/targets/linx64/linux-7.1.8-linx/`、`patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch`
 
 本文从 **QEMU 源码、磁盘镜像布局、QEMU 复位/CPU 启动、Linux 内核入口、systemd/登录** 六个层面，用文本树说明 `QEMU (LFS-linx64)` 通过 **QEMU virt 内置 MBR 磁盘引导 ROM** 启动 LFS-linx64 的全流程。
 
@@ -26,7 +26,7 @@ $WORKSPACE/
 │   ├── build-qemu-static.sh                      # 打补丁 + 构建静态 qemu-linx64
 │   ├── build-qemu-system-gtk.sh                  # 构建 GTK qemu-system-linx64
 │   └── lfs/stages/chapter11-diskboot.sh          # 制作 lfs-linx-disk.img + L4 启动验证
-├── src/targets/linx64/qemu-linx/                 # 已打补丁的 QEMU 源码树
+├── src/qemu-11.2.0/                 # 已打补丁的 QEMU 源码树
 │   ├── system/main.c                             # main()
 │   ├── system/vl.c                               # qemu_init / qemu_init_board
 │   ├── system/runstate.c                         # qemu_main_loop()
@@ -51,7 +51,7 @@ $WORKSPACE/
 ## 2. 补丁 0009：内置 MBR 磁盘引导 ROM 的源码修改
 
 ```text
-patches/targets/linx64/qemu/0009-linx-disk-boot.patch
+patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch
 ├── hw/linx/virt.c
 │   ├── 新增 #include "system/block-backend.h"
 │   ├── 拆分 ELF 装载逻辑：
@@ -452,5 +452,5 @@ src/targets/linx64/linux-7.1.8-linx/arch/linx/kernel/head.S: _start / _start_ker
 src/targets/linx64/linux-7.1.8-linx/arch/linx/kernel/setup.c: setup_arch
 src/targets/linx64/linux-7.1.8-linx/init/main.c: start_kernel -> kernel_init
 scripts/lfs/stages/chapter11-diskboot.sh: 生成 lfs-linx-disk.img 并验证 L4 启动
-patches/targets/linx64/qemu/0009-linx-disk-boot.patch: 磁盘引导 ROM 补丁
+patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch: 磁盘引导 ROM 补丁
 ```

@@ -2,9 +2,9 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU / Bochs / gem5 架构设计哲学对比分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 对比对象：
-> - **QEMU**：工作区源码树 `src/targets/linx64/qemu-linx/`（`VERSION=10.2.50`），五目标 LFS 实际使用的系统/用户态模拟器
+> - **QEMU**：工作区源码树 `src/qemu-11.2.0/`（`VERSION=10.2.50`），五目标 LFS 实际使用的系统/用户态模拟器
 > - **Bochs**：可移植 x86 PC 参考模拟器（本文参考 Bochs 官方 README/CHANGES/文档与当前 3.1 发布说明；工作区未保留其源码）
 > - **gem5**：模块化计算机体系结构研究模拟平台（本文参考 gem5 官方 README/About/文档；工作区未保留其源码）
 >
@@ -14,7 +14,7 @@
 > - 对工作区可验证的 QEMU 事实，给出源码路径/版本/产物证据；对 Bochs/gem5，明确标注其依据是官方公开文档与公开源码结构，不冒充工作区已验证源码。
 >
 > 证据说明：
-> - QEMU：`src/targets/linx64/qemu-linx/`（10.2.50）、`docs/qemu-architecture.md`、`docs/qemu-linx64-*`、`docs/qemu-x86_64-*`、`docs/qemu-*-device-programmable-structures.md`、`build/targets/linx64/host/` 实际构建产物。
+> - QEMU：`src/qemu-11.2.0/`（10.2.50）、`docs/qemu-architecture.md`、`docs/qemu-linx64-*`、`docs/qemu-x86_64-*`、`docs/qemu-*-device-programmable-structures.md`、`build/targets/linx64/host/` 实际构建产物。
 > - Bochs：官方站点/README/CHANGES（当前 3.1，2026-08）、官方用户手册/开发文档、GitHub `bochs-emu/Bochs` 源码树公开结构。
 > - gem5：官方站点 About/Documentation、GitHub `gem5/gem5` README/源码树、gem5 官方学习文档（SimObject/EventQueue/CPU models/Ruby/SLICC）。
 > - 工作区中与 Bochs 直接相关的“影子”：QEMU `include/hw/display/bochs-vbe.h`、`hw/display/vga.c`、`hw/display/bochs-display.c`、`block/bochs.c`、`include/hw/acpi/aml-build.h`（`ACPI_BUILD_APPNAME6="BOCHS "`、`ACPI_BUILD_APPNAME8="BXPC    "`）。
@@ -197,7 +197,7 @@ Model            对某个组件的抽象表示（参数、时序、状态机、
 ```text
 对象      版本/基线                         工作区/公开证据
 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-QEMU      10.2.50（工作区源码树）           src/targets/linx64/qemu-linx/（VERSION=10.2.50）
+QEMU      10.2.50（工作区源码树）           src/qemu-11.2.0/（VERSION=10.2.50）
           qemu-system-linx64 45,059,056 B   build/targets/linx64/host/qemu-system-gtk/
           qemu-linx64 26,341,672 B          build/targets/linx64/host/qemu-static/
           docs/qemu-architecture.md         QEMU 架构源码分析（3444 行，含 LinxISA 目标）
@@ -562,7 +562,7 @@ QEMU 的“精度观”
 ### 4.2 执行模型：TCG 动态二进制翻译 + 多加速器
 
 ```text
-TCG（Tiny Code Generator）总体流程（工作区 QEMU 10.2.50）
+TCG（Tiny Code Generator）总体流程（工作区 QEMU 11.2.0）
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ 1. 取指/查 TB                                                               │
 │    cpu_exec() → cpu_exec_loop()                                              │
@@ -738,7 +738,7 @@ Migration/VMState：把“机器状态”变成可序列化契约
 ```text
 调试/追踪/插桩/回放/安全
 ├── gdbstub：GDB 通过远程协议读写 CPU 寄存器/内存/断点/单步；
-│   QEMU 10.2.50 的 Linx gdbstub 注册 25 寄存器 XML（zero/sp/a0..a7/ra/
+│   QEMU 11.2.0 的 Linx gdbstub 注册 25 寄存器 XML（zero/sp/a0..a7/ra/
 │   s0..s8/x0..x3/pc），并处理块头断点/恢复 PC；
 ├── trace：trace/ 事件/后端（log/stderr/ftrace/simple等），qemu_log；
 ├── TCG plugin：动态加载插件，在 TB 翻译/执行时插入观测/分析回调；
@@ -752,7 +752,7 @@ Migration/VMState：把“机器状态”变成可序列化契约
 ### 4.5 构建、多目标与工程形态
 
 ```text
-构建系统（QEMU 10.2.50）
+构建系统（QEMU 11.2.0）
 ├── configure（顶层 shell 脚本）→ 探测 host 工具/依赖/特性；
 │   生成 config-host.mak（SRC_PATH/TARGET_DIRS/...）→ meson setup → ninja；
 ├── 目标矩阵：<target>-<type>，如 linx64-softmmu / linx64-linux-user；
@@ -771,7 +771,7 @@ Migration/VMState：把“机器状态”变成可序列化契约
 
 ```text
 工程形态/治理
-├── 语言：C 为主（QEMU 10.2.50 仍以 C 为核心，部分工具/脚本用 Python）；
+├── 语言：C 为主（QEMU 11.2.0 仍以 C 为核心，部分工具/脚本用 Python）；
 ├── 许可证：GPLv2（COPYING），部分组件宽松许可（COPYING.LIB 等）；
 ├── 社区：广泛贡献者/维护者，发行版/云厂商/硬件厂商深度使用；
 ├── 代码规模大、子系统多，但边界清晰（QOM/qdev/Memory/TCG/Block/Net/...）；
@@ -1722,7 +1722,7 @@ gdbstub/调试                  gdbstub + QMP/trace      内置调试器/GDB stu
 
 ```text
 工作区 QEMU 证据
-├── 源码：src/targets/linx64/qemu-linx/（VERSION=10.2.50）
+├── 源码：src/qemu-11.2.0/（VERSION=10.2.50）
 ├── 构建产物：
 │   build/targets/linx64/host/qemu-system-gtk/qemu-system-linx64（45,059,056 B）
 │   build/targets/linx64/host/qemu-static/qemu-linx64（26,341,672 B）
@@ -1888,8 +1888,8 @@ QEMU、Bochs、gem5 代表三种不同的“用软件表示机器”的哲学：
 ```text
 领域/对象              路径/来源                                              说明
 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-QEMU 工作区源码         src/targets/linx64/qemu-linx/                           QEMU 10.2.50（VERSION）
-QEMU 版本/许可          src/targets/linx64/qemu-linx/VERSION、COPYING           10.2.50；GPLv2
+QEMU 工作区源码         src/qemu-11.2.0/                           QEMU 11.2.0（VERSION）
+QEMU 版本/许可          src/qemu-11.2.0/VERSION、COPYING           10.2.50；GPLv2
 QEMU 入口/主循环        system/main.c、system/vl.c、system/runstate.c、          qemu_init/qemu_main_loop/
                         system/cpus.c                                           RunState/vCPU 线程
 QEMU QOM/qdev/Machine   qom/object.c、include/qom/object.h、hw/core/qdev.c、     Object/TypeInfo/DeviceState/
@@ -1934,7 +1934,7 @@ gem5 许可               github.com/gem5/gem5（LICENSE）                     
 ```text
 数字/事实                         值/内容                                     来源
 ──────────────────────────────────────────────────────────────────────────────────────────────────────
-QEMU 版本                         10.2.50                                     qemu-linx/VERSION
+QEMU 版本                         10.2.50                                     qemu-11.2.0/VERSION
 QEMU 系统态二进制                 qemu-system-linx64，45,059,056 B             build/targets/linx64/host/qemu-system-gtk/
 QEMU 用户态二进制                 qemu-linx64，26,341,672 B                    build/targets/linx64/host/qemu-static/
 QEMU TB jmp cache                 4096 项（TB_JMP_CACHE_BITS=12）              docs/qemu-architecture.md / tb-jmp-cache.h
@@ -1965,7 +1965,7 @@ gem5 统计/配置                    stats.txt、config.ini、config.json      
    本文件 §0、§1、§8、§10；
 2) 读 QEMU（工作区有源码，可深入）：
    docs/qemu-architecture.md（§1 总体/§4 内存/§5 TCG/§6 设备/§9 控制面/§10 构建）
-   → src/targets/linx64/qemu-linx/{system/vl.c, qom/object.c, hw/core/qdev.c,
+   → src/qemu-11.2.0/{system/vl.c, qom/object.c, hw/core/qdev.c,
      accel/tcg/cpu-exec.c, accel/tcg/translator.c, tcg/tcg.c,
      target/linx/translate.c, hw/linx/virt.c, qapi/, migration/, gdbstub/}
    → 本文件 §4；

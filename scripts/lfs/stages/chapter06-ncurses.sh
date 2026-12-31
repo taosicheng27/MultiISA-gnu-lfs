@@ -45,6 +45,10 @@ log "build ncurses"
 make -j"$JOBS"
 log "install ncurses into $LFS"
 make DESTDIR="$LFS" install
+for pc in "$LFS/usr/lib/pkgconfig"/*.pc "$LFS/usr/lib64/pkgconfig"/*.pc; do
+  [[ -e "$pc" ]] || continue
+  sed -i 's/ -pie//g' "$pc"
+done
 
 require_file "$LFS/usr/lib/libncursesw.so"
 touch "$STAMP"

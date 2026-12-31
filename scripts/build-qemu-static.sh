@@ -1,210 +1,206 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 构建静态 qemu-linx64（linx64-linux-user），用于 binfmt_misc/chroot。
+# 构建静态 qemu-<target>（<target>-linux-user），用于 binfmt_misc/chroot（100% 零预编译二进制）。
+# 用法：
+#   build-qemu-static.sh [--target <t> | --all] [--force]
+#   （不指定 --target 时默认依次确保五指令集全部静态 qemu-<t> 就绪）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+EXPLICIT_TARGET=""
+BUILD_ALL=0
+FORCE=0
+_args=("$@")
+for ((_i = 0; _i < ${#_args[@]}; _i++)); do
+  case "${_args[_i]}" in
+    --target)
+      EXPLICIT_TARGET="${_args[_i + 1]:-}"
+      [[ -n "$EXPLICIT_TARGET" ]] || { echo "--target requires a value" >&2; exit 2; }
+      export LFS_TARGET_NAME="$EXPLICIT_TARGET"
+      _i=$((_i + 1))
+      ;;
+    --all) BUILD_ALL=1 ;;
+    --force) FORCE=1 ;;
+    -h|--help)
+      echo "usage: build-qemu-static.sh [--target <t> | --all] [--force]"
+      exit 0
+      ;;
+    *) echo "unknown argument: ${_args[_i]}" >&2; exit 2 ;;
+  esac
+done
+unset _args _i
+
+if [[ -z "$EXPLICIT_TARGET" ]]; then
+  # shellcheck source=./00-env.sh
+  source "$ROOT/scripts/00-env.sh"
+  QEMU_WORK_SRC="${QEMU_WORK_SRC:-$QEMU_SRC}"
+  ALL_TARGETS=(x86_64 aarch64 riscv64 loongarch64 linx64)
+  need_any=0
+  for t in "${ALL_TARGETS[@]}"; do
+    b="$ROOT/build/targets/$t/host/qemu-static/qemu-$t"
+    if (( FORCE )) || [[ ! -x "$b" ]] || ! "$b" --version 2>/dev/null | grep -q "version 11\.2\.0"; then
+      need_any=1
+      break
+    fi
+  done
+  if (( need_any )); then
+    ensure_qemu_11_2_0_source "$QEMU_WORK_SRC"
+    BUILD_TMP="$TMP_ROOT/qemu-static-build-all"
+    LOG="$LOGS_ROOT/qemu-static.log"
+    rm -rf "$BUILD_TMP"
+    mkdir -p "$BUILD_TMP" "$LOGS_ROOT"
+    trap 'clean_qemu_temp_vdsos "$QEMU_WORK_SRC"' EXIT
+    : >"$LOG"
+    compile_pure_source_qemu_vdsos "$QEMU_WORK_SRC" "$LOG"
+    QEMU_CFG_ENV=()
+    if [[ -d "$BASELINE/qemu/model/linx" ]]; then
+      QEMU_CFG_ENV+=("LINX_MODEL_INCLUDE=$BASELINE/qemu/model")
+    fi
+    log "configuring 5-ISA static linux-user QEMU 11.2.0 in $BUILD_TMP (JOBS=$JOBS)"
+    (
+      cd "$BUILD_TMP"
+      env "${QEMU_CFG_ENV[@]}" \
+        "$QEMU_WORK_SRC/configure" \
+          --target-list="x86_64-linux-user,aarch64-linux-user,riscv64-linux-user,loongarch64-linux-user,linx64-linux-user" \
+          --static \
+          --extra-cflags="-ffile-prefix-map=$WORKSPACE=. -ffile-prefix-map=$BUILD_TMP=." \
+          --disable-download \
+          --disable-install-blobs \
+          --disable-docs \
+          --disable-werror \
+          --disable-system \
+          --disable-tools \
+          --disable-guest-agent \
+          --disable-plugins \
+          --disable-capstone \
+          --disable-debug-info
+    ) >>"$LOG" 2>&1 || { tail -n 40 "$LOG" >&2; die "5-ISA static QEMU configure failed; see $LOG"; }
+    if grep -q '^werror = true$' "$BUILD_TMP/config-meson.cross" 2>/dev/null; then
+      sed -i 's/^werror = true$/werror = false/' "$BUILD_TMP/config-meson.cross"
+      (cd "$BUILD_TMP" && pyvenv/bin/meson --internal regenerate "$QEMU_WORK_SRC" .) \
+        >>"$LOG" 2>&1 || die "meson regenerate failed; see $LOG"
+    fi
+    log "building 5-ISA static linux-user QEMU 11.2.0 (-j$JOBS)"
+    ninja -C "$BUILD_TMP" -j "$JOBS" qemu-x86_64 qemu-aarch64 qemu-riscv64 qemu-loongarch64 qemu-linx64 \
+      >>"$LOG" 2>&1 || { tail -n 60 "$LOG" >&2; die "5-ISA static QEMU ninja failed; see $LOG"; }
+    clean_qemu_temp_vdsos "$QEMU_WORK_SRC"
+    trap - EXIT
+    for t in "${ALL_TARGETS[@]}"; do
+      dest_dir="$ROOT/build/targets/$t/host/qemu-static"
+      rm -rf "$dest_dir"
+      mkdir -p "$dest_dir"
+      require_exec "$BUILD_TMP/qemu-$t"
+      cp -f "$BUILD_TMP/qemu-$t" "$dest_dir/qemu-$t"
+      strip --strip-debug "$dest_dir/qemu-$t" 2>/dev/null || true
+    done
+    rm -rf "$BUILD_TMP"
+  fi
+  for t in "${ALL_TARGETS[@]}"; do
+    bash "$0" --target "$t"
+  done
+  exit 0
+fi
+
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-FORCE=0
-for arg in "$@"; do
-  case "$arg" in
-    --force) FORCE=1 ;;
-    -h|--help) echo "usage: build-qemu-static.sh [--force]"; exit 0 ;;
-    *) die "unknown argument: $arg" ;;
-  esac
-done
-
-QEMU_BASE_SRC="${QEMU_BASE_SRC:-$GNU_LFS/src/targets/linx64/qemu-linx}"
-QEMU_WORK_SRC="${QEMU_WORK_SRC:-$GNU_LFS/src/targets/linx64/qemu-linx}"
-BUILD="$GNU_LFS/build/targets/linx64/host/qemu-static"
-STATIC_SRC="$TMP_ROOT/qemu-static-src"
-LOG="$LOGS_ROOT/qemu-static.log"
+QEMU_WORK_SRC="${QEMU_WORK_SRC:-$QEMU_SRC}"
+QEMU_USER_TARGET="${TARGET_NAME}-linux-user"
+QEMU_BIN_NAME="qemu-${TARGET_NAME}"
+BUILD="$TARGET_HOST_BUILD_ROOT/qemu-static"
+if [[ "$TARGET_NAME" == linx64 ]]; then
+  LOG="$LOGS_ROOT/qemu-static.log"
+else
+  LOG="$LOGS_ROOT/qemu-static-${TARGET_NAME}.log"
+fi
 mkdir -p "$BUILD" "$LOGS_ROOT"
 
-STATIC_ALL_READY=0
-if [[ -x "$BUILD/qemu-linx64" && -x "$BUILD/qemu-aarch64-static" && \
-      -x "$BUILD/qemu-riscv64-static" && -x "$BUILD/qemu-loongarch64-static" ]]; then
-  STATIC_ALL_READY=1
-fi
-
-if (( STATIC_ALL_READY == 1 && FORCE == 0 )); then
-  log "reusing existing static user QEMUs in $BUILD (use --force to rebuild)"
+if [[ -x "$BUILD/$QEMU_BIN_NAME" ]] && (( FORCE == 0 )) && \
+   "$BUILD/$QEMU_BIN_NAME" --version 2>/dev/null | grep -q "version 11\.2\.0"; then
+  log "reusing existing static 11.2.0 $BUILD/$QEMU_BIN_NAME (use --force to rebuild)"
 else
-  # 基线只读：复制到工作树后再打 patches/targets/linx64/qemu/*.patch（幂等）。
-  if [[ ! -d "$QEMU_WORK_SRC" ]]; then
-    [[ "$QEMU_BASE_SRC" != "$QEMU_WORK_SRC" ]] || die "QEMU source missing: $QEMU_WORK_SRC"
-    log "copying QEMU source to $QEMU_WORK_SRC"
-    mkdir -p "$(dirname "$QEMU_WORK_SRC")"
-    cp -a "$QEMU_BASE_SRC" "$QEMU_WORK_SRC"
-  fi
-  # Patch 0003 and 0004 overlap in target/linx/cpu.c; use a series marker
-  # for idempotence rather than per-patch reverse detection.
-  if [[ "${MANUAL_DEV:-0}" == "1" ]]; then
-    log "MANUAL_DEV=1: skip QEMU patch series, build hand-maintained $QEMU_WORK_SRC"
-  else
-  QEMU_PATCH_MARKER="$QEMU_WORK_SRC/.linx-qemu-patches-applied"
-  if [[ ! -f "$QEMU_PATCH_MARKER" ]]; then
-    for qemu_patch in "$TARGET_PATCH_DIR"/qemu/*.patch; do
-      [[ -e "$qemu_patch" ]] || continue
-      if patch -Np1 --dry-run -d "$QEMU_WORK_SRC" <"$qemu_patch" >/dev/null 2>&1; then
-        log "applying $(basename "$qemu_patch")"
-        patch -Np1 -d "$QEMU_WORK_SRC" <"$qemu_patch"
-      elif patch -R -Np1 --dry-run -d "$QEMU_WORK_SRC" <"$qemu_patch" >/dev/null 2>&1; then
-        log "already applied: $(basename "$qemu_patch")"
-      else
-        die "qemu patch does not apply: $qemu_patch"
-      fi
-    done
-    touch "$QEMU_PATCH_MARKER"
-  else
-    log "qemu patch series already applied: $QEMU_PATCH_MARKER"
-    # Newer Linx patches added after the marker was created (e.g. 0006 gdbstub).
-    if [[ ! -f "$QEMU_WORK_SRC/target/linx/gdbstub.c" &&
-          -f "$TARGET_PATCH_DIR/qemu/0006-linx-gdbstub.patch" ]]; then
-      log "applying 0006-linx-gdbstub.patch"
-      patch -Np1 -d "$QEMU_WORK_SRC" <"$TARGET_PATCH_DIR/qemu/0006-linx-gdbstub.patch"
-    fi
-    # Newer Linx patches added after the marker was created (e.g. 0007
-    # gdbstub breakpoint over block headers).
-    if ! grep -q 'len == 2 && hw == 0xc02c' "$QEMU_WORK_SRC/target/linx/helper.c" &&
-       [[ -f "$TARGET_PATCH_DIR/qemu/0007-linx-gdbstub-breakpoint-bstart.patch" ]]; then
-      log "applying 0007-linx-gdbstub-breakpoint-bstart.patch"
-      patch -Np1 -d "$QEMU_WORK_SRC" <"$TARGET_PATCH_DIR/qemu/0007-linx-gdbstub-breakpoint-bstart.patch"
-    fi
-    # Newer Linx patch: resume breakpoint traps at EBARG_TPC and recover ICALL
-    # targets lost across context switches for debugger software single-step.
-    if ! grep -q 'linx_recover_icall_target' "$QEMU_WORK_SRC/target/linx/helper.c" &&
-       [[ -f "$TARGET_PATCH_DIR/qemu/0008-linx-debugger-resume-pc-and-icall-target.patch" ]]; then
-      log "applying 0008-linx-debugger-resume-pc-and-icall-target.patch"
-      patch -Np1 -d "$QEMU_WORK_SRC" <"$TARGET_PATCH_DIR/qemu/0008-linx-debugger-resume-pc-and-icall-target.patch"
-    fi
-    # Linx L4: boot the ELF kernel from MBR partition 1 of vd0 when -kernel is
-    # omitted (virt disk boot ROM), and allow -append for that boot path.
-    if ! grep -q 'linx_load_elf_disk' "$QEMU_WORK_SRC/hw/linx/virt.c" &&
-       [[ -f "$TARGET_PATCH_DIR/qemu/0009-linx-disk-boot.patch" ]]; then
-      log "applying 0009-linx-disk-boot.patch"
-      patch -Np1 -d "$QEMU_WORK_SRC" <"$TARGET_PATCH_DIR/qemu/0009-linx-disk-boot.patch"
-    fi
-  fi
+  ensure_qemu_11_2_0_source "$QEMU_WORK_SRC"
+  BUILD_TMP="$TMP_ROOT/qemu-static-build-${TARGET_NAME}"
+  rm -rf "$BUILD_TMP" "$BUILD"
+  mkdir -p "$BUILD_TMP" "$BUILD"
+
+  trap 'clean_qemu_temp_vdsos "$QEMU_WORK_SRC"' EXIT
+  : >"$LOG"
+  if [[ "$TARGET_NAME" != linx64 ]]; then
+    compile_pure_source_qemu_vdsos "$QEMU_WORK_SRC" "$LOG"
   fi
 
-  # Stage an isolated source copy in $TMP_ROOT so src/targets/linx64/qemu-linx
-  # remains 100% blob-free while assembling pure-source vdso*.so for non-x86 user targets.
-  rm -rf "$STATIC_SRC"
-  mkdir -p "$STATIC_SRC"
-  tar -C "$QEMU_WORK_SRC" --exclude='.git' -cf - . | tar -C "$STATIC_SRC" -xf -
-
-  CLANG="$LLVM_BIN/clang"
-  LLD="$LLVM_BIN/ld.lld"
-  require_exec "$CLANG"
-  require_exec "$LLD"
-  VDSO_UAPI="$TMP_ROOT/qemu-static-vdso-uapi"
-  rm -rf "$VDSO_UAPI"
-  UAPI_KERNEL_SRC="$KERNEL_SRC"
-  if [[ ! -f "$UAPI_KERNEL_SRC/arch/arm64/Makefile" && -f "$TMP_ROOT/linx-bootstrap/linx-isa/kernel/linux/Makefile" ]]; then
-    UAPI_KERNEL_SRC="$TMP_ROOT/linx-bootstrap/linx-isa/kernel/linux"
-  elif [[ ! -f "$UAPI_KERNEL_SRC/arch/arm64/Makefile" ]]; then
-    mkdir -p "$TMP_ROOT/qemu-static-kheaders"
-    tar -xf "$LFS_PACKAGES/linux-${MAINSTREAM_KERNEL_VERSION}.tar.xz" -C "$TMP_ROOT/qemu-static-kheaders"
-    UAPI_KERNEL_SRC="$TMP_ROOT/qemu-static-kheaders/linux-${MAINSTREAM_KERNEL_VERSION}"
+  QEMU_CFG_ENV=()
+  if [[ -d "$BASELINE/qemu/model/linx" ]]; then
+    QEMU_CFG_ENV+=("LINX_MODEL_INCLUDE=$BASELINE/qemu/model")
   fi
-  for karch in arm64 riscv loongarch; do
-    mkdir -p "$VDSO_UAPI/$karch"
-    make -C "$UAPI_KERNEL_SRC" O="$VDSO_UAPI/$karch" ARCH="$karch" \
-      HOSTCC=cc HOSTCXX=c++ -j"$JOBS" headers >/dev/null 2>&1
-  done
-  COMMON_VDSO_LDFLAGS=(-nostdlib -shared -Wl,-h,linux-vdso.so.1 -Wl,--build-id=sha1 -Wl,--hash-style=both)
-  "$CLANG" --target=aarch64-unknown-linux-gnu -nostdinc -isystem "$VDSO_UAPI/arm64/usr/include" \
-    -fuse-ld="$LLD" "${COMMON_VDSO_LDFLAGS[@]}" -Wl,-z,max-page-size=4096 \
-    -Wl,-T,"$STATIC_SRC/linux-user/aarch64/vdso.ld" \
-    "$STATIC_SRC/linux-user/aarch64/vdso.S" -o "$STATIC_SRC/linux-user/aarch64/vdso-le.so"
-  "$CLANG" --target=aarch64_be-unknown-linux-gnu -nostdinc -isystem "$VDSO_UAPI/arm64/usr/include" \
-    -fuse-ld="$LLD" "${COMMON_VDSO_LDFLAGS[@]}" -Wl,-z,max-page-size=4096 \
-    -Wl,-T,"$STATIC_SRC/linux-user/aarch64/vdso.ld" \
-    "$STATIC_SRC/linux-user/aarch64/vdso.S" -o "$STATIC_SRC/linux-user/aarch64/vdso-be.so"
-  "$CLANG" --target=riscv32-unknown-linux-gnu -march=rv32g -mabi=ilp32d -fuse-ld="$LLD" -fpic \
-    -nostdinc -isystem "$VDSO_UAPI/riscv/usr/include" -I"$STATIC_SRC/linux-user/riscv" \
-    "${COMMON_VDSO_LDFLAGS[@]}" -Wl,-T,"$STATIC_SRC/linux-user/riscv/vdso.ld" \
-    "$STATIC_SRC/linux-user/riscv/vdso.S" -o "$STATIC_SRC/linux-user/riscv/vdso-32.so"
-  "$CLANG" --target=riscv64-unknown-linux-gnu -march=rv64g -mabi=lp64d -fuse-ld="$LLD" -fpic \
-    -nostdinc -isystem "$VDSO_UAPI/riscv/usr/include" -I"$STATIC_SRC/linux-user/riscv" \
-    "${COMMON_VDSO_LDFLAGS[@]}" -Wl,-T,"$STATIC_SRC/linux-user/riscv/vdso.ld" \
-    "$STATIC_SRC/linux-user/riscv/vdso.S" -o "$STATIC_SRC/linux-user/riscv/vdso-64.so"
-  "$CLANG" --target=loongarch64-unknown-linux-gnu -fuse-ld="$LLD" -fpic \
-    -nostdinc -isystem "$VDSO_UAPI/loongarch/usr/include" -I"$STATIC_SRC/linux-user/loongarch64" \
-    "${COMMON_VDSO_LDFLAGS[@]}" -Wl,-z,max-page-size=4096 \
-    -Wl,-T,"$STATIC_SRC/linux-user/loongarch64/vdso.ld" \
-    "$STATIC_SRC/linux-user/loongarch64/vdso.S" -o "$STATIC_SRC/linux-user/loongarch64/vdso.so"
 
-  STATIC_TARGETS="linx64-linux-user,aarch64-linux-user,riscv64-linux-user,loongarch64-linux-user"
-  log "configuring static user QEMUs ($STATIC_TARGETS) in $BUILD"
-  rm -rf "$BUILD"
-  mkdir -p "$BUILD"
+  log "configuring static $QEMU_BIN_NAME in $BUILD_TMP (source $QEMU_WORK_SRC)"
   (
-    cd "$BUILD"
-    "$STATIC_SRC/configure" \
-        "--target-list=$STATIC_TARGETS" \
+    cd "$BUILD_TMP"
+    env "${QEMU_CFG_ENV[@]}" \
+      "$QEMU_WORK_SRC/configure" \
+        --target-list="$QEMU_USER_TARGET" \
         --static \
+        --extra-cflags="-ffile-prefix-map=$WORKSPACE=. -ffile-prefix-map=$BUILD_TMP=." \
         --disable-download \
         --disable-install-blobs \
         --disable-docs \
         --disable-werror \
-        --disable-gtk \
-        --disable-sdl \
-        --disable-vnc \
-        --disable-spice \
-        --disable-opengl \
-        --disable-curses \
-        --disable-brlapi \
-        --disable-libudev \
-        --disable-libusb \
-        --disable-seccomp
-  ) >"$LOG" 2>&1 || {
+        --disable-system \
+        --disable-tools \
+        --disable-guest-agent \
+        --disable-plugins \
+        --disable-capstone \
+        --disable-debug-info
+  ) >>"$LOG" 2>&1 || {
     tail -n 40 "$LOG" >&2
-    die "configure failed; see $LOG"
+    die "QEMU static configure ($TARGET_NAME) failed; see $LOG"
   }
-  # QEMU configure writes werror=true into config-meson.cross when a .git
-  # entry exists, which overrides --disable-werror for the regenerated
-  # meson rules.  Keep -Werror off for this bring-up tree.
-  if grep -q '^werror = true$' "$BUILD/config-meson.cross" 2>/dev/null; then
-    sed -i 's/^werror = true$/werror = false/' "$BUILD/config-meson.cross"
-    (cd "$BUILD" && pyvenv/bin/meson --internal regenerate "$STATIC_SRC" .)       >>"$LOG" 2>&1 || die "meson regenerate failed; see $LOG"
+
+  if grep -q '^werror = true$' "$BUILD_TMP/config-meson.cross" 2>/dev/null; then
+    sed -i 's/^werror = true$/werror = false/' "$BUILD_TMP/config-meson.cross"
+    (cd "$BUILD_TMP" && pyvenv/bin/meson --internal regenerate "$QEMU_WORK_SRC" .) \
+      >>"$LOG" 2>&1 || die "meson regenerate failed; see $LOG"
   fi
 
-  log "building static qemu-{linx64,aarch64,riscv64,loongarch64}"
-  if ! ninja -C "$BUILD" -j "$JOBS" qemu-linx64 qemu-aarch64 qemu-riscv64 qemu-loongarch64 >>"$LOG" 2>&1; then
+  log "building $QEMU_BIN_NAME (static, -j$JOBS)"
+  if ! ninja -C "$BUILD_TMP" -j "$JOBS" "$QEMU_BIN_NAME" >>"$LOG" 2>&1; then
     tail -n 60 "$LOG" >&2
-    die "ninja failed; see $LOG"
+    die "ninja ($QEMU_BIN_NAME) failed; see $LOG"
   fi
-  for arch in aarch64 riscv64 loongarch64; do
-    require_exec "$BUILD/qemu-$arch"
-    ln -sfn "qemu-$arch" "$BUILD/qemu-$arch-static"
-  done
-  ln -sfn "qemu-linx64" "$BUILD/qemu-linx64-static"
-  rm -rf "$STATIC_SRC" "$VDSO_UAPI" "$TMP_ROOT/qemu-static-kheaders"
+
+  clean_qemu_temp_vdsos "$QEMU_WORK_SRC"
+  trap - EXIT
+
+  require_exec "$BUILD_TMP/$QEMU_BIN_NAME"
+  cp -f "$BUILD_TMP/$QEMU_BIN_NAME" "$BUILD/$QEMU_BIN_NAME"
+  strip --strip-debug "$BUILD/$QEMU_BIN_NAME" 2>/dev/null || true
+  rm -rf "$BUILD_TMP"
 fi
 
-require_exec "$BUILD/qemu-linx64"
-file_out="$(file "$BUILD/qemu-linx64")"
+require_exec "$BUILD/$QEMU_BIN_NAME"
+file_out="$(file "$BUILD/$QEMU_BIN_NAME")"
 printf '%s\n' "$file_out"
 if [[ "$file_out" != *"statically linked"* && "$file_out" != *"static-pie linked"* ]]; then
-  warn "qemu-linx64 does not look static; binfmt 'F' registration may fail"
+  warn "$QEMU_BIN_NAME does not look static; binfmt 'F' registration may fail"
 fi
 
-# 构建产物：host/qemu-static/qemu-linx64（不创建额外链接；如需路径使用该文件本身）。
-
-HELLO="$BASELINE/hello/hello-linx64.elf"
-if [[ -f "$HELLO" ]]; then
-  out="$("$BUILD/qemu-linx64" "$HELLO" 2>&1)" || {
-    printf '%s\n' "$out" >&2
-    die "static qemu failed to run $HELLO"
-  }
-  printf '%s\n' "$out"
-  [[ "$out" == *"Hello, Linx!"* ]] || die "unexpected hello output"
-  log "static qemu-linx64 OK: $BUILD/qemu-linx64"
+if [[ "$TARGET_NAME" == linx64 ]]; then
+  HELLO="$BASELINE/hello/hello-linx64.elf"
+  if [[ -f "$HELLO" ]]; then
+    out="$("$BUILD/$QEMU_BIN_NAME" "$HELLO" 2>&1)" || {
+      printf '%s\n' "$out" >&2
+      die "static qemu failed to run $HELLO"
+    }
+    printf '%s\n' "$out"
+    [[ "$out" == *"Hello, Linx!"* ]] || die "unexpected hello output"
+    log "static $QEMU_BIN_NAME OK: $BUILD/$QEMU_BIN_NAME"
+  else
+    warn "hello ELF missing; skipped runtime check: $HELLO"
+  fi
 else
-  warn "hello ELF missing; skipped runtime check: $HELLO"
+  log "static $QEMU_BIN_NAME OK: $BUILD/$QEMU_BIN_NAME"
 fi

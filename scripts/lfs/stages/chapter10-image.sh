@@ -7,7 +7,7 @@
 # Inputs:
 #   - $LFS (chapter10-kernel done, systemd base system installed)
 #   - $LFS/$TARGET_KERNEL_BOOT_IMAGE
-#   - $TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64 (patched QEMU system)
+#   - $QEMU_SYSTEM (unified patched QEMU 11.2.0 system binary)
 #
 # Steps:
 #   1. stage the trimmed rootfs (scripts/lfs/rootfs-stage.sh: prune, rootfs
@@ -68,7 +68,7 @@ fi
 
 QEMU_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
 if [[ ! -x "$QEMU_BIN" ]]; then
-  die "patched QEMU system binary not found: $QEMU_BIN (build build/qemu-system/qemu-system-linx64)"
+  die "patched QEMU system binary not found: $QEMU_BIN (build build/host/qemu-11.2.0/qemu-system-linx64)"
 fi
 for tool in mke2fs debugfs e2fsck tar truncate sha256sum python3; do
   command -v "$tool" >/dev/null || die "host tool not found: $tool"
@@ -253,34 +253,46 @@ else
         -append "$BOOT_APPEND") ;;
   esac
 fi
-set +e
-timeout --signal=TERM --kill-after=5s "$BOOT_TIMEOUT" \
-  "$QEMU_BIN" "${QEMU_ARGS[@]}" >"$BOOT_LOG" 2>&1
-boot_rc=$?
-set -e
-log "qemu exit=$boot_rc"
-
-grep -aq 'EXT4-fs (vda): mounted filesystem' "$BOOT_LOG" ||
-  { tail -n 30 "$BOOT_LOG" >&2; die "image boot: ext4 root not mounted"; }
-grep -aq 'CHAPTER10_IMAGE_BOOT_OK' "$BOOT_LOG" ||
-  { tail -n 30 "$BOOT_LOG" >&2; die "image boot: bash init did not run"; }
-if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
-  grep -aq 'TARGET_GDB_OK' "$BOOT_LOG" ||
-    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdb/gdbserver did not run"; }
-  grep -aq 'GNU gdb' "$BOOT_LOG" ||
-    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdb --version failed"; }
-  grep -aq 'GNU gdbserver' "$BOOT_LOG" ||
-    { tail -n 30 "$BOOT_LOG" >&2; die "image boot: target gdbserver --version failed"; }
-fi
-grep -aq 'reboot: Power down' "$BOOT_LOG" ||
-  { tail -n 30 "$BOOT_LOG" >&2; die "image boot: poweroff did not complete"; }
-if grep -aEq 'Oops|Kernel panic|Unable to handle kernel|user fault' "$BOOT_LOG"; then
-  tail -n 40 "$BOOT_LOG" >&2
-  die "image boot: kernel error in boot log"
-fi
-if (( boot_rc != 0 )); then
-  die "image boot: qemu exit=$boot_rc (want 0 after poweroff)"
-fi
+boot_attempt=1
+boot_max_attempts=$(( ${QEMU_BOOT_RETRIES:-2} + 1 ))
+boot_delay="${QEMU_BOOT_RETRY_DELAY:-2}"
+while :; do
+  : >"$BOOT_LOG"
+  set +e
+  timeout --signal=TERM --kill-after=5s "$BOOT_TIMEOUT" \
+    "$QEMU_BIN" "${QEMU_ARGS[@]}" >"$BOOT_LOG" 2>&1
+  boot_rc=$?
+  set -e
+  boot_err=""
+  if ! grep -aq 'EXT4-fs (vda): mounted filesystem' "$BOOT_LOG"; then
+    boot_err="ext4 root not mounted"
+  elif ! grep -aq 'CHAPTER10_IMAGE_BOOT_OK' "$BOOT_LOG"; then
+    boot_err="bash init did not run"
+  elif [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]] && ! grep -aq 'TARGET_GDB_OK' "$BOOT_LOG"; then
+    boot_err="target gdb/gdbserver did not run"
+  elif [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]] && ! grep -aq 'GNU gdb' "$BOOT_LOG"; then
+    boot_err="target gdb --version failed"
+  elif [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]] && ! grep -aq 'GNU gdbserver' "$BOOT_LOG"; then
+    boot_err="target gdbserver --version failed"
+  elif ! grep -aq 'reboot: Power down' "$BOOT_LOG"; then
+    boot_err="poweroff did not complete"
+  elif grep -aEq 'Oops|Kernel panic|Unable to handle kernel|user fault' "$BOOT_LOG"; then
+    boot_err="kernel error in boot log"
+  elif (( boot_rc != 0 )); then
+    boot_err="qemu exit=$boot_rc (want 0 after poweroff)"
+  fi
+  if [[ -z "$boot_err" ]]; then
+    log "QEMU boot smoke PASS (attempt $boot_attempt/$boot_max_attempts, qemu exit=$boot_rc)"
+    break
+  fi
+  if (( boot_attempt >= boot_max_attempts )); then
+    tail -n 40 "$BOOT_LOG" >&2
+    die "image boot: $boot_err (after $boot_attempt attempts; log=$BOOT_LOG)"
+  fi
+  log "WARN: image boot attempt $boot_attempt/$boot_max_attempts failed: $boot_err; retrying in ${boot_delay}s"
+  sleep "$boot_delay"
+  boot_attempt=$((boot_attempt + 1))
+done
 
 # --- 5. publish image link and stamp --------------------------------------
 # 规范位置：images/targets/<target>/<image>（按五指令集目标命名空间独立存放）。

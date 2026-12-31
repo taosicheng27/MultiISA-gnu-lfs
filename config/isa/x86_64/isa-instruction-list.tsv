@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	group	extension	examples	probe	required	notes
+X86-BASE	x86-64 base	x86-64	mov/lea/add/sub/cmp/test/jcc/call/ret	gcc -march=x86-64 + binutils + qemu	yes	core integer/control-flow baseline
+X86-SSE2	x86-64 SIMD baseline	x86-64	movsd/addsd/mulsd/ucomisd/pxor	binutils+gcc+qemu	yes	x86-64 baseline requires SSE2
+X86-SYSTEM	system/privileged	x86-64	syscall/sysret/cpuid/rdtsc/lgdt/lidt	binutils+gcc+kernel	yes	user/kernel system instructions
+X86-ATOMIC	atomic/memory ordering	x86-64	lock cmpxchg/xadd/xchg/mfence	binutils+gcc+gdb	yes	atomic and barrier instructions
+X86-V2	optional ISA level	x86-64-v2(optional)	popcnt/crc32/sse4.2	binutils+gcc -march=x86-64-v2	no	optional x86-64-v2 profile
+X86-V3	optional ISA level	x86-64-v3(optional)	avx2/bmi1/bmi2/fma	binutils+gcc -march=x86-64-v3	no	optional x86-64-v3 profile
+X86-V4	optional ISA level	x86-64-v4(optional)	avx512f/avx512dq/avx512bw	binutils+gcc -march=x86-64-v4	no	optional x86-64-v4 profile

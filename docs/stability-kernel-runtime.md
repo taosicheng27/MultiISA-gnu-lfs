@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 内核与系统运行时稳定性加固报告（V1.1.0）
+# 内核与系统运行时稳定性加固报告（V1.2.0）
 
-> - **适用版本**：[`V1.1.0`](../VERSION)
-> - **主题范围**：记录 `linx64` 块设备层 `attempt_merge` 写回内核 Oops 复现与根因修复、QEMU 系统测试 `flock` 串行隔离与重试机制、`linx64` SMP/IPI/KGDB/EFI 能力探针评估，以及主流四架构 UEFI 与 `riscv64` 引导固件路线评估。
+> - **适用版本**：[`V1.2.0`](../VERSION)
+> - **主题范围**：记录 `linx64` 块设备层 `attempt_merge` 写回内核 Oops 复现与根因修复、统一 QEMU 11.2.0 路径规范与 `0008` 原子中断加固、有界冷启动重试与 `flock` 串行隔离机制、`linx64` SMP/IPI/KGDB/EFI 能力探针评估，以及主流四架构 UEFI 与 `riscv64` OpenSBI `v1.8.1` 引导固件路线评估。
 > 相关入口：[`scripts/qemu-test-lock.sh`](../scripts/qemu-test-lock.sh)、
+> [`scripts/qemu-boot-retry.sh`](../scripts/qemu-boot-retry.sh)、
+> [`scripts/check-qemu-paths.sh`](../scripts/check-qemu-paths.sh)、
 > [`scripts/run-test-logged.sh`](../scripts/run-test-logged.sh)、
 > [`scripts/diagnose-attempt-merge.sh`](../scripts/diagnose-attempt-merge.sh)、
 > [`scripts/kernel-capability-probe.sh`](../scripts/kernel-capability-probe.sh)。
@@ -145,8 +147,7 @@ make attempt-merge-test      # guest 400x4KiB 写回 + sync 回归
   `tests/test-qemu-gdbstub.sh`、`tests/test-attempt-merge.sh`；
 - `scripts/lfs/stages/chapter10-kernel.sh`、`chapter10-image.sh`、
   `chapter11-diskboot.sh`、`chapter11-diskboot-uefi.sh` 的 QEMU 启动/冒烟路径；
-- `scripts/lfs/target-riscv64-opensbi-probe.sh`、`target-loongarch64-firmware-probe.sh`、
-  `scripts/kernel-intc-off.sh` 的 QEMU 探针/实验路径。
+- `scripts/lfs/target-riscv64-opensbi-probe.sh`、`target-loongarch64-firmware-probe.sh` 的 QEMU 固件探针路径。
 
 ### 2.2 测试重试
 
@@ -212,7 +213,7 @@ GRUB/loader 移植（或板卡 BSP），当前平台不具备。
 ### 4.1 当前 L4 已验证范围
 
 x86_64 / aarch64 / loongarch64：EDK2 UEFI pflash + GRUB standalone EFI + GPT（p1 FAT32 ESP +
-p2 ext4 root）；riscv64：OpenSBI v1.6 + RISC-V EDK2 UEFI pflash + GRUB standalone；
+p2 ext4 root）；riscv64：OpenSBI v1.8.1 + RISC-V EDK2 UEFI pflash + GRUB standalone；
 `chapter11-diskboot-uefi.sh` 校验 GPT/FAT32/ext4、固件/GRUB 标记、guest `root=/dev/vda2`、
 `systemd is-system-running=running`、无 Oops、QEMU exit 0。
 
@@ -227,7 +228,7 @@ p2 ext4 root）；riscv64：OpenSBI v1.6 + RISC-V EDK2 UEFI pflash + GRUB standa
 
 ### 4.2 riscv64 U-Boot 选项
 
-当前 riscv64 L4 已采用“OpenSBI v1.6 + RISC-V EDK2 UEFI + GRUB standalone”，满足
+当前 riscv64 L4 已采用“OpenSBI v1.8.1 + RISC-V EDK2 UEFI + GRUB standalone”，满足
 “U-Boot/OpenSBI+GRUB”路线中的 OpenSBI+GRUB 分支，且与其它主流架构共享同一 GPT/ESP/
 GRUB 盘布局与验证脚本。
 
@@ -247,13 +248,34 @@ U-Boot 替代方案评估：
 make attempt-merge-probe
 make attempt-merge-test
 make kernel-capability-probe
+make qemu-paths-test
 make stability-test
 make verify-evidence
 ```
 
 后续优先级建议：
 
-1. 将 `attempt_merge` 回归纳入 nightly/完整 CI，并推动 Linx LLVM 后端修复该代码生成缺陷；
-2. 继续扩充冷启动/写回/IO 压力测试与日志诊断，保持 QEMU 测试串行锁与重试策略；
+1. 将 `attempt_merge` 与 `qemu-paths-test` 回归纳入完整 CI，并推动 Linx LLVM 后端修复寄存器分配代码生成缺陷；
+2. 继续扩充冷启动/写回/IO 压力测试与日志诊断，保持 QEMU 测试串行锁与有界启动重试策略；
 3. SMP/IPI 先做 QEMU 多 CPU FDT/IPI 最小探针，再评估内核 `CONFIG_SMP` 工作量；
 4. 真实硬件可用时补主流架构真实 UEFI/硬件验证；riscv64 视板卡需求评估 U-Boot 分支。
+
+## 6. 统一 QEMU 11.2.0 路径规范与启动稳定性治理（V1.2.0）
+
+### 6.1 规范路径布局
+
+由 `make qemu-paths-check`（[`scripts/check-qemu-paths.sh`](../scripts/check-qemu-paths.sh)，集成于 `make env-check`）自动校验：
+
+| 用途 | 规范路径 | 构建入口 |
+|---|---|---|
+| 动态 `system` / `user`（五目标） | `build/host/qemu-11.2.0/qemu-system-<arch>`、`qemu-<arch>`（同步至 `vendor/qemu/bin/`） | `make qemu-unified`（[`scripts/build-qemu-unified.sh`](../scripts/build-qemu-unified.sh)） |
+| 静态 `user`（`chroot` / `binfmt_misc`，五目标对称） | `build/targets/<t>/host/qemu-static/qemu-<arch>` | `make qemu-static`（[`scripts/build-qemu-static.sh`](../scripts/build-qemu-static.sh)） |
+| 旧版兼容软链 | `build/targets/linx64/host/qemu-system-gtk/qemu-system-*` → 统一构建二进制 | `scripts/build-qemu-system-gtk.sh`（兼容包装器） |
+
+- `scripts/00-env.sh` 与 `scripts/lfs/00-env.sh` 统一导出 `QEMU_BIN_DIR`、`QEMU_USER`、`QEMU_SYSTEM` 与 `QEMU_USER_STATIC`，五目标（含 `x86_64`）均具备完全对称的静态用户态模拟器路径；
+- `build/host/qemu-11.2.0/qemu-bundle/usr/local/share/{qemu,qemu-firmware}` 软链至纯源码固件目录 `vendor/qemu/share/qemu`，保障 `-bios default`（如 `riscv64` 纯源码 OpenSBI `v1.8.1`）在无任何预编译二进制 blob 的前提下开箱可用。
+
+### 6.2 `LINX_SSR_IPENDING` 原子中断加固与有界冷启动重试
+
+- **QEMU 原子中断补丁（[`patches/bootstrap/qemu-11.2.0/0008-linx-irq-ipending-atomic.patch`](../patches/bootstrap/qemu-11.2.0/0008-linx-irq-ipending-atomic.patch)）**：将 timer、virtio 与 `EOIEI` 对 `LINX_SSR_IPENDING` 及 `irq_level_acr` 的读写升级为 `qatomic_*` 原子读改写，并在 `TIMECMP <= now` 立即置位分支补充 `timer_del()`，消除无 BQL timer 回调线程与 vCPU 线程并发更新导致的中断位丢失竞态；
+- **有界冷启动重试包装器（[`scripts/qemu-boot-retry.sh`](../scripts/qemu-boot-retry.sh)）**：提供 `qemu_boot_retry <log> <timeout> <marker> -- <cmd...>`（默认最多 3 次尝试），每次冷启动保存独立尝试日志并严格拦截 `Oops`/`LINX_DIE`/`Unable to handle kernel`/`Kernel panic`，已接入 `chapter10-kernel.sh`、`chapter10-image.sh` 与 `tests/test-reboot-loop.sh`（由 `make qemu-paths-test` **4/4** 单测覆盖）。

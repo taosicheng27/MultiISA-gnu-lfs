@@ -2,10 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-loongarch64) + EDK2 LoongArch64 UEFI + GRUB + vmlinux.efi EFI stub 源码分析与启动全流程
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 目标：loongarch64（LFS 13.1-systemd，Linux 7.1.8，LoongArch 64 位 / lp64d）
 > 相关脚本：`scripts/lfs/stages/chapter10-kernel.sh`、`chapter10-image.sh`、`chapter11-diskboot.sh`、`chapter11-diskboot-uefi.sh`
-> 相关源码：`src/targets/loongarch64/linux-7.1.8/`、`drivers/firmware/efi/libstub/`、`src/targets/linx64/qemu-linx/hw/loongarch/`、`src/targets/linx64/qemu-linx/target/loongarch/`、`scripts/lfs/rootfs-fix.sh`
+> 相关源码：`src/targets/loongarch64/linux-7.1.8/`、`drivers/firmware/efi/libstub/`、`src/qemu-11.2.0/hw/loongarch/`、`src/qemu-11.2.0/target/loongarch/`、`scripts/lfs/rootfs-fix.sh`
 
 本文从 **loongarch64 配置、LoongArch Linux 内核（vmlinux.elf / vmlinux.efi）构建、ext4 根镜像、EDK2 LoongArch64 UEFI pflash + GRUB standalone + PE/EFI stub、GPT 磁盘、QEMU virt 启动、内核重定位到 systemd 登录** 等层面，用文本树说明 `QEMU (LFS-loongarch64)` 通过 `EDK2 LoongArch64 + GRUB + EFI stub + ext4 根盘` 启动 LFS-loongarch64 的全流程。
 
@@ -35,12 +35,12 @@ $WORKSPACE/
 ├── vendor/firmware/
 │   ├── edk2-loongarch64-code.fd          # EDK2 LoongArch64 UEFI code（pflash0，16 MiB）
 │   └── edk2-loongarch64-vars.fd          # EDK2 LoongArch64 vars 模板（pflash1，16 MiB，清零）
-├── src/targets/linx64/qemu-linx/hw/loongarch/   # patched QEMU loongarch virt 源码
+├── src/qemu-11.2.0/hw/loongarch/   # patched QEMU loongarch virt 源码
 │   ├── virt.c                            # virt_firmware_init / pflash 映射 / fw_cfg / 内存
 │   ├── boot.c                            # loongarch_direct_kernel_boot / firmware boot / fw_cfg
 │   ├── virt-fdt-build.c                  # QEMU 构建 FDT（FDT_BASE）
 │   └── virt-acpi-build.c                 # QEMU 构建 ACPI 表
-├── src/targets/linx64/qemu-linx/target/loongarch/
+├── src/qemu-11.2.0/target/loongarch/
 │   └── cpu.c                             # CPU reset PC = 0x1c000000（pflash0）
 ├── src/targets/loongarch64/
 │   ├── linux-7.1.8/                      # Linux 7.1.8 loongarch 内核源码树
@@ -123,7 +123,7 @@ config/targets/loongarch64/target.env
 ├── TARGET_ROOT=build/targets/loongarch64
 └── TARGET_IMAGES_ROOT=images/targets/loongarch64
 
-target.env 启动链注释（Phase 2 探针结论）：
+target.env 启动链注释（固件引导探针结论）：
 ├── QEMU loongarch virt 没有内置默认固件（-bios default 失败）
 ├── 无 -bios 时 -kernel 直接按 Linux LoongArch Image（MZ/PE 头 + linux_pe_magic）或 ELF 装载
 └── 或通过外部 EDK2 UEFI 固件（/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd）经 fw_cfg 传 kernel/cmdline/initrd
@@ -876,16 +876,16 @@ scripts/lfs/stages/chapter10-image.sh
   └── rootfs-stage.sh + mke2fs ext4 + QEMU -kernel vmlinux-7.1.8.elf 冒烟
 scripts/lfs/rootfs-fix.sh
   └── serial-getty@ttyS0/ttyAMA0 drop-in、securetty、networkd/resolved、root/linx
-src/targets/linx64/qemu-linx/hw/loongarch/virt.c
+src/qemu-11.2.0/hw/loongarch/virt.c
   ├── virt_flash_create()/virt_flash_map()：pflash0@0x1c000000 + pflash1@0x1d000000（各 16 MiB）
   ├── virt_firmware_init()：pflash0 存在 -> bios_loaded=true；无内置默认固件
   ├── virt_machine_done()/virt_done：virt_firmware_init + fw_cfg + loongarch_load_kernel
   └── virt-acpi-build.c / virt-fdt-build.c：FDT_BASE=0x100000、fw_cfg memmap
-src/targets/linx64/qemu-linx/hw/loongarch/boot.c
+src/qemu-11.2.0/hw/loongarch/boot.c
   ├── loongarch_direct_kernel_boot()：aux_boot_code + boot_info [0,1MiB)（仅 -kernel 直启）
   ├── loongarch_firmware_boot()：把 kernel/cmdline/initrd 加入 fw_cfg（仅 -kernel + 固件时）
   └── loongarch_load_kernel()：bios_loaded ? firmware_boot : direct_kernel_boot
-src/targets/linx64/qemu-linx/target/loongarch/cpu.c:494
+src/qemu-11.2.0/target/loongarch/cpu.c:494
   └── env->pc = 0x1c000000   # 复位入口 = pflash0 = EDK2 SEC
 src/targets/loongarch64/linux-7.1.8/
   ├── arch/loongarch/kernel/head.S               # _head Image 头 + kernel_entry + smpboot_entry

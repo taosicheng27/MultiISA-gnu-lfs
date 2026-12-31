@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-conformance/v1"
+isa = "loongarch64"
+target = "loongarch64"
+level = "L4"
+probes = ["elf-machine", "dynamic-loader", "isa-baseline", "uefi-vmlinux-efi", "qemu-system-smoke", "qemu-user-smoke"]
+evidence = "logs/evidence-verify.tsv"
+notes = "L4: EDK2 LoongArch64 + GRUB standalone loongarch64-efi + vmlinux.efi，root=/dev/vda2。"

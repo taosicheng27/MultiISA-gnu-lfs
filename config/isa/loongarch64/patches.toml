@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-patches/v1"
+isa = "loongarch64"
+target_patch_dir = "patches/targets/loongarch64"
+common_patch_dirs = ["patches/common"]
+layers = ["common", "isa", "target"]
+
+[components]
+binutils = []
+gcc = []
+gdb = []
+glibc = []
+kernel = []
+qemu = []
+
+[notes]
+notes = "loongarch64 使用官方 GNU/Linux 上游架构支持；目标目录为后续目标特有补丁入口。"

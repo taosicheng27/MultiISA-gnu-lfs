@@ -14,7 +14,7 @@ source "$ROOT/scripts/00-env.sh"
   { echo "SKIP: linx64-specific capability probe (target=$TARGET_NAME)"; exit 0; }
 
 KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
-QEMU_BIN="${QEMU_SYSTEM_BIN:-$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64}"
+QEMU_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
 [[ -x "$QEMU_BIN" ]] || QEMU_BIN="$QEMU_SYSTEM"
 CFG="$LFS/boot/config-$TARGET_KERNEL_VERSION"
 [[ -f "$CFG" ]] || CFG="$TARGET_KERNEL_ROOT/arch/linx/configs/$TARGET_KERNEL_CONFIG"

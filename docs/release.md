@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 发布归档架构、路径中性审计与校验还原说明（V1.1.0）
+# 发布归档架构、路径中性审计与校验还原说明（V1.2.0）
 
-- **适用版本**：[`V1.1.0`](../VERSION)
+- **适用版本**：[`V1.2.0`](../VERSION)
 - **核心脚本**：[`scripts/make-release.sh`](../scripts/make-release.sh)、[`bootstrap.sh`](../bootstrap.sh)
 - **相关文档**：[双模式基础依赖引导](bootstrap-dependencies.md)、[重新编译与全量测试调用树](rebuild-test-process.md)
 
@@ -27,14 +27,14 @@ make release-verify
 
 | 归档文件名 | 解压目标（相对 `$WORKSPACE`） | 包含内容 |
 |---|---|---|
-| `multiisa-gnu-lfs-V1.1.0-deps-host-tools.tar.zst` | `vendor/{llvm,qemu,LICENSES}/` | 5 后端（`X86;AArch64;RISCV;LoongArch` + `LinxISA`，含原生 DWARF4 支持）Clang / LLD / LLVM 工具集 + 10 个纯源码构建的 QEMU 模拟器（含纯源码编译的 `vdso.so` 与 optionrom） |
-| `multiisa-gnu-lfs-V1.1.0-deps-sys-firmware.tar.zst` | `vendor/{kernel,musl,isa,hello,firmware}/`、`src/targets/linx64/` | 纯源码构建的 SeaBIOS、OpenSBI `v1.6` 与四架构 TianoCore EDK2 UEFI pflash 固件；LinxISA `v0.58.6` JSON 规范、7.1.8-linx UAPI 头文件与基线/LFS 内核、`musl` sysroot、`initramfs` 探针，以及已打补丁的 `qemu-linx` 与 `linux-7.1.8-linx` 可写源码树 |
-| `multiisa-gnu-lfs-V1.1.0-deps-lfs-toolchain.tar.zst` | `vendor/lfs13.1sd/` | 核心 GNU 工具链与调试器官方纯源码包（`binutils-2.47`、`gcc-16.2.0`、`glibc-2.44`、`gdb-18.1`、`gmp-6.3.0`、`mpfr-4.2.2`、`mpc-1.4.1`） |
-| `multiisa-gnu-lfs-V1.1.0-deps-lfs-kernel-boot.tar.zst` | `vendor/lfs13.1sd/` | 五架构统一内核与引导器官方纯源码包（`linux-7.1.8.tar.xz`、`grub-2.14.tar.xz`） |
-| `multiisa-gnu-lfs-V1.1.0-deps-lfs-system.tar.zst` | `vendor/lfs13.1sd/` | 其余 52 个 LFS 13.1-systemd 系统与生态官方纯源码包及 `md5sums`、`wget-list`、`check.sh` |
-| `multiisa-gnu-lfs-V1.1.0-deps.SHA256SUMS` | `release/` | 上述 5 个模块化依赖归档包的 SHA-256 校验清单 |
+| `multiisa-gnu-lfs-V1.2.0-deps-host-tools.tar.zst` | `vendor/{llvm,qemu,LICENSES}/` | 5 后端（`X86;AArch64;RISCV;LoongArch` + `LinxISA`，含原生 DWARF4 支持）Clang / LLD / LLVM 工具集 + 10 个纯源码构建的统一 QEMU 11.2.0 模拟器（含纯源码编译的 optionrom 与固件软链） |
+| `multiisa-gnu-lfs-V1.2.0-deps-sys-firmware.tar.zst` | `vendor/{kernel,musl,isa,hello,firmware}/`、`src/{qemu-11.2.0,targets/linx64}/` | 纯源码构建的 SeaBIOS、OpenSBI `v1.8.1` 与四架构 TianoCore EDK2 UEFI pflash 固件；LinxISA `v0.58.6` JSON 规范、7.1.8-linx UAPI 头文件与基线/LFS 内核、`musl` sysroot、`initramfs` 探针，以及已打补丁的零二进制 blob `src/qemu-11.2.0` 与 `linux-7.1.8-linx` 可写源码树 |
+| `multiisa-gnu-lfs-V1.2.0-deps-lfs-toolchain.tar.zst` | `vendor/lfs13.1sd/` | 核心 GNU 工具链与调试器官方纯源码包（`binutils-2.47`、`gcc-16.2.0`、`glibc-2.44`、`gdb-18.1`、`gmp-6.3.0`、`mpfr-4.2.2`、`mpc-1.4.1`） |
+| `multiisa-gnu-lfs-V1.2.0-deps-lfs-kernel-boot.tar.zst` | `vendor/lfs13.1sd/` | 五架构统一内核、模拟器与引导器官方纯源码包（`linux-7.1.8.tar.xz`、`qemu-11.2.0.tar.xz`、`grub-2.14.tar.xz`） |
+| `multiisa-gnu-lfs-V1.2.0-deps-lfs-system.tar.zst` | `vendor/lfs13.1sd/` | 其余 66 个 LFS 13.1-systemd 系统与全生态官方纯源码包及 `md5sums`、`wget-list`、`check.sh` |
+| `multiisa-gnu-lfs-V1.2.0-deps.SHA256SUMS` | `release/` | 上述 5 个模块化依赖归档包的 SHA-256 校验清单 |
 
-> **GitHub Release 发布约定**：GitHub Release `V1.1.0` 仅上传上述 5 个 `*-deps-*.tar.zst` 模块化依赖包与 `multiisa-gnu-lfs-V1.1.0-deps.SHA256SUMS`（共 6 个文件）。上传后将 `multiisa-gnu-lfs-V1.1.0-deps.SHA256SUMS` 文件自身的 64 位 SHA-256 填入 [`config/versions.env`](../config/versions.env) 的 `RELEASE_DEPS_SUMS_SHA256`，即可闭环 `--from-release` 的双重密码学校验。
+> **GitHub Release 发布约定**：GitHub Release `V1.2.0` 仅上传上述 5 个 `*-deps-*.tar.zst` 模块化依赖包与 `multiisa-gnu-lfs-V1.2.0-deps.SHA256SUMS`（共 6 个文件）。上传后将 `multiisa-gnu-lfs-V1.2.0-deps.SHA256SUMS` 文件自身的 64 位 SHA-256 填入 [`config/versions.env`](../config/versions.env) 的 `RELEASE_DEPS_SUMS_SHA256`，即可闭环 `--from-release` 的双重密码学校验。
 
 ---
 
@@ -54,9 +54,9 @@ make release-verify
 
 | 分卷 / 清单模式 | 内容范围 |
 |---|---|
-| `multiisa-gnu-lfs-V1.1.0-repro.tar.zst.part-*` | `git ls-files` 纯文本工程文件 + `vendor/` 引导依赖与官方源码池（自动剔除任何宿主机绝对路径与临时缓存） |
-| `multiisa-gnu-lfs-V1.1.0-target-<arch>.tar.zst.part-*` | 指定架构 `<arch>` 的 L4 独立启动磁盘镜像 `lfs-*-disk.img`、内核镜像、`L4.done` 证据文件、31 个阶段印章与关键验证日志 |
-| `multiisa-gnu-lfs-V1.1.0-SHA256SUMS` | 全部分卷与整包的 `sha256sum -c` 兼容校验文件 |
+| `multiisa-gnu-lfs-V1.2.0-repro.tar.zst.part-*` | `git ls-files` 纯文本工程文件 + `vendor/` 引导依赖与官方源码池（自动剔除任何宿主机绝对路径与临时缓存） |
+| `multiisa-gnu-lfs-V1.2.0-target-<arch>.tar.zst.part-*` | 指定架构 `<arch>` 的 L4 独立启动磁盘镜像 `lfs-*-disk.img`、内核镜像、`L4.done` 证据文件、31 个阶段印章与关键验证日志 |
+| `multiisa-gnu-lfs-V1.2.0-SHA256SUMS` | 全部分卷与整包的 `sha256sum -c` 兼容校验文件 |
 
 ---
 
@@ -70,14 +70,14 @@ make release-verify
 ```bash
 # 1. 在存放本地离线分卷包的 release/ 目录内校验全部分卷完整性
 cd "$WORKSPACE/release"
-sha256sum -c multiisa-gnu-lfs-V1.1.0-SHA256SUMS
+sha256sum -c multiisa-gnu-lfs-V1.2.0-SHA256SUMS
 
 # 2. 合并所需分卷并解压至全新工作区目录
 mkdir -p /path/to/new-workspace
-cat multiisa-gnu-lfs-V1.1.0-repro.tar.zst.part-* | tar --zstd -xf - -C /path/to/new-workspace
+cat multiisa-gnu-lfs-V1.2.0-repro.tar.zst.part-* | tar --zstd -xf - -C /path/to/new-workspace
 
 # （可选）叠加解压某一目标架构的预构建 L4 独立启动盘与证据
-cat multiisa-gnu-lfs-V1.1.0-target-linx64.tar.zst.part-* | tar --zstd -xf - -C /path/to/new-workspace
+cat multiisa-gnu-lfs-V1.2.0-target-linx64.tar.zst.part-* | tar --zstd -xf - -C /path/to/new-workspace
 
 # 3. 进入新工作区完成路径重定位并运行静态/环境校验
 cd /path/to/new-workspace

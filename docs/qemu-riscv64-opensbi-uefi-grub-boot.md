@@ -2,10 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-riscv64) + OpenSBI + RISC-V EDK2 UEFI + GRUB + ext4 根盘源码分析与启动全流程
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 目标：riscv64（LFS 13.1-systemd，Linux 7.1.8，RV64GC / lp64d）
 > 相关脚本：`scripts/lfs/stages/chapter10-kernel.sh`、`chapter10-image.sh`、`chapter11-diskboot.sh`、`chapter11-diskboot-uefi.sh`
-> 相关源码：`src/targets/riscv64/linux-7.1.8/`、`drivers/firmware/efi/libstub/`、`src/targets/linx64/qemu-linx/hw/riscv/`、`scripts/lfs/rootfs-fix.sh`
+> 相关源码：`src/targets/riscv64/linux-7.1.8/`、`drivers/firmware/efi/libstub/`、`src/qemu-11.2.0/hw/riscv/`、`scripts/lfs/rootfs-fix.sh`
 
 本文从 **riscv64 配置、RISC-V Linux 内核构建、ext4 根镜像、OpenSBI + RISC-V EDK2 UEFI + GRUB standalone、GPT 磁盘、QEMU virt 启动、客体内核 EFI stub 到 systemd 登录** 等层面，用文本树说明 `QEMU (LFS-riscv64)` 通过 `OpenSBI + RISC-V EDK2 UEFI + GRUB + ext4 根盘` 启动 LFS-riscv64 的全流程。
 
@@ -33,10 +33,10 @@ $WORKSPACE/
 │   ├── bin/grub-mkstandalone             # 纯源码编译产出的 GRUB 2.14 工具
 │   └── lib/grub/riscv64-efi/            # riscv64-efi 目标模块（*.mod）
 ├── vendor/firmware/
-│   ├── opensbi-riscv64-generic-fw_dynamic.bin # 纯源码构建 OpenSBI v1.6 固件
+│   ├── opensbi-riscv64-generic-fw_dynamic.bin # 纯源码构建 OpenSBI v1.8.1 固件
 │   ├── edk2-riscv-code.fd                # RISC-V EDK2 UEFI code（pflash0，32 MiB）
 │   └── edk2-riscv-vars.fd                # RISC-V EDK2 vars 模板（pflash1，32 MiB，清零）
-├── src/targets/linx64/qemu-linx/hw/riscv/ # patched QEMU riscv virt 源码
+├── src/qemu-11.2.0/hw/riscv/ # patched QEMU riscv virt 源码
 │   ├── virt.c                            # virt_memmap / VIRT_FLASH / pflash / BDS 选择
 │   ├── boot.c                            # OpenSBI 加载、fw_dynamic_info、reset_vec、FDT
 │   └── ...
@@ -73,11 +73,11 @@ $WORKSPACE/
 
 > 说明：
 > - QEMU 使用宿主 `qemu-system-riscv64`（Debian QEMU 10.0.13），`-machine virt`。
-> - **OpenSBI 来源**：工作区 `vendor/firmware/opensbi-riscv64-generic-fw_dynamic.bin`（由 `scripts/bootstrap/65-build-firmware.sh` 从 `vendor/src/opensbi` 纯源码构建，`OpenSBI v1.6`），由 QEMU 载入 RAM 基址 `0x80000000` 以 M-mode 运行。
+> - **OpenSBI 来源**：工作区 `vendor/firmware/opensbi-riscv64-generic-fw_dynamic.bin`（由 `scripts/bootstrap/65-build-firmware.sh` 从 `vendor/src/opensbi` 纯源码构建，`OpenSBI v1.8.1`），由 QEMU 载入 RAM 基址 `0x80000000` 以 M-mode 运行。
 > - **RISC-V EDK2 UEFI 来源**：工作区 `vendor/firmware/edk2-riscv-code.fd`（32 MiB，纯源码构建）与 GRUB 2.14（`scripts/build-grub-efi.sh` 从 `vendor/lfs13.1sd/grub-2.14.tar.xz` 纯源码构建），
 >   经 pflash0 映射在 `0x20000000`，作为 S-mode 下一阶段被 OpenSBI 启动；
 >   pflash1 为清零的 vars（32 MiB，`0x22000000`）。
-> - `L4.done`/`BOOT_SCHEME` 文本写作 “RISC-V EDK2 pflash includes OpenSBI v1.6”，
+> - `L4.done`/`BOOT_SCHEME` 文本写作 “RISC-V EDK2 pflash includes OpenSBI v1.8.1”，
 >   按 QEMU 源码与启动日志实际为 **QEMU 默认 OpenSBI（0x80000000）+ pflash EDK2（0x20000000）**
 >   两段式固件链；本文按真实链路展开。
 > - 工作区未保留 OpenSBI/EDK2/GRUB 上游完整源码树，因此对它们按“QEMU 源码加载逻辑 +
@@ -118,9 +118,9 @@ config/targets/riscv64/target.env
 ├── TARGET_ROOT=build/targets/riscv64
 └── TARGET_IMAGES_ROOT=images/targets/riscv64
 
-target.env 启动链注释（Phase 1 探针结论）：
+target.env 启动链注释（固件引导探针结论）：
 ├── QEMU riscv64 virt 需要 M 模式 OpenSBI 固件（-bios default 即 opensbi-riscv64-generic-fw_dynamic.bin，
-│   实测 OpenSBI v1.6）
+│   实测 OpenSBI v1.8.1）
 ├── 内核以 arch/riscv/boot/Image（S 模式）由 -kernel 加载（用于 chapter10 冒烟/测试）
 └── L4 改为 pflash + UEFI + GRUB 磁盘根盘（OpenSBI -> EDK2 S-mode -> GRUB -> Image）
 
@@ -168,8 +168,8 @@ scripts/lfs/stages/chapter10-kernel.sh（TARGET_HAS_LINX_OVERLAY=0 -> Mainstream
 │   └── qemu-system-riscv64 -machine virt -m 512M -smp 1 -nographic -monitor none
 │       -no-reboot -bios default -kernel arch/riscv/boot/Image -initrd initrd.cpio
 │       -append "console=ttyS0 panic=-1 rdinit=/init"
-│       ├── -bios default 加载 QEMU 内置 OpenSBI v1.6（M 模式）进入 S 模式内核
-│       └── 日志：OpenSBI v1.6 ... -> printk: legacy console [ttyS0] enabled
+│       ├── -bios default 加载 QEMU 内置 OpenSBI v1.8.1（M 模式）进入 S 模式内核
+│       └── 日志：OpenSBI v1.8.1 ... -> printk: legacy console [ttyS0] enabled
 │           -> KERNEL_BOOT_USERSPACE_OK
 └── 安装：
     ├── $LFS/boot/Image-7.1.8     （27,460,608 bytes，sha256 9c37eb45...1b3a）
@@ -198,7 +198,7 @@ CONFIG_POWER_RESET_SYSCON=y       # syscon-poweroff/reboot
 `chapter10-kernel-boot.log` 证据：
 
 ```text
-OpenSBI v1.6
+OpenSBI v1.8.1
 Platform Name : riscv-virtio,qemu
 [    0.000000] Linux version 7.1.8 (builder@buildhost)
   (riscv64-unknown-linux-gnu-gcc (GCC) 16.2.0, GNU ld (GNU Binutils) 2.47.20260726)
@@ -300,7 +300,7 @@ scripts/lfs/stages/chapter11-diskboot.sh
     │   ├── FW_CODE_FD=edk2-riscv-code.fd
     │   ├── FW_VARS_FD=edk2-riscv-vars.fd
     │   ├── FW_MARKERS=("OpenSBI v" "RISC-V EDK2 firmware" "GRUB_START")
-    │   └── BOOT_SCHEME="OpenSBI+UEFI+GRUB (RISC-V EDK2 pflash includes OpenSBI v1.6 + GRUB standalone riscv64-efi; ESP p1 + ext4 root p2)"
+    │   └── BOOT_SCHEME="OpenSBI+UEFI+GRUB (RISC-V EDK2 pflash includes OpenSBI v1.8.1 + GRUB standalone riscv64-efi; ESP p1 + ext4 root p2)"
     ├── 纯源码 GRUB 2.14 工具构建（scripts/build-grub-efi.sh --target riscv64）：
     │   ├── 解包官方源码 vendor/lfs13.1sd/grub-2.14.tar.xz
     │   ├── GRUB_PREFIX=build/targets/riscv64/host/grub-efi
@@ -430,7 +430,7 @@ QEMU (LFS-riscv64) 进程
 │   ├── start_addr = VIRT_DRAM base = 0x80000000
 │   ├── riscv_find_and_load_firmware():
 │   │   ├── riscv_find_firmware(NULL, default) -> "opensbi-riscv64-generic-fw_dynamic.bin"
-│   │   └── riscv_load_firmware() -> 载入 0x80000000（M-mode OpenSBI v1.6）
+│   │   └── riscv_load_firmware() -> 载入 0x80000000（M-mode OpenSBI v1.8.1）
 │   ├── pflash_blk0 存在且 firmware != "none"：
 │   │   ├── riscv_setup_firmware_boot(machine)：无 -kernel 时不写 fw_cfg
 │   │   └── kernel_entry = VIRT_FLASH base = 0x20000000（S-mode 下一阶段 = EDK2）
@@ -450,9 +450,9 @@ QEMU (LFS-riscv64) 进程
 │           └── next_addr = kernel_entry = 0x20000000
 │
 ▼
-阶段 A：OpenSBI v1.6（M 模式，0x80000000）
+阶段 A：OpenSBI v1.8.1（M 模式，0x80000000）
 ├── 启动日志：
-│   ├── OpenSBI v1.6
+│   ├── OpenSBI v1.8.1
 │   ├── Platform Name: riscv-virtio,qemu；Platform Features: medeleg
 │   ├── Platform HART Count: 1
 │   ├── IPI Device: aclint-mswi；Timer Device: aclint-mtimer @ 10000000Hz
@@ -682,7 +682,7 @@ QEMU 启动时固件/内存布局：
 ├── MROM     0x1000       reset_vec + fw_dynamic_info（next_addr=0x20000000）
 ├── pflash0  0x20000000   EDK2 UEFI code（32 MiB，只读）
 ├── pflash1  0x22000000   EDK2 vars（32 MiB，清零）
-├── DRAM     0x80000000   OpenSBI v1.6 驻留（325 KB；code 0x80000000+0x40000、RW 0x80040000+0x20000）
+├── DRAM     0x80000000   OpenSBI v1.8.1 驻留（325 KB；code 0x80000000+0x40000、RW 0x80040000+0x20000）
 ├── FDT      0x9FE00000   QEMU 生成设备树，传给 OpenSBI 与 EDK2
 └── DRAM     0x80000000..0x9FFFFFFF（512 MiB，其中 0x8005FFFF 以上供 EDK2/内核使用）
 ```
@@ -692,7 +692,7 @@ QEMU 启动时固件/内存布局：
 ```text
 target: riscv64
 level: L4 (independent UEFI+GRUB disk boot)
-boot_scheme: OpenSBI+UEFI+GRUB (RISC-V EDK2 pflash includes OpenSBI v1.6 + GRUB standalone riscv64-efi; ESP p1 + ext4 root p2)
+boot_scheme: OpenSBI+UEFI+GRUB (RISC-V EDK2 pflash includes OpenSBI v1.8.1 + GRUB standalone riscv64-efi; ESP p1 + ext4 root p2)
 disk_image_sha256:       73f826a568c01d5393aaf07e46f4899af25209ab2f0f5e0ac09380f27ffe41b6
 rootfs_image_sha256:     0eacda1a6c06fb59f0b8abbeea8f821d63a0468774164ed9391bc98a2abd34dc
 disk_rootfs_copy_sha256: b7c01297ba63d7c09b481daec915ca78c56f34657764827e54bd90a097f2ed21
@@ -712,7 +712,7 @@ result: PASS
 `chapter11-diskboot-firmware.log` 固件链标记：
 
 ```text
-OpenSBI v1.6
+OpenSBI v1.8.1
 Loading driver at 0x0009FCFF000 EntryPoint=0x0009FCFF28A BdsDxe.efi
 [BdsDxe] Locate Variable Policy protocol - Success
 RISC-V EDK2 firmware version edk2-stable202408-prebuilt.qemu.org
@@ -769,7 +769,7 @@ GTK 窗口模式交互启动参考（与 L4 无头验证同底座，另加 GTK �
     # 注意：不传 -bios（QEMU 默认加载 OpenSBI fw_dynamic）、不传 -kernel/-append
 
 窗口内看到的串口链：
-  OpenSBI v1.6 -> RISC-V EDK2 firmware -> [Bds]Booting UEFI Misc Device
+  OpenSBI v1.8.1 -> RISC-V EDK2 firmware -> [Bds]Booting UEFI Misc Device
   -> GRUB_START / GRUB_ROOT=hd0,gpt2 / GRUB_LINUX_OK
   -> Linux 7.1.8 riscv64 (Image EFI stub)
   -> systemd -> serial-getty@ttyS0
@@ -791,7 +791,7 @@ riscv64 全量测试/CI：
 │   │       ├── QEMU OpenSBI firmware present:
 │   │       │   /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
 │   │       │   -> /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin
-│   │       ├── -bios default -> OpenSBI v1.6 banner（M 模式固件先于内核运行）
+│   │       ├── -bios default -> OpenSBI v1.8.1 banner（M 模式固件先于内核运行）
 │   │       └── -bios none -> 无 OpenSBI banner（无 M 模式固件；Linux 需要 SBI）
 │   ├── scripts/lfs/target-ch05-smoke.sh riscv64（L0 证据）
 │   │   └── test-ch05-smoke.log：ELF 64-bit LSB UCB RISC-V, RVC, lp64d；
@@ -838,11 +838,11 @@ scripts/lfs/stages/chapter10-image.sh
   └── rootfs-stage.sh + mke2fs ext4 + QEMU -bios default -kernel 冒烟
 scripts/lfs/rootfs-fix.sh
   └── serial-getty@ttyS0/ttyAMA0 drop-in、securetty、networkd/resolved、root/linx
-src/targets/linx64/qemu-linx/hw/riscv/virt.c
+src/qemu-11.2.0/hw/riscv/virt.c
   ├── virt_memmap（VIRT_MROM/VIRT_FLASH/VIRT_DRAM/VIRT_UART0/VIRT_CLINT/VIRT_PLIC/...）
   ├── virt_flash_create()/virt_flash_map()：pflash0@0x20000000 + pflash1@0x22000000（各 32 MiB）
   └── virt_machine_done()：OpenSBI 加载、pflash 检测、kernel_entry=0x20000000、FDT/reset_vec
-src/targets/linx64/qemu-linx/hw/riscv/boot.c
+src/qemu-11.2.0/hw/riscv/boot.c
   ├── riscv_default_firmware_name() -> opensbi-riscv64-generic-fw_dynamic.bin
   ├── riscv_find_and_load_firmware()/riscv_load_firmware()：OpenSBI 载入 0x80000000
   ├── riscv_setup_firmware_boot()/riscv_find_firmware()

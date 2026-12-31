@@ -12,7 +12,7 @@
 #   build/targets/<t>/lfs-build/chapter11-diskboot/rootfs-disk.img
 #   build/targets/linx64/lfs-build/chapter11-diskboot/vmlinux-7.1.8-linx（L4 内核副本）
 #   linx64: host/{qemu-static,qemu-system-gtk,host-tools} + host/gcc-linx/gcc/cc1
-#   其它目标: host/host-tools
+#   其它目标: host/{host-tools,qemu-static,grub-efi}
 # 清理：
 #   lfs-build 其余中间树、build/targets/<t>/src 解压缓存、host 其余构建树。
 #
@@ -107,7 +107,7 @@ clean_one() {
       for e in "$host"/*; do
         [[ -e "$e" || -L "$e" ]] || continue
         case "$(basename "$e")" in
-          host-tools|grub-efi) ;;
+          host-tools|qemu-static|grub-efi) ;;
           *) rm -rf "$e" ;;
         esac
       done

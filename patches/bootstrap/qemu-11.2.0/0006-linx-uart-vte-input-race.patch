@@ -1,0 +1,27 @@
+From e9348d78c24644a77b0926eb80ff073be9246d36 Mon Sep 17 00:00:00 2001
+From: MultiISA-gnu-lfs Contributors <noreply@github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH 6/8] hw/linx/virt: fix UART RX FIFO input acceptance race under VTE/serial
+
+Avoid recursive qemu_chr_fe_accept_input calls while reading UART data/status
+registers so interactive and automated serial logins do not drop characters.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+diff --git a/hw/linx/virt.c b/hw/linx/virt.c
+--- a/hw/linx/virt.c
++++ b/hw/linx/virt.c
+@@ -461,12 +461,10 @@
+         trace_linx_virt_uart_read_data((uint32_t)c, s->rx_head, s->rx_tail);
+         qemu_mutex_unlock(&s->lock);
+ 
+-        qemu_chr_fe_accept_input(&s->chr);
+         return c;
+     } else if (addr >= LINX_UART_STATUS_REG && addr < LINX_UART_STATUS_REG + 4) {
+         uint64_t st = LINX_UART_STATUS_TX_READY;
+ 
+-        qemu_chr_fe_accept_input(&s->chr);
+         qemu_mutex_lock(&s->lock);
+         if (s->rx_head != s->rx_tail) {
+             st |= LINX_UART_STATUS_RX_READY;

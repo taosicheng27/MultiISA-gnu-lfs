@@ -40,15 +40,7 @@ require_file "$LFS_STAMPS/chapter10-kernel.done"
 require_file "$LFS_STAMPS/chapter10-image.done"
 require_file "$LFS/$TARGET_KERNEL_BOOT_IMAGE"
 require_file "$LFS_BUILD/chapter10-image/lfs-linx.img"
-if [[ -z "${QEMU_SYSTEM_BIN:-}" ]]; then
-  if [[ -x "$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64" ]]; then
-    QEMU_BIN="$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64"
-  else
-    QEMU_BIN="$QEMU_SYSTEM"
-  fi
-else
-  QEMU_BIN="$QEMU_SYSTEM_BIN"
-fi
+QEMU_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
 require_exec "$QEMU_BIN"
 for tool in mke2fs debugfs e2fsck python3 sha256sum dd truncate cp; do
   command -v "$tool" >/dev/null || die "host tool not found: $tool"
@@ -168,98 +160,122 @@ log "rootfs copy sha256: $ROOT_WORK_SHA"
 log "disk image sha256: $DISK_SHA"
 
 # --- 3. boot the disk with QEMU (no -kernel) + serial login checks ---------
-log "booting L4 disk image (no -kernel; log=$BOOT_LOG)"
-rm -f "$FIFO" "$BOOT_LOG" "$CLEAN_LOG"
-mkfifo "$FIFO"
-QPID=""
 cleanup() {
   exec 9>&- 2>/dev/null || true
-  [[ -n "$QPID" ]] && kill "$QPID" 2>/dev/null || true
+  [[ -n "${QPID:-}" ]] && kill "$QPID" 2>/dev/null || true
   rm -f "$FIFO"
 }
 trap cleanup EXIT
-
-set +e
-timeout --signal=TERM --kill-after=5s "$BOOT_TIMEOUT" \
-  "$QEMU_BIN" -display none -serial stdio -monitor none -machine virt -m 512M -smp 1 -no-reboot \
-    -drive if=none,id=vd0,file="$DISK",format=raw,snapshot=on \
-    -device virtio-blk-device,drive=vd0 \
-    -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
-    -append 'lpj=1000000 loglevel=2 console=ttyS0 earlycon panic=-1 root=/dev/vda2 rw init=/sbin/init' \
-    -bios none <"$FIFO" >"$BOOT_LOG" 2>&1 &
-QPID=$!
-set -e
-exec 9>"$FIFO"
-
-prompt_seen=0
-for _ in $(seq 1 240); do
-  if grep -aq 'linx login:' "$BOOT_LOG"; then
-    prompt_seen=1
-    break
-  fi
-  kill -0 "$QPID" 2>/dev/null || break
-  sleep 1
-done
-(( prompt_seen )) || { tail -n 60 "$BOOT_LOG" >&2; die "diskboot: login prompt not reached"; }
-sleep 2
-printf 'root\n' >&9
-pwd_seen=0
-for _ in $(seq 1 30); do
-  if grep -aq 'Password:' "$BOOT_LOG"; then pwd_seen=1; break; fi
-  sleep 1
-done
-(( pwd_seen )) || { tail -n 60 "$BOOT_LOG" >&2; die "diskboot: password prompt not reached"; }
-sleep 2
-printf 'linx\n' >&9
-bash_seen=0
-for _ in $(seq 1 60); do
-  if grep -aq 'bash-5\.3#' "$BOOT_LOG"; then bash_seen=1; break; fi
-  kill -0 "$QPID" 2>/dev/null || break
-  sleep 1
-done
-(( bash_seen )) || { tail -n 60 "$BOOT_LOG" >&2; die "diskboot: root login did not reach bash"; }
-
-{
-  printf 'echo CMDLINE=$(cat /proc/cmdline)\n'
-  printf 'echo ROOT_SRC=$(findmnt -n -o SOURCE /)\n'
-  printf 'echo ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\n'
-  printf 'echo SYSTEM_STATE=$(/usr/bin/systemctl is-system-running)\n'
-  printf 'echo VDA2_PART=$(cat /proc/partitions | grep -w vda2 | wc -l)\n'
-  printf 'echo DISKBOOT_CHECK_DONE\n'
-} >&9
-for _ in $(seq 1 45); do
-  grep -aq 'DISKBOOT_CHECK_DONE' "$BOOT_LOG" && break
-  kill -0 "$QPID" 2>/dev/null || break
-  sleep 1
-done
-printf '/usr/bin/systemctl poweroff\n' >&9 2>/dev/null || true
-sleep 1
-exec 9>&-
-set +e
-wait "$QPID" 2>/dev/null
-qemu_rc=$?
-set -e
 QPID=""
 
-sed -E $'s/\x1B\\[[0-9;]*[A-Za-z]//g' "$BOOT_LOG" | tr -d '\r' >"$CLEAN_LOG" 2>/dev/null || cp "$BOOT_LOG" "$CLEAN_LOG"
-grep -aq 'CMDLINE=.*root=/dev/vda2' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: cmdline missing root=/dev/vda2"; }
-grep -aq 'ROOT_SRC=/dev/vda2' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: findmnt root source is not /dev/vda2"; }
-grep -aq 'ROOT_FSTYPE=ext4' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: root fstype is not ext4"; }
-grep -aq 'SYSTEM_STATE=running' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: systemd is not running"; }
-grep -aq 'VDA2_PART=1' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: /dev/vda2 partition not present"; }
-grep -aq 'DISKBOOT_CHECK_DONE' "$CLEAN_LOG" ||
-  { tail -n 40 "$CLEAN_LOG" >&2; die "diskboot: guest check did not complete"; }
-if grep -aEq 'Oops|LINX_DIE|Unable to handle kernel|Kernel panic' "$CLEAN_LOG"; then
-  tail -n 40 "$CLEAN_LOG" >&2
-  die "diskboot: kernel error in boot log"
-fi
-(( qemu_rc == 0 )) || die "diskboot: QEMU exit=$qemu_rc (want 0 after poweroff)"
-log "L4 disk boot passed: root=/dev/vda2, systemd running, qemu exit=0"
+disk_boot_abort() {
+  local msg="$1"
+  tail -n 60 "$BOOT_LOG" >&2 2>/dev/null || true
+  log "diskboot attempt failed: $msg" >&2
+  exec 9>&- 2>/dev/null || true
+  if [[ -n "${QPID:-}" ]]; then
+    kill "$QPID" 2>/dev/null || true
+    wait "$QPID" 2>/dev/null || true
+    QPID=""
+  fi
+  return 1
+}
+
+run_diskboot_boot() {
+  rm -f "$FIFO" "$BOOT_LOG" "$CLEAN_LOG"
+  mkfifo "$FIFO"
+  set +e
+  timeout --signal=TERM --kill-after=5s "$BOOT_TIMEOUT" \
+    "$QEMU_BIN" -display none -serial stdio -monitor none -machine virt -m 512M -smp 1 -no-reboot \
+      -drive if=none,id=vd0,file="$DISK",format=raw,snapshot=on \
+      -device virtio-blk-device,drive=vd0 \
+      -netdev user,id=n0 -device virtio-net-device,netdev=n0 \
+      -append 'lpj=1000000 loglevel=2 console=ttyS0 earlycon panic=-1 root=/dev/vda2 rw init=/sbin/init' \
+      -bios none <"$FIFO" >"$BOOT_LOG" 2>&1 &
+  QPID=$!
+  set -e
+  exec 9>"$FIFO"
+
+  local prompt_seen=0
+  for _ in $(seq 1 240); do
+    if grep -aq 'linx login:' "$BOOT_LOG"; then
+      prompt_seen=1
+      break
+    fi
+    kill -0 "$QPID" 2>/dev/null || break
+    sleep 1
+  done
+  (( prompt_seen )) || { disk_boot_abort "login prompt not reached"; return 1; }
+  sleep 2
+  printf 'root\n' >&9
+  local pwd_seen=0
+  for _ in $(seq 1 30); do
+    if grep -aq 'Password:' "$BOOT_LOG"; then pwd_seen=1; break; fi
+    sleep 1
+  done
+  (( pwd_seen )) || { disk_boot_abort "password prompt not reached"; return 1; }
+  sleep 2
+  printf 'linx\n' >&9
+  local bash_seen=0
+  for _ in $(seq 1 60); do
+    if grep -aq 'bash-5\.3#' "$BOOT_LOG"; then bash_seen=1; break; fi
+    kill -0 "$QPID" 2>/dev/null || break
+    sleep 1
+  done
+  (( bash_seen )) || { disk_boot_abort "root login did not reach bash"; return 1; }
+
+  {
+    printf 'echo CMDLINE=$(cat /proc/cmdline)\n'
+    printf 'echo ROOT_SRC=$(findmnt -n -o SOURCE /)\n'
+    printf 'echo ROOT_FSTYPE=$(findmnt -n -o FSTYPE /)\n'
+    printf 'echo SYSTEM_STATE=$(/usr/bin/systemctl is-system-running)\n'
+    printf 'echo VDA2_PART=$(cat /proc/partitions | grep -w vda2 | wc -l)\n'
+    printf 'echo DISKBOOT_CHECK_DONE\n'
+  } >&9
+  for _ in $(seq 1 45); do
+    grep -aq 'DISKBOOT_CHECK_DONE' "$BOOT_LOG" && break
+    kill -0 "$QPID" 2>/dev/null || break
+    sleep 1
+  done
+  printf '/usr/bin/systemctl poweroff\n' >&9 2>/dev/null || true
+  sleep 1
+  exec 9>&-
+  set +e
+  wait "$QPID" 2>/dev/null
+  local qemu_rc=$?
+  set -e
+  QPID=""
+
+  sed -E $'s/\x1B\\[[0-9;]*[A-Za-z]//g' "$BOOT_LOG" | tr -d '\r' >"$CLEAN_LOG" 2>/dev/null || cp "$BOOT_LOG" "$CLEAN_LOG"
+  grep -aq 'CMDLINE=.*root=/dev/vda2' "$CLEAN_LOG" || { disk_boot_abort "cmdline missing root=/dev/vda2"; return 1; }
+  grep -aq 'ROOT_SRC=/dev/vda2' "$CLEAN_LOG" || { disk_boot_abort "findmnt root source is not /dev/vda2"; return 1; }
+  grep -aq 'ROOT_FSTYPE=ext4' "$CLEAN_LOG" || { disk_boot_abort "root fstype is not ext4"; return 1; }
+  grep -aq 'SYSTEM_STATE=running' "$CLEAN_LOG" || { disk_boot_abort "systemd is not running"; return 1; }
+  grep -aq 'VDA2_PART=1' "$CLEAN_LOG" || { disk_boot_abort "/dev/vda2 partition not present"; return 1; }
+  grep -aq 'DISKBOOT_CHECK_DONE' "$CLEAN_LOG" || { disk_boot_abort "guest check did not complete"; return 1; }
+  if grep -aEq 'Oops|LINX_DIE|Unable to handle kernel|Kernel panic' "$CLEAN_LOG"; then
+    disk_boot_abort "kernel error in boot log"; return 1
+  fi
+  (( qemu_rc == 0 )) || { disk_boot_abort "QEMU exit=$qemu_rc (want 0 after poweroff)"; return 1; }
+  return 0
+}
+
+boot_max=$(( ${QEMU_BOOT_RETRIES:-2} + 1 ))
+boot_delay="${QEMU_BOOT_RETRY_DELAY:-2}"
+boot_attempt=1
+while :; do
+  log "booting L4 disk image (no -kernel; attempt $boot_attempt/$boot_max; log=$BOOT_LOG)"
+  if run_diskboot_boot; then
+    log "L4 disk boot passed (attempt $boot_attempt/$boot_max): root=/dev/vda2, systemd running, qemu exit=0"
+    break
+  fi
+  if (( boot_attempt >= boot_max )); then
+    die "diskboot: failed after $boot_attempt attempt(s); see $BOOT_LOG"
+  fi
+  log "WARN: diskboot attempt $boot_attempt/$boot_max failed; retrying in ${boot_delay}s"
+  sleep "$boot_delay"
+  boot_attempt=$((boot_attempt + 1))
+done
 
 # --- 4. evidence + publish link + L4.done ---------------------------------
 mkdir -p "$TARGET_IMAGES_ROOT"

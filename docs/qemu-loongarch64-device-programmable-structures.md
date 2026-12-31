@@ -2,10 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-loongarch64) EDK2 LoongArch64 + GRUB + EFI stub 场景：相关设备可编程数据结构源码分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 场景：`qemu-system-loongarch64 -machine virt` + EDK2 LoongArch64 pflash + GRUB standalone loongarch64-efi + `vmlinux-7.1.8.efi` EFI stub + ext4 根盘（LFS 13.1-systemd，Linux 7.1.8）
 > 主要源码：
-> - QEMU（工作区 patched 树）：`src/targets/linx64/qemu-linx/hw/loongarch/`、`hw/intc/`、`hw/block/pflash_cfi01.c`、`hw/nvram/fw_cfg.c`、`hw/char/serial*.c`、`hw/rtc/ls7a_rtc.c`、`hw/acpi/generic_event_device.c`、`hw/pci-host/gpex*.c`、`hw/virtio/`、`target/loongarch/`
+> - QEMU（工作区 patched 树）：`src/qemu-11.2.0/hw/loongarch/`、`hw/intc/`、`hw/block/pflash_cfi01.c`、`hw/nvram/fw_cfg.c`、`hw/char/serial*.c`、`hw/rtc/ls7a_rtc.c`、`hw/acpi/generic_event_device.c`、`hw/pci-host/gpex*.c`、`hw/virtio/`、`target/loongarch/`
 > - Linux 7.1.8（loongarch64 目标）：`arch/loongarch/`、`drivers/irqchip/`、`drivers/clocksource/`、`drivers/rtc/rtc-loongson.c`、`drivers/virtio/`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`、`drivers/firmware/efi/libstub/`、`fs/ext4/`、`block/partitions/efi.h`、`include/uapi/linux/`
 > - 固件/引导：工作区 `vendor/firmware/edk2-loongarch64-code.fd`/`edk2-loongarch64-vars.fd`（纯源码构建 EDK2 LoongArch64）、`build/targets/loongarch64/host/grub-efi/bin/grub-mkstandalone`（纯源码构建 GRUB 2.14，`loongarch64-efi`）、`scripts/lfs/stages/chapter11-diskboot-uefi.sh`
 >
@@ -1778,7 +1778,7 @@ extent 树结构（fs/ext4/ext4_extents.h）
 ## 10. 关键源码位置索引
 
 ```text
-QEMU（src/targets/linx64/qemu-linx/）
+QEMU（src/qemu-11.2.0/）
 ├── hw/loongarch/virt.h                         # 地址常量/GSI/GED 布局
 ├── hw/loongarch/virt.c                         # virt_init/virt_irq_init/virt_devices_init
 ├── hw/loongarch/virt-fdt-build.c               # FDT 节点/属性

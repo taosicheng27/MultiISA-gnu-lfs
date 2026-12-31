@@ -1,0 +1,31 @@
+From 9ead13d0c2b7006a501a18ab5c02975b4347dd48 Mon Sep 17 00:00:00 2001
+From: MultiISA-gnu-lfs Contributors <noreply@github.com>
+Date: Mon, 28 Dec 2026 00:00:00 +0800
+Subject: [PATCH] Configure: invoke C99 and lchown probe binaries via $run wrapper
+
+Ensure cross-compilation targetrun wrappers ($run) are used instead of
+direct ./try execution during C99 for-loop and lchown probes.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+--- a/Configure
++++ b/Configure
+@@ -4729,7 +4729,7 @@
+ EOCP
+ c99_for=no
+ for flag in '' '-std=gnu99' '-std=c99'; do
+-    if $cc -o try $flag $ccflags $ldflags try.c 2>/dev/null && ./try; then
++    if $cc -o try $flag $ccflags $ldflags try.c 2>/dev/null && $run ./try; then
+         c99_for="$flag"
+         break;
+     fi
+@@ -16159,7 +16159,7 @@
+ }
+ EOCP
+ set try
+-if eval $compile && ./try; then
++if eval $compile && $run ./try; then
+     $echo "lchown() found." >&4
+     val="$define"
+ else

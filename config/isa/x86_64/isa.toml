@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-module/v1"
+isa = "x86_64"
+arch_label = "x86_64"
+triplet = "x86_64-lfs-linux-gnu"
+build_triplet = "x86_64-pc-linux-gnu"
+meson_cpu_family = "x86_64"
+elf_machine = "0x3e"
+dynamic_loader = "ld-linux-x86-64.so.2"
+dynamic_loader_path = "/lib64/ld-linux-x86-64.so.2"
+libdir = "/usr/lib"
+slibdir = "/lib64"
+rtlddir = "/lib64"
+libc_so_path = "/lib64/libc.so.6"
+os_name = "x86_64 LFS"
+os_id = "x86_64-lfs"
+min_kernel = "5.4"
+linx_overlay = false
+
+[profile]
+baseline = "x86-64"
+extensions = ["x86-64-v2(optional)", "x86-64-v3(optional)", "x86-64-v4(optional)"]
+
+[abi]
+data_model = "LP64"
+endian = "little"

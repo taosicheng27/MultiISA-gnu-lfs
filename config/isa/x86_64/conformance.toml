@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-conformance/v1"
+isa = "x86_64"
+target = "x86_64"
+level = "L4"
+probes = ["elf-machine", "dynamic-loader", "isa-baseline", "qemu-system-smoke", "qemu-user-smoke"]
+evidence = "logs/evidence-verify.tsv"
+notes = "L4: EDK2 UEFI + GRUB standalone x86_64-efi，root=/dev/vda2，systemd running。"

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-module/v1"
+isa = "riscv64"
+arch_label = "riscv64"
+triplet = "riscv64-unknown-linux-gnu"
+build_triplet = "x86_64-pc-linux-gnu"
+meson_cpu_family = "riscv64"
+elf_machine = "0xf3"
+dynamic_loader = "ld-linux-riscv64-lp64d.so.1"
+dynamic_loader_path = "/lib/ld-linux-riscv64-lp64d.so.1"
+libdir = "/usr/lib"
+slibdir = "/lib64/lp64d"
+rtlddir = "/lib"
+libc_so_path = "/lib64/lp64d/libc.so.6"
+os_name = "riscv64 LFS"
+os_id = "riscv64-lfs"
+min_kernel = "5.4"
+linx_overlay = false
+
+[profile]
+baseline = "RV64GC"
+extensions = ["Zba/Zbb/Zbs(optional)", "Zicbom(optional)", "V(optional)"]
+
+[abi]
+data_model = "LP64D"
+endian = "little"

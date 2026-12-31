@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-module/v1"
+isa = "aarch64"
+arch_label = "aarch64"
+triplet = "aarch64-unknown-linux-gnu"
+build_triplet = "x86_64-pc-linux-gnu"
+meson_cpu_family = "aarch64"
+elf_machine = "0xb7"
+dynamic_loader = "ld-linux-aarch64.so.1"
+dynamic_loader_path = "/lib/ld-linux-aarch64.so.1"
+libdir = "/usr/lib"
+slibdir = "/lib64"
+rtlddir = "/lib"
+libc_so_path = "/lib64/libc.so.6"
+os_name = "aarch64 LFS"
+os_id = "aarch64-lfs"
+min_kernel = "5.4"
+linx_overlay = false
+
+[profile]
+baseline = "ARMv8-A"
+extensions = ["LSE", "CRC", "crypto", "SVE(optional)", "SME(optional)", "PAC(optional)"]
+
+[abi]
+data_model = "LP64"
+endian = "little"

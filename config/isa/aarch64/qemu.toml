@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-qemu/v1"
+isa = "aarch64"
+qemu_version = "11.2.0"
+system_target = "aarch64-softmmu"
+user_target = "aarch64-linux-user"
+system_binary = "build/host/qemu-11.2.0/qemu-system-aarch64"
+user_binary = "build/host/qemu-11.2.0/qemu-aarch64"
+user_static_binary = "build/targets/aarch64/host/qemu-static/qemu-aarch64"
+machine = "virt"
+cpu = "max"
+display = "gtk"
+serial = "vc"
+firmware = "edk2-aavmf"
+boot_scheme = "uefi+grub"

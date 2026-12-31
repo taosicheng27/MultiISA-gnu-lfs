@@ -1,24 +1,28 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# MultiISA-gnu-lfs 组件与策略版本锁（V1.1.0）
+# MultiISA-gnu-lfs 组件与策略版本锁（V1.2.0）
 # 规则：所有组件版本与上游 Git Commit 集中锁定，升级须同步评审并更新本文件与 config/upstream-repos.tsv。
-# 校验脚本：scripts/check-policy.sh、scripts/check-assets.sh、scripts/check-targets.sh、scripts/normalize-pto-note.py
+# 校验脚本：scripts/check-policy.sh、scripts/check-assets.sh、scripts/check-targets.sh、scripts/isa_config.py、scripts/normalize-pto-note.py
 
 project:
   name: "MultiISA-gnu-lfs"
-  version: "V1.1.0"
-  release_date: "2026-12-26"
+  version: "V1.2.0"
+  release_date: "2026-12-29"
 
 policy:
-  project_version: "V1.1.0"
-  version: "V1.1.0"
+  project_version: "V1.2.0"
+  version: "V1.2.0"
   branch_mode: "official-source+patches"
-  goal: "基于 vendor/lfs13.1sd GNU 官方源码构建五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）GNU 工具链与 LFS 13.1-systemd 全栈系统（L0-L4）"
+  goal: "基于 vendor/lfs13.1sd 官方源码构建五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）GNU 工具链、QEMU 11.2.0 与 LFS 13.1-systemd 全栈系统（L0-L4，有效包完整度 100%）"
   lfs_goal: "13.1-systemd"
+  isa_targets: ["x86_64", "aarch64", "riscv64", "loongarch64", "linx64"]
+  isa_config: "config/isa/"
   workspace_only: true
   internet_fallback: "ALLOW_NETWORK=1 + config/external-sources.tsv 逐条登记 + sha256 校验"
   upstream_lock: "config/upstream-repos.tsv"
   gnu_source: "vendor/lfs13.1sd/"
+  qemu_source: "vendor/lfs13.1sd/qemu-11.2.0.tar.xz"
+  qemu_patches: "patches/bootstrap/qemu-11.2.0/"
   linx_baseline: "vendor/"
   firmware_dir: "vendor/firmware/"
   doc: "https://linxisa.github.io/"
@@ -45,15 +49,17 @@ baseline:
   superproject_repo: "https://github.com/LinxISA/linx-isa.git"
   superproject: "c7cb8d93edc7d32de17fa99165ee22ba53976260"
   llvm: "3d79447f635b00feb68f5a6acaa2dae31dc43b7a"
-  qemu: "bfd46ef40864cd3c0536c54722359e667babd8a1"
+  qemu_tarball: "vendor/lfs13.1sd/qemu-11.2.0.tar.xz"
+  qemu_version: "11.2.0"
   linux_tarball: "vendor/lfs13.1sd/linux-7.1.8.tar.xz"
   # arch/linx upstream port reference origin: LinxISA/linux @ 1055a743f16eaebfc371e0aabec8c861ab44858f
   musl: "d99ce8f4a333ce2bbb009062ee16b858c824298d"
   glibc_repo: "https://github.com/LinxISA/glibc.git"
   glibc: "34132ac798fb0f1bff7ddee112081bb8d1d9d9bd"
   glibc_note_expected: "0.58.6"
+  dtc: "b6910bec11614980a21e46fbccc35934b671bd81"
   seabios: "a6ed6b701f0a57db0569ab98b0661c12a6ec3ff8"
-  opensbi: "bd613dd92113f683052acfb23d9dc8ba60029e0a"
+  opensbi: "74434f255873d74e56cc50aa762d1caf24c099f8"
   edk2: "4dfdca63a93497203f197ec98ba20e2327e4afe4"
 
 gnu:
@@ -63,6 +69,9 @@ gnu:
   glibc_linx_base: "2.43"
   gdb: "18.1"
   grub: "2.14"
+  libffi: "3.8.0"
+  perl: "5.44.0"
+  python: "3.14.7"
   linux_lfs: "7.1.8-linx"
   linux_mainstream: "7.1.8"
 
@@ -70,6 +79,7 @@ lfs:
   version: "13.1-systemd"
   systemd: "261.2"
   python: "3.14.7"
+  perl: "5.44.0"
 
 host:
   arch: "x86_64"

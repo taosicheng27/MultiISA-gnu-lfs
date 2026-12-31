@@ -2,11 +2,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
 # 引导构建步骤：从锁定官方上游源码构建主流四架构虚拟固件（100% 零预编译二进制）：
-#   - SeaBIOS SeaBIOS (rel-1.16.3) : bios-256k.bin, bios.bin, vgabios-stdvga.bin (x86_64)
-#   - OpenSBI OpenSBI (v1.6)       : opensbi-riscv64-generic-fw_dynamic.bin (riscv64, LLVM=1)
-#   - EDK2 EDK2 (202408.01)     : BaseTools + x86_64 OVMF（及任何当前具备交叉 GCC 的架构）
-#   （注：aarch64 / riscv64 / loongarch64 的 EDK2 固件若引导时尚未具备宿主交叉 GCC，
-#    由 scripts/build-edk2-firmware.sh 在各目标第 5 章纯源码 GCC 就绪后自动构建并缓存至 vendor/firmware/。）
+#   - SeaBIOS (rel-1.16.3) : bios-256k.bin, bios.bin, vgabios-stdvga.bin (x86_64)
+#   - OpenSBI (v1.8.1)     : opensbi-riscv64-generic-fw_dynamic.bin (riscv64, LLVM=1)
+#   - EDK2 (202408.01)     : BaseTools + x86_64 OVMF（及任何当前具备交叉 GCC 的架构）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,9 +22,9 @@ done
 
 mkdir -p "$FIRMWARE_DIR" "$BASELINE/qemu/share/qemu"
 
-# 1. SeaBIOS: SeaBIOS (bios-256k.bin, bios.bin, vgabios-stdvga.bin)
+# 1. SeaBIOS (bios-256k.bin, bios.bin, vgabios-stdvga.bin)
 SEABIOS_SRC="${FIRMWARE_SRC_ROOT}/seabios"
-QEMU_ROMS="${GNU_LFS}/src/targets/linx64/qemu-linx/roms"
+QEMU_ROMS="${QEMU_SRC}/roms"
 SEABIOS_LOG="$BOOT_LOG_DIR/65-seabios.log"
 
 if (( FORCE == 0 )) && [[ -f "$FIRMWARE_DIR/bios-256k.bin" && -f "$FIRMWARE_DIR/vgabios-stdvga.bin" ]]; then
@@ -39,7 +37,7 @@ else
   mkdir -p "$SB_WORK"
   tar -C "$SEABIOS_SRC" -cf - . | tar -C "$SB_WORK" -xf -
 
-  log "[65] building SeaBIOS SeaBIOS from source (bios-256k.bin, bios.bin, vgabios-stdvga.bin)"
+  log "[65] building SeaBIOS from source (bios-256k.bin, bios.bin, vgabios-stdvga.bin)"
   : >"$SEABIOS_LOG"
   for variant in "seabios-256k:bios-256k.bin:bios.bin" "seabios-128k:bios.bin:bios.bin" "vga-stdvga:vgabios-stdvga.bin:vgabios.bin"; do
     IFS=: read -r cfg out_name built_name <<<"$variant"
@@ -54,16 +52,17 @@ else
     cp -f "$bdir/$built_name" "$BASELINE/qemu/share/qemu/$out_name"
   done
   ln -sfn vgabios-stdvga.bin "$BASELINE/qemu/share/qemu/vgabios.bin"
-  log "[65] SeaBIOS SeaBIOS ready"
+  log "[65] SeaBIOS ready"
 fi
 
-# 2. OpenSBI: OpenSBI v1.6 (opensbi-riscv64-generic-fw_dynamic.bin via LLVM-Toolchain Clang/LLD)
+# 2. OpenSBI v1.8.1 (opensbi-riscv64-generic-fw_dynamic.bin via LLVM Clang/LLD)
 OPENSBI_SRC="${FIRMWARE_SRC_ROOT}/opensbi"
 OPENSBI_LOG="$BOOT_LOG_DIR/65-opensbi.log"
 OPENSBI_OUT="opensbi-riscv64-generic-fw_dynamic.bin"
 
-if (( FORCE == 0 )) && [[ -f "$FIRMWARE_DIR/$OPENSBI_OUT" ]]; then
-  log "[65] reusing existing pure-source OpenSBI in $FIRMWARE_DIR/$OPENSBI_OUT"
+if (( FORCE == 0 )) && [[ -f "$FIRMWARE_DIR/$OPENSBI_OUT" ]] && \
+   strings "$FIRMWARE_DIR/$OPENSBI_OUT" 2>/dev/null | grep -q "1\.8\.1"; then
+  log "[65] reusing existing pure-source OpenSBI v1.8.1 in $FIRMWARE_DIR/$OPENSBI_OUT"
 else
   require_dir "$OPENSBI_SRC"
   require_exec "$LLVM_BIN/clang"
@@ -71,20 +70,20 @@ else
   rm -rf "$OSBI_BUILD"
   mkdir -p "$OSBI_BUILD"
 
-  log "[65] building OpenSBI OpenSBI v1.6 from source (PLATFORM=generic, LLVM=1)"
+  log "[65] building OpenSBI v1.8.1 from source (PLATFORM=generic, LLVM=1)"
   env "PATH=$LLVM_BIN:$PATH" \
     make -C "$OPENSBI_SRC" O="$OSBI_BUILD" PLATFORM=generic LLVM=1 FW_PIC=y \
       -j"$BOOTSTRAP_JOBS" >"$OPENSBI_LOG" 2>&1 \
-    || { tail -n 60 "$OPENSBI_LOG" >&2; die "OpenSBI build failed; see $OPENSBI_LOG"; }
+    || { tail -n 60 "$OPENSBI_LOG" >&2; die "OpenSBI v1.8.1 build failed; see $OPENSBI_LOG"; }
 
   FW_BIN="$OSBI_BUILD/platform/generic/firmware/fw_dynamic.bin"
   require_file "$FW_BIN"
   cp -f "$FW_BIN" "$FIRMWARE_DIR/$OPENSBI_OUT"
   cp -f "$FW_BIN" "$BASELINE/qemu/share/qemu/$OPENSBI_OUT"
-  log "[65] OpenSBI ready: $FIRMWARE_DIR/$OPENSBI_OUT"
+  log "[65] OpenSBI v1.8.1 ready: $FIRMWARE_DIR/$OPENSBI_OUT"
 fi
 
-# 3. EDK2: EDK2 x86_64 OVMF (and any architecture with cross-GCC already present)
+# 3. EDK2 x86_64 OVMF (and any architecture with cross-GCC already present)
 FORCE_FLAG=()
 (( FORCE )) && FORCE_FLAG+=(--force)
 bash "$ROOT/scripts/build-edk2-firmware.sh" --target x86_64 "${FORCE_FLAG[@]}"

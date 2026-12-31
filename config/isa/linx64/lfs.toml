@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-lfs/v1"
+isa = "linx64"
+lfs_version = "13.1-systemd"
+stages_file = "config/targets/linx64/lfs-stages.tsv"
+stage_count = 31
+
+[overrides]
+rootfs_fixes = ["scripts/lfs/rootfs-fix.sh", "mask systemd-remount-fs.service"]
+stage_overrides = ["scripts/lfs/stages/chapter05-glibc.sh", "scripts/lfs/stages/chapter06-glibc-shared.sh", "scripts/lfs/stages/chapter11-diskboot.sh"]
+notes = "LinxISA LFS 目标；31 阶段；L4 使用 QEMU virt built-in MBR disk boot ROM（p1 raw ELF + p2 ext4），无 UEFI/GRUB。"

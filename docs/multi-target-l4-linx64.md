@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# 多目标 L4（`linx64`）：独立磁盘引导与 QEMU `virt` 磁盘引导 ROM 验证（V1.1.0）
+# 多目标 L4（`linx64`）：独立磁盘引导与 QEMU `virt` 磁盘引导 ROM 验证（V1.2.0）
 
 - **状态**：**完成** —— `linx64` 达成 **L4**（无 `-kernel` 独立虚拟磁盘根分区启动）
-- **核心入口**：[`patches/targets/linx64/qemu/0009-linx-disk-boot.patch`](../patches/targets/linx64/qemu/0009-linx-disk-boot.patch)、[`scripts/lfs/stages/chapter11-diskboot.sh`](../scripts/lfs/stages/chapter11-diskboot.sh)
+- **核心入口**：[`patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch`](../patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch)、[`scripts/lfs/stages/chapter11-diskboot.sh`](../scripts/lfs/stages/chapter11-diskboot.sh)
 - **配套参考**：[主流四架构 UEFI+GRUB L4 引导](multi-target-l4-mainstream.md)、[符合性矩阵](conformance-matrix.md)、[内核与运行时稳定性](stability-kernel-runtime.md)
 
 ---
@@ -15,7 +15,7 @@
 - 上游 GNU GRUB 2.14 尚无 `linx64` 架构移植；
 - Linux `7.1.8-linx` 当前配置为 `CONFIG_EFI=n`，无 PE/COFF EFI stub 入口。
 
-为此，工程在 QEMU `linx64` `virt` 机器中实现了 **内置 MBR 磁盘引导 ROM**（固化于 [`0009-linx-disk-boot.patch`](../patches/targets/linx64/qemu/0009-linx-disk-boot.patch)）：当命令行不传 `-kernel` 时，`virt` 板级初始化自动读取首块 `virtio-blk` 磁盘（`vd0`）的 MBR 分区表，从 **分区 1（type `0xea`）加载裸 ELF64 内核**至物理内存并设置入口地址，随后挂载 **分区 2（type `0x83`，4 GiB ext4）作为根文件系统 `/dev/vda2`** 完成 `systemd 261.2` 多用户冷启动。
+为此，工程在 QEMU `linx64` `virt` 机器中实现了 **内置 MBR 磁盘引导 ROM**（固化于 [`0009-linx-disk-boot.patch`](../patches/bootstrap/qemu-11.2.0/0002-linx-hw-virt.patch)）：当命令行不传 `-kernel` 时，`virt` 板级初始化自动读取首块 `virtio-blk` 磁盘（`vd0`）的 MBR 分区表，从 **分区 1（type `0xea`）加载裸 ELF64 内核**至物理内存并设置入口地址，随后挂载 **分区 2（type `0x83`，4 GiB ext4）作为根文件系统 `/dev/vda2`** 完成 `systemd 261.2` 多用户冷启动。
 
 ---
 

@@ -23,7 +23,7 @@ if [[ -f "$STAMP" ]]; then
   exit 0
 fi
 
-QEMU_STATIC="${QEMU_STATIC_BIN:-$TARGET_QEMU_USER_STATIC}"
+QEMU_STATIC="${QEMU_STATIC_BIN:-$QEMU_USER_STATIC}"
 if [[ "$QEMU_STATIC" != */* ]]; then
   q_resolved="$(command -v "$QEMU_STATIC" 2>/dev/null || true)"
   [[ -n "$q_resolved" ]] && QEMU_STATIC="$q_resolved"

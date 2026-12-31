@@ -11,6 +11,7 @@
 
    ```bash
    make static-check
+   make isa-config-check
    python3 -m py_compile scripts/*.py tools/*.py
    bash tests/test-note-tools.sh
    ```
@@ -22,9 +23,10 @@
    - `binutils/`、`gcc/`、`gdb/`：`GPL-3.0-or-later`（`libgcc`/`libstdc++` 运行时文件附加 `GCC-exception-3.1`）
    - `glibc/`、`systemd/`：`LGPL-2.1-or-later`
    - `kernel/`：`GPL-2.0-only`
-   - `qemu/`：`GPL-2.0-or-later`（`gdbstub` 相关文件按上游约定为 `LGPL-2.1-or-later`，GDB XML 描述文件为 `FSFAP`）
+   - `qemu-11.2.0/`（`patches/bootstrap/qemu-11.2.0/`）：`GPL-2.0-or-later`（`gdbstub` 相关文件按上游约定为 `LGPL-2.1-or-later`，GDB XML 描述文件为 `FSFAP`）
    - `llvm/`：`Apache-2.0 WITH LLVM-exception`
-   - `musl/`：`MIT`
+   - `musl/`、`libffi/`：`MIT`
+   - `perl/`：`Artistic-1.0-Perl OR GPL-1.0-or-later`
    - `libcap/`：`BSD-3-Clause OR GPL-2.0-only`
    派生自上游的文件必须完整保留原版权年份与许可证声明；全新原创补丁文件应标注实际贡献者版权，未完成 FSF 正式版权转让前不得单方面将全新原创文件标注为 FSF 版权。
 
@@ -61,7 +63,7 @@ make static-check
 
 ## 4. 按子系统的回归测试要求
 
-- 修改引导或上游锁定表：运行 `./bootstrap.sh --from-source`、`make env-check`、`make targets-check`、`make assets`。
+- 修改引导、统一 QEMU 路径或上游锁定表：运行 `./bootstrap.sh --from-source`、`make env-check`、`make targets-check`、`make qemu-paths-check`、`make qemu-paths-test`、`make assets`。
 - 修改 `binutils` 或 ISA 生成器：运行 `make binutils-test`、`make isa-forms-test`、`make isa-profile-test`、`make pto-note-test`。
 - 修改 `gcc` 或 `glibc`：运行 `make gcc-test`、`make cxx-eh-test`、`make tls-test`、`make dynamic-test`、`make static-pie-test`、`make elf-test`。
 - 修改 `gdb` 或 `qemu` 调试桩：运行 `make gdb-test`、`make qemu-gdbstub-test`、`make gdbserver-test TARGET=<t>`。

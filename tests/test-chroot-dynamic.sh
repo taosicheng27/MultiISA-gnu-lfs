@@ -19,7 +19,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../scripts/00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-QEMU_STATIC="${QEMU_STATIC_BIN:-$TARGET_HOST_BUILD_ROOT/qemu-static/qemu-linx64}"
+QEMU_STATIC="${QEMU_STATIC_BIN:-$QEMU_USER_STATIC}"
 if [[ ! -x "$QEMU_STATIC" && -x "$QEMU_USER" ]]; then
   QEMU_STATIC="$QEMU_USER"
 fi
@@ -88,7 +88,7 @@ copy_lib() {
   cp -L "$src" "$WORK/usr/lib/$name"
 }
 for lib in libm.so.6 libtinfow.so.6 libncursesw.so.6 libexpat.so.1 \
-           liblzma.so.5 libstdc++.so.6 libgcc_s.so.1 libacl.so.1; do
+           liblzma.so.5 libzstd.so.1 libstdc++.so.6 libgcc_s.so.1 libacl.so.1; do
   copy_lib "$lib"
 done
 for opt_lib in libzstd.so.1 libz.so.1; do

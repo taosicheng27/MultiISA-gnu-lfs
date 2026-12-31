@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-toolchain/v1"
+isa = "x86_64"
+
+[binutils]
+target = "x86_64-lfs-linux-gnu"
+patches = []
+
+[gcc]
+target = "x86_64-lfs-linux-gnu"
+flags = ["x86_64 baseline"]
+patches = []
+
+[gdb]
+target = "x86_64-lfs-linux-gnu"
+patches = []
+
+[glibc]
+dynamic_loader = "ld-linux-x86-64.so.2"
+patches = []
+
+[notes]
+native_host = true
+upstream_arch = true
+notes = "宿主机同架构；项目约定原生目标优先使用 host 工具链/loader，qemu-user 主要做交叉一致性验证。"

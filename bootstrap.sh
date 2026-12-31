@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# MultiISA-gnu-lfs 五指令集 GNU 工具链与 LFS 基础构建依赖双模式引导入口（V1.1.0）。
+# MultiISA-gnu-lfs 五指令集 GNU 工具链与 LFS 基础构建依赖双模式引导入口（V1.2.0）。
 #
 # 支持两种指定入口模式：
-#   1. --from-source   从 8 个官方锁定上游仓库（config/upstream-repos.tsv，含 LLVM/musl/QEMU/
-#                      SeaBIOS/OpenSBI/EDK2）与 61 个官方纯源码包（config/external-sources.tsv，
-#                      含五架构统一 Linux 7.1.8）全量从源码编译构建依赖与虚拟固件（100% 零预编译二进制）
+#   1. --from-source   从 6 个官方锁定上游仓库（config/upstream-repos.tsv，含 LLVM/musl/dtc/
+#                      SeaBIOS/OpenSBI 1.8.1/EDK2）与 76 个官方纯源码包（config/external-sources.tsv，
+#                      含五架构统一 Linux 7.1.8 与统一 QEMU 11.2.0）全量从源码编译构建依赖与虚拟固件
+#                      （100% 零预编译二进制）
 #   2. --from-release  从 config/versions.env 配置的 GitHub Release 基地址下载 5 个模块化路径中性
 #                      依赖归档包与 SHA256SUMS，逐包校验 SHA-256 后解压至 vendor/ 与 src/
 set -euo pipefail
@@ -17,19 +18,19 @@ source "$ROOT/scripts/00-env.sh"
 
 usage() {
   cat <<'EOF'
-MultiISA-gnu-lfs Dependency Bootstrap (V1.1.0)
+MultiISA-gnu-lfs Dependency Bootstrap (V1.2.0)
 
 Usage:
   ./bootstrap.sh --from-source [--force]
   ./bootstrap.sh --from-release
 
 Entry Modes (select exactly one):
-  1) --from-source    Fetch 8 pinned official upstream repositories & commits
-                      (config/upstream-repos.tsv) and 61 official source tarballs
-                      (config/external-sources.tsv, incl. unified Linux 7.1.8),
-                      compiling all 5-ISA baseline dependencies (LLVM, 10x QEMU,
-                      SeaBIOS, OpenSBI, EDK2, Linx 7.1.8 kernel/musl) purely from
-                      source into vendor/ and src/.
+  1) --from-source    Fetch 6 pinned official upstream repositories & commits
+                      (config/upstream-repos.tsv) and 76 official source tarballs
+                      (config/external-sources.tsv, incl. unified Linux 7.1.8 &
+                      QEMU 11.2.0), compiling all 5-ISA baseline dependencies
+                      (LLVM, 10x QEMU 11.2.0, SeaBIOS, OpenSBI 1.8.1, EDK2,
+                      Linx 7.1.8 kernel/musl) purely from source into vendor/ and src/.
   2) --from-release   Download the 5 modular prebuilt dependency archives and
                       SHA256SUMS from RELEASE_DEPS_BASE_URL in config/versions.env
                       and verify SHA-256 before unpacking into vendor/ and src/.
@@ -92,7 +93,7 @@ else
   log "== MultiISA-gnu-lfs Bootstrap Mode 2: Downloading 5 modular prebuilt archives from Release =="
   if [[ -z "${RELEASE_DEPS_BASE_URL:-}" || "$RELEASE_DEPS_BASE_URL" == *"PLACEHOLDER"* ]] || \
      [[ -z "${RELEASE_DEPS_SUMS_SHA256:-}" || "$RELEASE_DEPS_SUMS_SHA256" == *"PLACEHOLDER"* ]]; then
-    die "RELEASE_DEPS_BASE_URL / RELEASE_DEPS_SUMS_SHA256 in config/versions.env is still a placeholder ($RELEASE_DEPS_BASE_URL); populate the GitHub Release URL & SHA256SUMS digest after running 'make release-deps', or run './bootstrap.sh --from-source'"
+    die "RELEASE_DEPS_BASE_URL / RELEASE_DEPS_SUMS_SHA256 in config/versions.env is not populated yet ($RELEASE_DEPS_BASE_URL); populate the GitHub Release URL & SHA256SUMS digest after running 'make release-deps', or run './bootstrap.sh --from-source'"
   fi
   [[ "$RELEASE_DEPS_SUMS_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
     die "invalid RELEASE_DEPS_SUMS_SHA256 in config/versions.env: $RELEASE_DEPS_SUMS_SHA256"
@@ -133,6 +134,7 @@ else
          "$ROOT/vendor/musl" "$ROOT/vendor/isa" "$ROOT/vendor/hello" \
          "$ROOT/vendor/firmware" "$ROOT/vendor/lfs13.1sd" "$ROOT/vendor/LICENSES" \
          "$ROOT/vendor/bootstrap-provenance.tsv" \
+         "$ROOT/src/qemu-11.2.0" \
          "$ROOT/src/targets/linx64/qemu-linx" \
          "$ROOT/src/targets/linx64/linux-7.1.8-linx"
   mkdir -p "$ROOT/vendor" "$ROOT/src/targets/linx64"
@@ -144,6 +146,9 @@ else
   rm -rf "$DL_DIR"
   trap - EXIT
 fi
+
+# 同步 build/host/qemu-11.2.0 规范目录与纯源码固件 bundle
+source "$ROOT/scripts/00-env.sh"
 
 log "== Verifying bootstrapped assets and PTO ISA note identity =="
 bash "$ROOT/scripts/check-assets.sh"

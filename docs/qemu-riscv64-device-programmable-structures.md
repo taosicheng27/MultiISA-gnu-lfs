@@ -2,12 +2,12 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-riscv64) OpenSBI + RISC-V EDK2 UEFI + GRUB 场景：相关设备可编程数据结构源码分析
 
-> 版本：V1.1.0（2026-12-26）
-> 场景：`qemu-system-riscv64 -machine virt` + QEMU 默认 OpenSBI v1.6（`fw_dynamic` @0x80000000，M-mode）+ RISC-V EDK2 UEFI pflash（@0x20000000，S-mode）+ GRUB standalone riscv64-efi + Linux 7.1.8 `Image` EFI stub + ext4 根盘（LFS 13.1-systemd）
+> 版本：V1.2.0（2026-12-29）
+> 场景：`qemu-system-riscv64 -machine virt` + QEMU 默认 OpenSBI v1.8.1（`fw_dynamic` @0x80000000，M-mode）+ RISC-V EDK2 UEFI pflash（@0x20000000，S-mode）+ GRUB standalone riscv64-efi + Linux 7.1.8 `Image` EFI stub + ext4 根盘（LFS 13.1-systemd）
 > 主要源码：
-> - QEMU（工作区 patched 树）：`src/targets/linx64/qemu-linx/hw/riscv/`、`hw/intc/`、`hw/misc/`、`hw/rtc/`、`hw/block/`、`hw/nvram/`、`hw/char/`、`hw/pci-host/`、`hw/virtio/`、`hw/acpi/`、`hw/core/`、`target/riscv/`、`include/hw/riscv/`、`include/standard-headers/linux/`
+> - QEMU（工作区 patched 树）：`src/qemu-11.2.0/hw/riscv/`、`hw/intc/`、`hw/misc/`、`hw/rtc/`、`hw/block/`、`hw/nvram/`、`hw/char/`、`hw/pci-host/`、`hw/virtio/`、`hw/acpi/`、`hw/core/`、`target/riscv/`、`include/hw/riscv/`、`include/standard-headers/linux/`
 > - Linux 7.1.8（riscv64 目标）：`arch/riscv/`、`drivers/irqchip/`、`drivers/clocksource/`、`drivers/rtc/`、`drivers/tty/serial/8250/`、`drivers/virtio/`、`drivers/block/`、`drivers/net/`、`drivers/firmware/efi/libstub/`、`drivers/acpi/riscv/`、`include/acpi/`、`fs/ext4/`、`block/partitions/efi.h`、`include/uapi/linux/`
-> - 固件/引导：工作区 `vendor/firmware/opensbi-riscv64-generic-fw_dynamic.bin`（纯源码构建 OpenSBI v1.6）、`vendor/firmware/edk2-riscv-code.fd`/`edk2-riscv-vars.fd`（纯源码构建 RISC-V EDK2）、`build/targets/riscv64/host/grub-efi/bin/grub-mkstandalone`（纯源码构建 GRUB 2.14，`riscv64-efi`）、`scripts/lfs/stages/chapter11-diskboot-uefi.sh`
+> - 固件/引导：工作区 `vendor/firmware/opensbi-riscv64-generic-fw_dynamic.bin`（纯源码构建 OpenSBI v1.8.1）、`vendor/firmware/edk2-riscv-code.fd`/`edk2-riscv-vars.fd`（纯源码构建 RISC-V EDK2）、`build/targets/riscv64/host/grub-efi/bin/grub-mkstandalone`（纯源码构建 GRUB 2.14，`riscv64-efi`）、`scripts/lfs/stages/chapter11-diskboot-uefi.sh`
 >
 > 说明：工作区未保留 OpenSBI/EDK2/GRUB 上游完整源码树，二者按“QEMU 加载逻辑 + 固件/GRUB 行为 + 启动日志 + 对外暴露的数据结构 + Linux 侧消费代码”整理；QEMU 与 Linux 侧结构均直接取自工作区源码。实际设备树字段来自 QEMU 10.0.13 `-machine virt,dumpdtb`（4,996 B），实际磁盘字段来自 L4 镜像 `lfs-riscv64-disk.img`，启动日志来自 `logs/targets/riscv64/lfs/chapter11-diskboot-boot.log`。所有字段、偏移、位域、默认值均标注来源符号或文件。
 
@@ -31,7 +31,7 @@ QEMU (LFS-riscv64) L4 启动命令（chapter11-diskboot-uefi.sh: riscv64 分支�
     ├── -netdev user,id=n0 -device virtio-net-pci,netdev=n0
     └── 未传 -bios / -kernel / -append / -cpu
         └── QEMU 走默认固件路径：riscv_default_firmware_name()
-            -> "opensbi-riscv64-generic-fw_dynamic.bin"（OpenSBI v1.6）
+            -> "opensbi-riscv64-generic-fw_dynamic.bin"（OpenSBI v1.8.1）
             -> 载入 DRAM 基址 0x80000000，M-mode 运行
             -> OpenSBI 再跳转 pflash0 基址 0x20000000（S-mode EDK2）
 ```
@@ -73,7 +73,7 @@ virt 机器创建的外设（hw/riscv/virt.c: virt_machine_init / virt_machine_d
 │   ├── ACLINT SSWI 0x2F00000 have_aclint=false（本场景未实例化）
 │   └── TPM                   未挂 TPM 设备
 └── 固件/存储
-    ├── OpenSBI v1.6          QEMU 默认 fw_dynamic，M-mode @0x80000000
+    ├── OpenSBI v1.8.1          QEMU 默认 fw_dynamic，M-mode @0x80000000
     ├── pflash0               EDK2 RISC-V UEFI code（FV @0x20000000，长 8 MiB）
     ├── pflash1               清零 32 MiB，EDK2 运行期格式化为变量存储
     └── vd0                   GPT 磁盘（p1 FAT32 ESP 64 MiB + p2 ext4 root 4 GiB）
@@ -166,7 +166,7 @@ PCIe INTx swizzle（gpex.c: gpex_swizzle_map_irq_fn / virt.c: create_pcie_irq_ma
 阶段                     执行特权级   关键设备/寄存器/表                     主要数据结构
 ────────────────────────────────────────────────────────────────────────────────────────────
 QEMU reset               M-mode       MROM 0x1000 reset_vec                  fw_dynamic_info64
-OpenSBI v1.6             M-mode       PLIC/CLINT/UART/test/syscon            SBI ecall ABI
+OpenSBI v1.8.1             M-mode       PLIC/CLINT/UART/test/syscon            SBI ecall ABI
   └─ mret -> S-mode       S-mode       pflash0 0x20000000                     fw_dynamic_info64
 EDK2 PEI/DXE             S-mode       FDT @0x9FE00000、fw_cfg、PCIe ECAM      FDT、HOB、EFI tables
   ├─ CpuDxeRiscV64       S-mode       satp(Sv57)、RISCV_EFI_BOOT_PROTOCOL    CSR、GUID 协议
@@ -502,7 +502,7 @@ struct fw_dynamic_info64（include/hw/riscv/boot_opensbi.h）
 ### 3.2 OpenSBI 启动日志中的域/区域/权限
 
 ```text
-OpenSBI v1.6 运行期信息（logs/targets/riscv64/lfs/chapter11-diskboot-boot.log）
+OpenSBI v1.8.1 运行期信息（logs/targets/riscv64/lfs/chapter11-diskboot-boot.log）
 ├── Platform Name           : riscv-virtio,qemu
 ├── Platform Features       : medeleg
 ├── Platform HART Count     : 1
@@ -2633,7 +2633,7 @@ extent 树结构（fs/ext4/ext4_extents.h）
 ## 11. 关键源码位置索引
 
 ```text
-QEMU（src/targets/linx64/qemu-linx/）
+QEMU（src/qemu-11.2.0/）
 ├── hw/riscv/virt.c
 │   ├── virt_memmap[]（82）
 │   ├── virt_flash_create1 / virt_flash_map（117/150）

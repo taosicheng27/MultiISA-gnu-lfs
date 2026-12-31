@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-kernel/v1"
+isa = "aarch64"
+arch = "arm64"
+version = "7.1.8"
+config = "defconfig"
+artifact = "Image"
+boot_image = "boot/Image-7.1.8"
+
+[patchset]
+name = ""
+dir = ""

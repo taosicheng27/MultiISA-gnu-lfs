@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-toolchain/v1"
+isa = "aarch64"
+
+[binutils]
+target = "aarch64-unknown-linux-gnu"
+patches = []
+
+[gcc]
+target = "aarch64-unknown-linux-gnu"
+flags = ["ARMv8-A baseline"]
+patches = []
+
+[gdb]
+target = "aarch64-unknown-linux-gnu"
+patches = []
+
+[glibc]
+dynamic_loader = "ld-linux-aarch64.so.1"
+patches = []
+
+[notes]
+native_host = false
+upstream_arch = true
+notes = "使用 GNU 官方 aarch64 支持；ISA 扩展通过 GCC -march/-mcpu 与探测脚本声明。"

@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-aarch64) + EDK2 AAVMF + GRUB + ext4 根盘源码分析与启动全流程
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 目标：aarch64（LFS 13.1-systemd，Linux 7.1.8，ARMv8-A）
 > 相关脚本：`scripts/lfs/stages/chapter10-kernel.sh`、`chapter10-image.sh`、`chapter11-diskboot.sh`、`chapter11-diskboot-uefi.sh`
 > 相关源码：`src/targets/aarch64/linux-7.1.8/`、`drivers/firmware/efi/libstub/`、`scripts/lfs/rootfs-fix.sh`

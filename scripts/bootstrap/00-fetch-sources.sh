@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从 8 个官方公开仓库检出并校验锁定 40 位 Commit 的上游源码（LLVM / musl / QEMU /
-#          SeaBIOS / OpenSBI / EDK2 及其子项目），按 config/external-sources.tsv 下载校验全部 61 个
-#          官方纯源码包（含五架构统一 linux-7.1.8.tar.xz），叠加 kernel-7.1.8 补丁准备可写源码树
-#          src/targets/linx64/{linux-7.1.8-linx,qemu-linx} 与 src/firmware/{seabios,opensbi,edk2}。
+# 引导构建步骤：从 6 个官方公开仓库检出并校验锁定 40 位 Commit 的上游源码（LLVM / musl / dtc /
+#          SeaBIOS / OpenSBI 1.8.1 / EDK2），按 config/external-sources.tsv 下载校验全部 76 个
+#          官方纯源码包（含五架构统一 linux-7.1.8.tar.xz 与统一 qemu-11.2.0.tar.xz），剔除全部
+#          异构预编译二进制后准备可写源码树 src/qemu-11.2.0、src/targets/linx64/linux-7.1.8-linx
+#          与 src/firmware/{seabios,opensbi,edk2}。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,7 +34,7 @@ if ! printf '#include <zlib.h>\nint main(void){return zlibVersion()==0;}\n' | cc
   die "missing usable zlib development headers/library (-lz)"
 fi
 
-log "== [00] Verifying / fetching 61 official GNU/LFS source tarballs ($LFS_PACKAGES) =="
+log "== [00] Verifying / fetching 76 official GNU/LFS/QEMU source tarballs ($LFS_PACKAGES) =="
 mkdir -p "$LFS_PACKAGES"
 require_file "$EXTERNAL_SOURCES"
 
@@ -92,6 +93,11 @@ fetch_pinned_repo() {
   fi
 
   if [[ ! -d "$dest/.git" ]]; then
+    # Reuse prebuilt vendor/llvm during incremental runs unless --force is set.
+    if [[ "$comp_id" == "llvm-project" ]] && (( FORCE == 0 )) && [[ -x "$LLVM_BIN/clang" ]]; then
+      log "== [00] Reusing existing $LLVM_BIN/clang (skipping llvm-project clone; pass --force to clone) =="
+      return 0
+    fi
     log "== [00] Fetching $comp_id ($url @ $sha) -> $rel =="
     rm -rf "$dest"
     mkdir -p "$dest"
@@ -102,7 +108,7 @@ fetch_pinned_repo() {
     git -C "$dest" checkout --detach FETCH_HEAD
   else
     git -C "$dest" checkout -- .
-    if [[ "$comp_id" != "qemu" && "$comp_id" != "edk2" ]]; then
+    if [[ "$comp_id" != "edk2" ]]; then
       git -C "$dest" clean -fdx
     fi
   fi
@@ -112,7 +118,7 @@ fetch_pinned_repo() {
   log "verified $comp_id @ $actual"
 }
 
-for cid in llvm-project musl qemu seabios opensbi edk2; do
+for cid in llvm-project musl dtc seabios opensbi edk2; do
   fetch_pinned_repo "$cid"
 done
 
@@ -140,16 +146,16 @@ if (( FORCE )) || [[ ! -f "$LINUX_BOOT_TREE/.linx-kernel-patchset-7.1.8-linx.app
   fi
   touch "$LINUX_BOOT_TREE/.linx-kernel-patchset-7.1.8-linx.applied"
 else
+  # Apply any newly added incremental kernel patches (e.g. 0005-linx-kconfig-debug.patch).
+  kernel_patches=()
+  for kp in "$ROOT"/patches/targets/linx64/kernel-7.1.8/*.patch; do
+    [[ -f "$kp" ]] && kernel_patches+=("$kp")
+  done
+  apply_patch_series "linux-7.1.8-linx" "$LINUX_BOOT_TREE" "${kernel_patches[@]}"
   log "reusing patched Linux 7.1.8-linx bootstrap tree: $LINUX_BOOT_TREE"
 fi
 
-purge_qemu_foreign_blobs "$BOOT_REPO/emulator/qemu"
-
-for sp_id in keycodemapdb dtc; do
-  fetch_pinned_repo "$sp_id"
-done
-
-log "== [00] Fetching EDK2 required build submodules locked by tree commit =="
+log "== [00] Verifying EDK2 required build submodules =="
 EDK2_SUBMODULES=(
   BaseTools/Source/C/BrotliCompress/brotli
   MdeModulePkg/Library/BrotliCustomDecompressLib/brotli
@@ -161,8 +167,19 @@ EDK2_SUBMODULES=(
   SecurityPkg/DeviceSecurity/SpdmLib/libspdm
   MdePkg/Library/BaseFdtLib/libfdt
 )
-git_retry 6 "init edk2 submodules" -- \
-  git -C "$BOOT_REPO/firmware/edk2" submodule update --init --depth=1 -- "${EDK2_SUBMODULES[@]}"
+need_edk2_sub=0
+for sm in "${EDK2_SUBMODULES[@]}"; do
+  if [[ -z "$(ls -A "$BOOT_REPO/firmware/edk2/$sm" 2>/dev/null || true)" ]]; then
+    need_edk2_sub=1
+    break
+  fi
+done
+if (( need_edk2_sub )); then
+  git_retry 6 "init edk2 submodules" -- \
+    git -C "$BOOT_REPO/firmware/edk2" submodule update --init --depth=1 -- "${EDK2_SUBMODULES[@]}"
+else
+  log "reusing verified EDK2 submodules in $BOOT_REPO/firmware/edk2"
+fi
 
 log "== [00] Preparing clean writable source trees in src/ =="
 mkdir -p "$(dirname "$KERNEL_SRC")" "$FIRMWARE_SRC_ROOT"
@@ -172,18 +189,13 @@ mkdir -p "$KERNEL_SRC"
 tar -C "$BOOT_REPO/kernel/linux" --exclude='.git' -cf - . | tar -C "$KERNEL_SRC" -xf -
 log "staged clean Linx 7.1.8-linx kernel source tree: $KERNEL_SRC"
 
-QEMU_DST="$GNU_LFS/src/targets/linx64/qemu-linx"
-rm -rf "$QEMU_DST"
-mkdir -p "$QEMU_DST"
-tar -C "$BOOT_REPO/emulator/qemu" --exclude='.git' -cf - . | tar -C "$QEMU_DST" -xf -
-purge_qemu_foreign_blobs "$QEMU_DST"
-qemu_patches=()
-for qp in "$ROOT"/patches/targets/linx64/qemu/*.patch; do
-  [[ -f "$qp" ]] && qemu_patches+=("$qp")
-done
-apply_patch_series "qemu-linx" "$QEMU_DST" "${qemu_patches[@]}"
-touch "$QEMU_DST/.linx-qemu-patches-applied"
-log "staged blob-free patched QEMU source tree: $QEMU_DST"
+rm -rf "$QEMU_SRC" "$GNU_LFS/src/targets/linx64/qemu-linx"
+ensure_qemu_11_2_0_source "$QEMU_SRC"
+leftover_vdso="$(find "$QEMU_SRC/linux-user" -type f -name 'vdso*.so' 2>/dev/null | wc -l)"
+leftover_rom="$(find "$QEMU_SRC/pc-bios" -maxdepth 2 -type f \( -name '*.bin' -o -name '*.rom' -o -name '*.img' -o -name '*.lid' -o -name '*.ndrv' -o -name '*.bz2' -o -name '*.dtb' -o -name 'openbios-*' -o -name 'palcode-*' -o -name 'u-boot*' \) 2>/dev/null | wc -l)"
+(( leftover_vdso == 0 && leftover_rom == 0 )) || \
+  die "foreign blobs remain in $QEMU_SRC (vdso=$leftover_vdso rom=$leftover_rom)"
+log "staged blob-free patched QEMU 11.2.0 source tree: $QEMU_SRC"
 
 for fw in seabios opensbi edk2; do
   rm -rf "$FIRMWARE_SRC_ROOT/$fw"

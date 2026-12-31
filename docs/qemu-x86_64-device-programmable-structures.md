@@ -2,10 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU (LFS-x86_64) EDK2 OVMF + GRUB + ext4 根盘场景：相关设备可编程数据结构源码分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 场景：`qemu-system-x86_64 -machine q35` + EDK2 OVMF pflash（`fw-code.fd`/`fw-vars.fd`）+ GRUB standalone `x86_64-efi` + Linux 7.1.8 `bzImage-7.1.8` EFI stub + ext4 根盘（LFS 13.1-systemd）
 > 主要源码：
-> - QEMU（工作区树，`VERSION=10.2.50`）：`src/targets/linx64/qemu-linx/hw/i386/`、`hw/pci-host/`、`hw/isa/`、`hw/acpi/`、`hw/timer/`、`hw/intc/`、`hw/char/`、`hw/rtc/`、`hw/input/`、`hw/ide/`、`hw/i2c/`、`hw/display/`、`hw/virtio/`、`hw/nvram/`、`hw/smbios/`、`target/i386/`、`include/hw/`、`include/standard-headers/linux/`
+> - QEMU（工作区树，`VERSION=10.2.50`）：`src/qemu-11.2.0/hw/i386/`、`hw/pci-host/`、`hw/isa/`、`hw/acpi/`、`hw/timer/`、`hw/intc/`、`hw/char/`、`hw/rtc/`、`hw/input/`、`hw/ide/`、`hw/i2c/`、`hw/display/`、`hw/virtio/`、`hw/nvram/`、`hw/smbios/`、`target/i386/`、`include/hw/`、`include/standard-headers/linux/`
 > - Linux 7.1.8（x86_64 目标）：`src/targets/x86_64/linux-7.1.8/arch/x86/`、`drivers/firmware/efi/`、`drivers/acpi/`、`drivers/pci/`、`drivers/tty/serial/8250/`、`drivers/input/serio/`、`drivers/rtc/`、`drivers/ata/`、`drivers/i2c/busses/`、`drivers/virtio/`、`drivers/block/`、`drivers/net/`、`fs/ext4/`、`block/partitions/`、`include/acpi/`、`include/uapi/linux/`
 > - 固件/引导：工作区 `vendor/firmware/edk2-x86_64-code.fd`（纯源码构建 EDK2 OVMF code）、`vendor/firmware/edk2-i386-vars.fd`（vars 模板）、`build/targets/x86_64/host/grub-efi/bin/grub-mkstandalone`（纯源码构建 GRUB 2.14，`x86_64-efi`）、`scripts/lfs/stages/chapter11-diskboot-uefi.sh`
 >
@@ -3523,7 +3523,7 @@ i_projid                 0x09C    0                     0
 ## 10. 关键源码位置索引
 
 ```text
-QEMU（src/targets/linx64/qemu-linx/，工作区 VERSION=10.2.50）
+QEMU（src/qemu-11.2.0/，工作区 VERSION=10.2.50）
 ├── hw/i386/pc_q35.c
 │   ├── pc_q35_init()（约 131 行）
 │   ├── pc_q35_machine_options()（约 355 行）

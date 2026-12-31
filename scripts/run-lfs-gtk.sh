@@ -17,7 +17,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
-QEMU="${QEMU:-$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64}"
+QEMU="${QEMU:-$QEMU_SYSTEM}"
 KERNEL="${KERNEL:-$LFS/$TARGET_KERNEL_BOOT_IMAGE}"
 IMAGE="${IMAGE:-$LFS_BUILD/chapter10-image/lfs-linx.img}"
 SNAPSHOT="${SNAPSHOT:-on}"

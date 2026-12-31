@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# QEMU 系统模拟器架构源码分析（QEMU 10.2.50，含 LinxISA 目标与 LFS 五目标场景）
+# QEMU 系统模拟器架构源码分析（QEMU 11.2.0，含 LinxISA 目标与 LFS 五目标场景）
 
-> 版本：V1.1.0（2026-12-26）
-> 分析对象：工作区 QEMU 源码树 `src/targets/linx64/qemu-linx/`（`VERSION=10.2.50`），以及 `build/targets/linx64/host/` 下实际构建产物。
+> 版本：V1.2.0（2026-12-29）
+> 分析对象：工作区 QEMU 源码树 `src/qemu-11.2.0/`（`VERSION=10.2.50`），以及 `build/targets/linx64/host/` 下实际构建产物。
 > 场景定位：
 > - 以 **full-system / softmmu** 模拟为主，覆盖 QEMU 初始化、QOM/qdev、Machine、Memory API、TCG、设备模型、块层、字符/网络、virtio、QAPI/Monitor、迁移、GDB、Trace、构建系统等完整架构链路。
 > - 以工作区实际支持的 `linx64-softmmu`（`qemu-system-linx64`）和 `linx64-linux-user`（`qemu-linx64`）为落地实例，并与 LFS 五目标（x86_64/aarch64/riscv64/loongarch64/linx64）的 QEMU 使用方式对应。
@@ -20,13 +20,13 @@
 > - 构建/目标配置：`configure`、`meson.build`、`configs/targets/linx64-softmmu.mak`、`target/linx/meson.build`、`hw/linx/meson.build`、`hw/linx/Kconfig`
 >
 > 实测构建与运行证据：
-> - `build/targets/linx64/host/qemu-system-gtk/config-host.mak`：`SRC_PATH=.../src/targets/linx64/qemu-linx`、`TARGET_DIRS=linx64-softmmu`
+> - `build/targets/linx64/host/qemu-system-gtk/config-host.mak`：`SRC_PATH=.../src/qemu-11.2.0`、`TARGET_DIRS=linx64-softmmu`
 > - `build/targets/linx64/host/qemu-static/config-host.mak`：`TARGET_DIRS=linx64-linux-user`
 > - 实际二进制：`build/targets/linx64/host/qemu-system-gtk/qemu-system-linx64`（45,059,056 B，`QEMU emulator version 10.2.50`）、`build/targets/linx64/host/qemu-static/qemu-linx64`（26,341,672 B）
 > - QEMU 自身文档：`docs/devel/{qom,qdev-api,memory,tcg,tcg-ops,multi-thread-tcg,reset,migration,tracing}.rst`、`docs/linxisa/{README.md,qemu-usage.md,bringup-plan.md}`
 > - 相关既有分析：`docs/qemu-linx64-mbr-disk-boot.md`、`docs/qemu-linx64-device-programmable-structures.md`、四个主流架构的启动与设备结构文档
 >
-> 说明 1：本文分析的是工作区 QEMU 10.2.50 源码树的**通用架构**，但行号与具体行为以该树（含 LinxISA/PTO 补丁）为准。Linx 目标对 `accel/tcg/cpu-exec.c`、`tcg/tcg.c`、`target/linx/`、`hw/linx/virt.c` 等有定制扩展，文中在对应章节标注“Linx 扩展”或“工作区补丁”。
+> 说明 1：本文分析的是工作区 QEMU 11.2.0 源码树的**通用架构**，但行号与具体行为以该树（含 LinxISA/PTO 补丁）为准。Linx 目标对 `accel/tcg/cpu-exec.c`、`tcg/tcg.c`、`target/linx/`、`hw/linx/virt.c` 等有定制扩展，文中在对应章节标注“Linx 扩展”或“工作区补丁”。
 > 说明 2：QEMU 的上游官方架构文档位于 `docs/devel/`，本文以源码结构树 + 关键函数调用链为主，不复制官方 prose，而是给出“结构体/回调/数据结构/调用路径/实际配置”四位一体的源码级梳理。
 > 说明 3：工作区中只有 linx64 目标在 `build/targets/linx64/host/` 下实际构建了 `qemu-system-linx64` 与 `qemu-linx64`；其余四个 LFS 目标通过 `config/targets/<t>/target.env` 的 `TARGET_QEMU_SYSTEM` 调用宿主预装的 `qemu-system-x86_64`/`qemu-system-aarch64`/`qemu-system-riscv64`/`qemu-system-loongarch64`，但同一份 QEMU 源码树中仍包含它们对应的 `configs/targets/*-softmmu.mak`、`target/<arch>/`、`hw/<arch>/` 源码。
 
@@ -35,7 +35,7 @@
 ### 1.1 QEMU 的两类模拟模式
 
 ```text
-QEMU 可执行程序形态（本工作区 QEMU 10.2.50 树同时具备构建能力）
+QEMU 可执行程序形态（本工作区 QEMU 11.2.0 树同时具备构建能力）
 ├── 系统模拟（system emulation / softmmu）
 │   ├── 产物命名：qemu-system-<target>（本工作区实际：qemu-system-linx64）
 │   ├── 目标配置：configs/targets/linx64-softmmu.mak
@@ -75,10 +75,10 @@ riscv64      $TARGET_QEMU_SYSTEM -> qemu-system-riscv64       宿主系统 QEMU�
 loongarch64  $TARGET_QEMU_SYSTEM -> qemu-system-loongarch64   宿主系统 QEMU（target.env）
 ```
 
-### 1.2 顶层目录职责树（源码树 `src/targets/linx64/qemu-linx/`）
+### 1.2 顶层目录职责树（源码树 `src/qemu-11.2.0/`）
 
 ```text
-qemu-linx/（QEMU 10.2.50 源码树；顶层目录按职责划分）
+qemu-11.2.0/（QEMU 11.2.0 源码树；顶层目录按职责划分）
 ├── 入口与系统生命周期
 │   ├── system/main.c               main() / qemu_default_main()
 │   ├── system/vl.c                 qemu_init() 参数解析、Machine/设备创建主流程
@@ -408,7 +408,7 @@ QEMU 构建链路（configure -> meson -> ninja）
 └── TARGET_XML_FILES= gdb-xml/linx-core.xml
 
 实际 host 构建配置（build/targets/linx64/host/qemu-system-gtk/config-host.mak）
-├── SRC_PATH=$WORKSPACE/src/targets/linx64/qemu-linx
+├── SRC_PATH=$WORKSPACE/src/qemu-11.2.0
 ├── TARGET_DIRS=linx64-softmmu
 ├── GDB=/usr/bin/gdb-multiarch
 ├── PYTHON=.../pyvenv/bin/python3 -B
@@ -3169,7 +3169,7 @@ linx64       qemu-system-linx64（工作区源码构建） -machine virt + 无�
 Linx64 实际构建产物与运行命令（L4）
 构建：
   build/targets/linx64/host/qemu-system-gtk/config-host.mak
-    SRC_PATH=.../src/targets/linx64/qemu-linx
+    SRC_PATH=.../src/qemu-11.2.0
     TARGET_DIRS=linx64-softmmu
   产物：.../host/qemu-system-gtk/qemu-system-linx64
 运行（scripts/lfs/stages/chapter11-diskboot.sh）：

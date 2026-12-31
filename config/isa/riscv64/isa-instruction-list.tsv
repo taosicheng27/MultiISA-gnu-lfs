@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	group	extension	examples	probe	required	notes
+RV-BASE	RV64I base	RV64GC	addi/add/sub/ld/sd/beq/jal/jalr	gcc+binutils+qemu	yes	integer base and control flow
+RV-M	multiply/divide	RV64GC	mul/mulw/div/divu/rem/remu	gcc+binutils+qemu	yes	M extension
+RV-A	atomic	RV64GC	lr.w/sc.w/amoswap.w/amoadd.w/fence	gcc+binutils+gdb	yes	A extension
+RV-F	single-precision float	RV64GC	flw/fsw/fadd.s/fmul.s/fcvt.w.s	gcc+binutils+qemu	yes	F extension
+RV-D	double-precision float	RV64GC	fld/fsd/fadd.d/fmul.d/fcvt.w.d	gcc+binutils+qemu	yes	D extension
+RV-C	compressed instructions	RV64GC	c.addi/c.ld/c.sd/c.j/c.jr	gcc+binutils+qemu	yes	C extension
+RV-ZBA/ZBB/ZBS	optional bitmanip	Zba/Zbb/Zbs(optional)	add.uw/sh1add/sh2add/sh3add/clz/ctz/binv	binutils+gcc -march=rv64gc_zba_zbb_zbs	no	bitmanip extensions
+RV-ZICBOM	optional cache block	Zicbom(optional)	cbo.clean/cbo.flush/cbo.inval	binutils+gcc+kernel	no	cache block management
+RV-V	optional vector	V(optional)	vsetvli/vle32.v/vse32.v/vfadd.vv	binutils+gcc -march=rv64gcv	no	vector extension
+RV-SYSTEM	system/privileged	RV64GC	ecall/ebreak/mret/sret/sfence.vma/csrrs	gcc+kernel+gdb	yes	trap, privilege and CSR

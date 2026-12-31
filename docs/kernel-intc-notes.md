@@ -4,14 +4,14 @@
 
 目标：让 Linux `6.18.8-linx` 内核走 `do_basic_setup()` 正常 `initcall` 驱动初始化路径，摆脱早期 bring-up 阶段 `CONFIG_LINX_INTC=y` 的手工初始化旁路，从而支撑 `systemd 261.2` 与完整 LFS 用户态运行。
 
-> 说明：本文归档早期 `6.18.8-linx` bring-up 阶段 `CONFIG_LINX_INTC=n` 毕业过程中的编译/启动排障根因与补丁设计（该系列修复在 `V1.1.0` 中已完整整合进基于官方 `linux-7.1.8.tar.xz` 的 `patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`，当前工作树为 `src/targets/linx64/linux-7.1.8-linx`、内核映像为 `build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`）；统一多目标构建入口见 [`building.md`](building.md) 与 `scripts/lfs/stages/chapter10-kernel.sh`。
+> 说明：本文归档早期 `6.18.8-linx` bring-up 阶段 `CONFIG_LINX_INTC=n` 毕业过程中的编译/启动排障根因与补丁设计（该系列修复在 `V1.2.0` 中已完整整合进基于官方 `linux-7.1.8.tar.xz` 的 `patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch`，当前工作树为 `src/targets/linx64/linux-7.1.8-linx`、内核映像为 `build/targets/linx64/lfs/boot/vmlinux-7.1.8-linx`）；统一多目标构建入口见 [`building.md`](building.md) 与 `scripts/lfs/stages/chapter10-kernel.sh`。
 
 ## 环境
 
-- 基线内核：`vendor/kernel/vmlinux`（轻量级基线内核）与 `src/targets/linx64/linux-7.1.8-linx`（`V1.1.0` 统一可写工作树；本技术笔记记录最初在早期 bring-up 基线上定位 `CONFIG_LINX_INTC=n` 问题的排障过程，所有修复现已整合入 `patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`）
+- 基线内核：`vendor/kernel/vmlinux`（轻量级基线内核）与 `src/targets/linx64/linux-7.1.8-linx`（`V1.2.0` 统一可写工作树；本技术笔记记录最初在早期 bring-up 基线上定位 `CONFIG_LINX_INTC=n` 问题的排障过程，所有修复现已整合入 `patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch`）
 - 配置：复制 `config/kernel/config-linx-fixed`，把 `CONFIG_LINX_INTC=y` 改为
   `# CONFIG_LINX_INTC is not set`
-- 构建：`scripts/kernel-intc-off.sh`（使用 `vendor/llvm/bin/clang` 23 + `ld.lld` 直接调用内核 `make`）
+- 构建：早期使用独立验证脚本 `scripts/kernel-intc-off.sh`（现已退役，统一由 `scripts/lfs/stages/chapter10-kernel.sh` 使用 `vendor/llvm/bin/clang` 23 + `ld.lld` 承载）
 - 启动：`qemu-system-linx64 -machine virt -kernel vmlinux -initrd proof-initrd`
 - 成功判据：串口出现 `linx_pc_watch: pc=0x10000` 和 `pc=0x10002`
 
@@ -320,7 +320,7 @@ paging request/`sysctl table check failed`，且出现 pc_watch 0x10000/0x10002�
 ## 构建基础设施说明
 
 - 可写内核源码副本：`src/targets/linx64/linux-7.1.8-linx`（由官方 `vendor/lfs13.1sd/linux-7.1.8.tar.xz` 解包并应用补丁）。
-- 补丁：`patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch`（`0001` `arch/linx` 架构层与 `MachineSink`/`linx_lfs_defconfig`/页表拆分；`0002` `timer`/`irqchip`/`virt_uart` 驱动；`0003` Kconfig `LINX_INTC_DRIVER`/`SERIAL_EARLYCON` 与 `LINX_SEXT_RETURN`；`0004` `sbitmap`/`lockref`/`blk-merge`/i32 返回符号扩展规避）。
+- 补丁：`patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch`（`0001` `arch/linx` 架构层与 `MachineSink`/`linx_lfs_defconfig`/页表拆分；`0002` `timer`/`irqchip`/`virt_uart` 驱动；`0003` Kconfig `LINX_INTC_DRIVER`/`SERIAL_EARLYCON` 与 `LINX_SEXT_RETURN`；`0004` `sbitmap`/`lockref`/`blk-merge`/i32 返回符号扩展规避）。
 - 构建目录：`build/targets/linx64/lfs-build/kernel-lfs`（`O=`，由 `chapter10-kernel`
   阶段脚本使用）。
 - 配置来源：`arch/linx/configs/linx_lfs_defconfig`（`savedefconfig` 生成），

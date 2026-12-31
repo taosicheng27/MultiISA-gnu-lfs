@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=./00-env.sh
 source "$ROOT/scripts/00-env.sh"
 
-QEMU="$TARGET_HOST_BUILD_ROOT/qemu-static/qemu-linx64"
+QEMU="$QEMU_USER_STATIC"
 if [[ ! -x "$QEMU" && -x "$QEMU_USER" ]]; then
   QEMU="$QEMU_USER"
 fi

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-registry/v1"
+default = "linx64"
+
+modules = [
+  { name = "x86_64",      path = "config/isa/x86_64",      target = "x86_64" },
+  { name = "aarch64",     path = "config/isa/aarch64",     target = "aarch64" },
+  { name = "riscv64",     path = "config/isa/riscv64",     target = "riscv64" },
+  { name = "loongarch64", path = "config/isa/loongarch64", target = "loongarch64" },
+  { name = "linx64",      path = "config/isa/linx64",      target = "linx64" },
+]

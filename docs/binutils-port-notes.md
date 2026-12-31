@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# Binutils `linx64` 移植技术说明（V1.1.0）
+# Binutils `linx64` 移植技术说明（V1.2.0）
 
-- **适用版本**：[`V1.1.0`](../VERSION)
+- **适用版本**：[`V1.2.0`](../VERSION)
 - **上游基线**：GNU Binutils 2.47（`vendor/lfs13.1sd/binutils-2.47.tar.xz`）
 - **核心补丁**：[`patches/targets/linx64/binutils/0001-linx-port.patch`](../patches/targets/linx64/binutils/0001-linx-port.patch)（38 个文件）
 

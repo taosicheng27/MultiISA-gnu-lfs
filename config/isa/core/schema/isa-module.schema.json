@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Linx LFS ISA module contract (v1)",
+  "type": "object",
+  "description": "每个 config/isa/<isa>/ 子模块必须包含的固定文件契约；脚本 scripts/isa_config.py 与 scripts/isa_coverage.py 按此校验。",
+  "required_files": [
+    "isa.toml",
+    "toolchain.toml",
+    "kernel.toml",
+    "qemu.toml",
+    "boot.toml",
+    "lfs.toml",
+    "conformance.toml",
+    "patches.toml",
+    "isa-config-table.tsv",
+    "isa-instruction-list.tsv",
+    "isa-eval-checklist.tsv"
+  ],
+  "toml_files": [
+    "isa.toml",
+    "toolchain.toml",
+    "kernel.toml",
+    "qemu.toml",
+    "boot.toml",
+    "lfs.toml",
+    "conformance.toml",
+    "patches.toml"
+  ],
+  "files": {
+    "isa.toml": {
+      "schema": "isa-module/v1",
+      "required": [
+        "schema", "isa", "arch_label", "triplet", "build_triplet",
+        "meson_cpu_family", "elf_machine", "dynamic_loader",
+        "dynamic_loader_path", "libdir", "slibdir", "rtlddir",
+        "libc_so_path", "os_name", "os_id", "min_kernel", "linx_overlay"
+      ],
+      "sections": ["profile", "abi"]
+    },
+    "toolchain.toml": {
+      "schema": "isa-toolchain/v1",
+      "required": ["schema", "isa", "binutils", "gcc", "gdb", "glibc", "notes"],
+      "sections": ["binutils", "gcc", "gdb", "glibc", "notes"]
+    },
+    "kernel.toml": {
+      "schema": "isa-kernel/v1",
+      "required": ["schema", "isa", "arch", "version", "config", "artifact", "boot_image"],
+      "sections": ["patchset"]
+    },
+    "qemu.toml": {
+      "schema": "isa-qemu/v1",
+      "required": [
+        "schema", "isa", "qemu_version", "system_target", "user_target",
+        "system_binary", "user_binary", "user_static_binary",
+        "machine", "cpu", "display", "serial", "firmware", "boot_scheme"
+      ],
+      "sections": []
+    },
+    "boot.toml": {
+      "schema": "isa-boot/v1",
+      "required": ["schema", "isa", "scheme", "image_file", "disk_image", "partitions"],
+      "sections": []
+    },
+    "lfs.toml": {
+      "schema": "isa-lfs/v1",
+      "required": ["schema", "isa", "lfs_version", "stages_file", "stage_count"],
+      "sections": ["overrides"]
+    },
+    "conformance.toml": {
+      "schema": "isa-conformance/v1",
+      "required": ["schema", "isa", "target", "level", "probes"],
+      "sections": []
+    },
+    "patches.toml": {
+      "schema": "isa-patches/v1",
+      "required": ["schema", "isa", "target_patch_dir", "common_patch_dirs", "layers", "components"],
+      "sections": ["components"]
+    }
+  },
+  "tables": {
+    "isa-config-table.tsv": {
+      "columns": ["key", "value", "source", "env_var", "required", "notes"],
+      "required_keys": [
+        "triplet", "build_triplet", "meson_cpu_family", "elf_machine",
+        "dynamic_loader", "dynamic_loader_path", "libdir", "slibdir",
+        "rtlddir", "libc_so_path", "kernel_arch", "kernel_config",
+        "kernel_artifact", "kernel_boot_image", "boot_scheme",
+        "image_file", "disk_image", "qemu_system_binary",
+        "qemu_user_binary", "qemu_user_static", "isa_baseline",
+        "isa_extensions", "conformance", "stage_count"
+      ]
+    },
+    "isa-instruction-list.tsv": {
+      "columns": ["id", "group", "extension", "examples", "probe", "required", "notes"],
+      "required_columns": ["id", "group", "extension", "examples", "probe", "required"],
+      "required_extension_rule": "all isa.toml profile.baseline/extensions must appear in extension column (strip '(optional)')"
+    },
+    "isa-eval-checklist.tsv": {
+      "columns": ["id", "level", "category", "item", "check_type", "arg", "expected", "required", "note"],
+      "required_levels": ["L0", "L1", "L2", "L3", "L4"],
+      "check_types": [
+        "config-table-valid", "instruction-list-valid", "config-eq", "file-exists",
+        "file-nonempty", "dir-exists", "stamps-done", "evidence-pass", "file-contains"
+      ]
+    }
+  }
+}

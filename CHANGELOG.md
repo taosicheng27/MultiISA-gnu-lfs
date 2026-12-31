@@ -4,6 +4,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [V1.2.0] - 2026-12-29
+
+### Added
+
+- **LFS 13.1-systemd 有效软件包 100% 全闭环（`73/87` 已安装，`blocked=0`，`missing=0`）**：
+  - 新增 [`patches/targets/linx64/libffi/0001-linx-port.patch`](patches/targets/linx64/libffi/0001-linx-port.patch)（`MIT`），按 `linx64` 块结构 psABI 实现 `ffi_call_asm`、`ffi_closure_asm`、结构体隐式引用传参、自然对齐变参栈与 48 字节运行时闭包 trampoline，打通五架构 `libffi 3.8.0` 与 Python 3.14 `_ctypes`（`CDLL` + `CFUNCTYPE` 回调）；
+  - 新增 [`scripts/lfs/chapter08-perl-python.sh`](scripts/lfs/chapter08-perl-python.sh) 与 [`patches/common/perl/0001-cross-configure-run-try.patch`](patches/common/perl/0001-cross-configure-run-try.patch)，在宿主机侧按需构建共享 `Perl 5.44.0` / `Python 3.14.7` 引导解释器，进而完成五架构目标端交叉构建 `Perl 5.44.0`、`Python 3.14.7`、`autoconf 2.73`、`automake 1.18.1`、`libtool 2.6.2` 及 7 个官方 Python 打包栈模块（`flit_core`、`packaging`、`wheel`、`jinja2`、`setuptools`、`markupsafe`、`meson`）；
+  - 在 [`scripts/lfs/chapter08-extra-packages.sh`](scripts/lfs/chapter08-extra-packages.sh) 中增补 `elfutils 0.195`、`gettext 1.0`、`libpipeline 1.5.8`、`ninja 1.13.2`；五架构 `make lfs-completeness` 全部达成 **73/87（总体 83.9%，有效覆盖率 100.0%，73/73）**，客户机生态验收 `make lfs-ecosystem-test` 扩展至 **50/50 PASS**。
+- **五指令集声明式 ISA 配置管理与 L0–L4 覆盖度审计子系统（`config/isa/`）**：
+  - 新增五架构模块化 TOML/TSV 配置树 `config/isa/{core,x86_64,aarch64,riscv64,loongarch64,linx64}/`（含 `isa-config-table.tsv`、`isa-instruction-list.tsv`、`isa-eval-checklist.tsv` 及 `abi/toolchain/kernel/boot/qemu/rootfs/patches.toml`）与目标索引 `config/targets/<t>/isa.toml`；
+  - 新增 [`scripts/isa_config.py`](scripts/isa_config.py)（`make isa-config-check`，纳入 `make static-check` 离线门禁）与 [`scripts/isa_coverage.py`](scripts/isa_coverage.py)（`make isa-coverage`，五目标 L0–L4 评估项覆盖率均达 **100%**）。
+- **QEMU 路径一致性门禁与有界冷启动重试治理**：
+  - 新增 [`scripts/check-qemu-paths.sh`](scripts/check-qemu-paths.sh)（`make qemu-paths-check`）、[`scripts/qemu-boot-retry.sh`](scripts/qemu-boot-retry.sh) 与 [`tests/test-qemu-paths.sh`](tests/test-qemu-paths.sh)（`make qemu-paths-test` **4/4 PASS**），统一规范五目标动态/静态 QEMU 路径契约并提供带 Oops/panic 致命检测的有界冷启动重试。
+
+### Changed
+
+- **五架构模拟器统一升级至官方纯源码包 `qemu-11.2.0.tar.xz` 与纯源码 `OpenSBI v1.8.1`**：
+  - 从 `config/upstream-repos.tsv` 移除外部 `LinxISA/qemu.git`、`keycodemapdb` 与 `linx-isa` Git 仓库（锁定仓库由 8 个精简至 **6 个**），将官方 `qemu-11.2.0.tar.xz` 与 14 个新增 LFS 生态源码包纳入 [`config/external-sources.tsv`](config/external-sources.tsv)（SHA-256 锁定纯源码包由 61 个扩充至 **76 个**，继续严格保持 100% 零预编译二进制）；
+  - 将原 `linx64` QEMU 补丁集迁移升级为 [`patches/bootstrap/qemu-11.2.0/0001..0008-*.patch`](patches/bootstrap/qemu-11.2.0/)（新增 `0007-linx-clz-field-width.patch` 修复窄位宽 `CLZ` 指令计数偏移，新增 `0008-linx-irq-ipending-atomic.patch` 使用 `qatomic_*` 修复 `LINX_SSR_IPENDING` 并发竞态），新增 [`scripts/build-qemu-unified.sh`](scripts/build-qemu-unified.sh)（`make qemu-unified`）一次编译五架构 10 个动态模拟器至 `build/host/qemu-11.2.0/` 并同步至 `vendor/qemu/bin/`，静态用户态模拟器统一为五目标对称路径 `build/targets/<t>/host/qemu-static/qemu-<arch>`；
+  - `riscv64` M-mode 引导固件升级至纯源码构建的 **OpenSBI `v1.8.1`**（Commit `74434f255873d74e56cc50aa762d1caf24c099f8`）；`linx64` 内核新增 [`patches/targets/linx64/kernel-7.1.8/0005-linx-kconfig-debug.patch`](patches/targets/linx64/kernel-7.1.8/0005-linx-kconfig-debug.patch)（全仓标准补丁总数 **37 个**）。
+- **多架构工具链与 `chroot` 细节加固**：
+  - `chapter06-gcc-pass2.sh` 将 glibc 启动对象（`crt1.o`/`Scrt1.o`/`rcrt1.o` 等）同步至目标原生 GCC 搜索目录，修复 `riscv64` (`lib64/lp64d`) 与 `loongarch64` (`lib64`) 客户机原生 `-static-pie` 链接；
+  - `chapter06-ncurses.sh` 与 `rootfs-fix.sh` 清理 `.pc` 文件中的 `-pie` 标志污染；`tests/test-chroot-dynamic.sh` 补齐 `libzstd.so.1` 以支持 `chroot` 内原生 GDB 18.1 运行（**9/9 PASS**）；移除已退役的历史过渡脚本 `scripts/kernel-intc-off.sh`。
+
+[V1.2.0]: https://github.com/taosicheng27/MultiISA-gnu-lfs/releases/tag/V1.2.0
+
 ## [V1.1.0] - 2026-12-26
 
 ### Added

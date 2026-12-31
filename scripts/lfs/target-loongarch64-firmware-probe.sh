@@ -12,8 +12,8 @@
 #                   (a) 无 -bios：-kernel 直接装载 Linux LoongArch Image
 #                       （64 字节 MZ/PE 头 + linux_pe_magic，可 EFI zboot 压缩），
 #                       无 SBI 类固件层；
-#                   (b) -bios <EDK2 UEFI>：外部固件 /usr/share/qemu-efi-loongarch64/
-#                       QEMU_EFI.fd，QEMU 通过 fw_cfg 把 kernel/cmdline/initrd 交给
+#                   (b) -bios <EDK2 UEFI>：工作区纯源码固件 vendor/firmware/
+#                       edk2-loongarch64-code.fd，QEMU 通过 fw_cfg 把 kernel/cmdline/initrd 交给
 #                       固件，由 EFI stub 启动内核。
 #   linx64      : patched QEMU virt 直接加载 ELF（-bios none）
 set -euo pipefail
@@ -51,21 +51,22 @@ else
   bad "loongarch virt -bios default: unexpected output: $(printf '%s\n' "$def_out" | head -1)"
 fi
 
-# 2. 外部 EDK2 UEFI 固件（可选启动路径）
-EFI_DIR="/usr/share/qemu-efi-loongarch64"
-if [[ -f "$EFI_DIR/QEMU_EFI.fd" ]]; then
-  ok "EDK2 LoongArch UEFI firmware present: $EFI_DIR/QEMU_EFI.fd ($(stat -c '%s' "$EFI_DIR/QEMU_EFI.fd") bytes)"
-  [[ -f "$EFI_DIR/QEMU_VARS.fd" ]] && ok "EDK2 vars template present: $EFI_DIR/QEMU_VARS.fd"
-  efi_out="$(timeout --foreground 3s "$QEMU" -machine virt -bios "$EFI_DIR/QEMU_EFI.fd" -m 128M \
+# 2. 工作区纯源码 EDK2 LoongArch UEFI 固件（vendor/firmware/edk2-loongarch64-code.fd）
+EFI_CODE="$FIRMWARE_DIR/edk2-loongarch64-code.fd"
+EFI_VARS="$FIRMWARE_DIR/edk2-loongarch64-vars.fd"
+if [[ -f "$EFI_CODE" ]]; then
+  ok "pure-source EDK2 LoongArch UEFI firmware present: $EFI_CODE ($(stat -c '%s' "$EFI_CODE") bytes)"
+  [[ -f "$EFI_VARS" ]] && ok "pure-source EDK2 vars template present: $EFI_VARS"
+  efi_out="$(timeout --foreground 3s "$QEMU" -machine virt -bios "$EFI_CODE" -m 128M \
     -display none -monitor none -serial stdio </dev/null 2>&1 || true)"
   printf '%s\n' "$efi_out" | head -8 >>"$LOG"
-  if printf '%s\n' "$efi_out" | grep -qE 'PROGRESS CODE|InitializeExceptions|UEFI|EDK'; then
-    ok "loongarch virt -bios QEMU_EFI.fd -> EDK2 UEFI firmware runs (fw_cfg -> EFI stub path)"
+  if printf '%s\n' "$efi_out" | grep -qE 'PROGRESS CODE|InitializeExceptions|UEFI|EDK|BdsDxe'; then
+    ok "loongarch virt -bios edk2-loongarch64-code.fd -> pure-source EDK2 UEFI firmware runs"
   else
-    bad "loongarch virt -bios QEMU_EFI.fd: no EDK2/UEFI output"
+    bad "loongarch virt -bios edk2-loongarch64-code.fd: no EDK2/UEFI output"
   fi
 else
-  info "EDK2 LoongArch firmware not installed at $EFI_DIR/QEMU_EFI.fd"
+  info "pure-source EDK2 LoongArch firmware not yet built at $EFI_CODE"
 fi
 
 # 3. -kernel 直启要求 LoongArch Linux Image（MZ/PE 头）；非 Image 文件被拒绝

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-module/v1"
+isa = "linx64"
+arch_label = "linx64"
+triplet = "linx64-unknown-linux-gnu"
+build_triplet = "x86_64-pc-linux-gnu"
+meson_cpu_family = "riscv64"
+elf_machine = "0xe9"
+dynamic_loader = "ld-linux-linx64.so.1"
+dynamic_loader_path = "/lib/ld-linux-linx64.so.1"
+libdir = "/usr/lib"
+slibdir = "/lib"
+rtlddir = "/lib"
+libc_so_path = "/lib/libc.so.6"
+os_name = "Linx LFS"
+os_id = "linx-lfs"
+min_kernel = "5.4"
+linx_overlay = true
+
+[profile]
+baseline = "LinxISA v0.58.6"
+extensions = ["block-isa", "C.BSTART", "linx-blockify", "PTO-note-184B", "A1-full-form", "A3-v0.59.2-obsolete-reject"]
+
+[abi]
+data_model = "LP64"
+endian = "little"

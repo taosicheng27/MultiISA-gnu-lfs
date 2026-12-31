@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 目标锁：linx64（默认目标，V1.1.0 统一布局，L4）
+# 目标锁：linx64（默认目标，V1.2.0 统一布局，L4）
 # 全局共享版本见 ../../components.lock；本文件只记录目标专属项。
 target:
   name: "linx64"

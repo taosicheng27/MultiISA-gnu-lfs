@@ -223,7 +223,23 @@ if [[ -f "$LFS_STAMPS/chapter08/bc.done" || "${REQUIRE_LFS_ECOSYSTEM:-0}" == 1 ]
     "$STAGE_DIR/usr/bin/bc" \
     "$STAGE_DIR/usr/bin/bison" \
     "$STAGE_DIR/usr/bin/bzip2" \
+    "$STAGE_DIR/usr/bin/eu-readelf" \
     "$STAGE_DIR/usr/bin/flex" \
+    "$STAGE_DIR/usr/bin/gettext" \
+    "$STAGE_DIR/usr/bin/msgfmt" \
+    "$STAGE_DIR/usr/bin/ninja" \
+    "$STAGE_DIR/usr/bin/perl" \
+    "$STAGE_DIR/usr/bin/python3.14" \
+    "$STAGE_DIR/usr/bin/autoconf" \
+    "$STAGE_DIR/usr/bin/automake" \
+    "$STAGE_DIR/usr/bin/libtool" \
+    "$STAGE_DIR/usr/bin/meson" \
+    "$STAGE_DIR/usr/bin/wheel" \
+    "$STAGE_DIR/usr/lib/python3.14/site-packages/flit_core/__init__.py" \
+    "$STAGE_DIR/usr/lib/python3.14/site-packages/packaging/__init__.py" \
+    "$STAGE_DIR/usr/lib/python3.14/site-packages/setuptools/__init__.py" \
+    "$STAGE_DIR/usr/lib/python3.14/site-packages/jinja2/__init__.py" \
+    "$STAGE_DIR/usr/lib/python3.14/site-packages/markupsafe/__init__.py" \
     "$STAGE_DIR/usr/bin/less" \
     "$STAGE_DIR/usr/bin/pkgconf" \
     "$STAGE_DIR/usr/bin/sqlite3" \
@@ -233,6 +249,13 @@ if [[ -f "$LFS_STAMPS/chapter08/bc.done" || "${REQUIRE_LFS_ECOSYSTEM:-0}" == 1 ]
     "$STAGE_DIR/usr/sbin/e2fsck" \
     "$STAGE_DIR/usr/sbin/mke2fs" \
     "$STAGE_DIR/usr/lib/libbz2.so" \
+    "$STAGE_DIR/usr/lib/libbz2.so.1.0" \
+    "$STAGE_DIR/usr/lib/libelf.so" \
+    "$STAGE_DIR/usr/lib/libdw.so" \
+    "$STAGE_DIR/usr/lib/libpipeline.so" \
+    "$STAGE_DIR/usr/lib/libffi.so" \
+    "$STAGE_DIR/usr/lib/libffi.a" \
+    "$STAGE_DIR/usr/include/ffi.h" \
     "$STAGE_DIR/usr/lib/libreadline.so" \
     "$STAGE_DIR/usr/lib/libgdbm.so" \
     "$STAGE_DIR/usr/lib/libsqlite3.so" \

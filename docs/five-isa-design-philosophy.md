@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # 五种指令集设计哲学比较分析（x86_64 / AArch64 / RISC-V / LoongArch / LinxISA）
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 比较对象：本工作区 LFS 五目标对应的五种指令集：
 > - `x86_64`（AMD64 / Intel 64，CISC 增量演化）
 > - `aarch64`（ARMv8-A/AArch64，固定宽度 RISC 产品化架构）
@@ -12,7 +12,7 @@
 >
 > 分析立场：
 > - 不是做“谁更强”的性能排名，而是分析每种 ISA 在**历史约束、抽象边界、复杂度分配、兼容策略、扩展机制、生态治理**上的不同选择，以及这些选择如何反向塑造编译器、操作系统、模拟器和软件生态。
-> - 以工作区可验证材料为依据：五目标 `config/targets/<t>/target.env`、五个 `arch/*/include/asm` 内核头文件、QEMU `target/{i386,arm,riscv,loongarch,linx}`、Linx ISA JSON `vendor/isa/linxisa-v0.58.json`、`docs/psabi/linx64-elf-abi.md`、`docs/architecture.md`、`docs/binutils-port-notes.md`、`src/targets/linx64/qemu-linx/docs/linxisa/*`、既有五目标启动/设备/架构文档。
+> - 以工作区可验证材料为依据：五目标 `config/targets/<t>/target.env`、五个 `arch/*/include/asm` 内核头文件、QEMU `target/{i386,arm,riscv,loongarch,linx}`、Linx ISA JSON `vendor/isa/linxisa-v0.58.json`、`docs/psabi/linx64-elf-abi.md`、`docs/architecture.md`、`docs/binutils-port-notes.md`、`src/qemu-11.2.0/docs/linxisa/*`、既有五目标启动/设备/架构文档。
 >
 > 证据说明：
 > - 对 x86_64/AArch64/RISC-V/LoongArch，公开 ISA 规范事实与工作区 Linux 内核头文件/QEMU 目标源码交叉印证（如 `struct pt_regs`、ELF machine、动态加载器、页表/CSR 定义）。
@@ -253,7 +253,7 @@ RISC-V 核心设计特征（与工作区证据对应）
 └── 工作区场景：
     ├── 目标注释：`riscv64（RV64GC / lp64d）`
     ├── 内核 7.1.8 `defconfig` -> Image-7.1.8
-    ├── QEMU RISC-V virt 需要 M-mode OpenSBI（QEMU 内置 default OpenSBI v1.6）
+    ├── QEMU RISC-V virt 需要 M-mode OpenSBI（QEMU 内置 default OpenSBI v1.8.1）
     ├── L4：OpenSBI + RISC-V EDK2 UEFI + GRUB `riscv64-efi` + ext4
     └── 动态加载器 `/lib/ld-linux-riscv64-lp64d.so.1`，ELF machine 0xf3
 ```
@@ -993,7 +993,7 @@ x86_64      0x3e          x86_64-lfs-linux-gnu /                         linux-7
                           ld-linux-x86-64.so.2                           bzImage-7.1.8                   GRUB x86_64-efi + ext4
 aarch64     0xb7          aarch64-unknown-linux-gnu /                    linux-7.1.8 defconfig           QEMU virt -cpu max + AAVMF
                           ld-linux-aarch64.so.1                          Image-7.1.8                     pflash + GRUB arm64-efi + ext4
-riscv64     0xf3          riscv64-unknown-linux-gnu /                    linux-7.1.8 defconfig           QEMU virt + OpenSBI v1.6 +
+riscv64     0xf3          riscv64-unknown-linux-gnu /                    linux-7.1.8 defconfig           QEMU virt + OpenSBI v1.8.1 +
                           ld-linux-riscv64-lp64d.so.1                    Image-7.1.8                     RISC-V EDK2 UEFI + GRUB +
                                                                                                          ext4
 loongarch64 0x102         loongarch64-unknown-linux-gnu /                linux-7.1.8 defconfig           QEMU virt + EDK2 LoongArch64
@@ -1029,7 +1029,7 @@ Linx64 在五个目标中“最特殊”的工程事实
 ├── TARGET_MESON_CPU_FAMILY=riscv64（构建/工具链复用 RISC-V 家族形状，
 │   但 ELF machine=0xe9，QEMU target=linx）
 ├── 同源 7.1.8 内核（7.1.8-linx 补丁栈）+ linx_lfs_defconfig（其他目标 7.1.8 defconfig）
-├── 独立 QEMU 源码树 `src/targets/linx64/qemu-linx`（含 target/linx、
+├── 独立 QEMU 源码树 `src/qemu-11.2.0`（含 target/linx、
 │   hw/linx/virt、块/Tile/PTO 扩展），并构建 qemu-system-linx64/qemu-linx64
 ├── 独立 binutils 2.47/GCC 16.2/glibc 2.44/LLVM 23 移植与补丁
 ├── 独立 C ABI（block ABI、soft-float、aggregate byval/sret、varargs 全栈、
@@ -1347,7 +1347,7 @@ LinxISA
 │   │   loongarch.h（CSR_CRMD/PRMD/EUEN/ECFG/ESTAT/ERA/BADV/EENTRY/TLB/PGDL/PGDH/PWCTL）；
 │   │   cpu.h（LSX/LASX/LBT/LVZ/PTW/CSR 等 CPU_FEATURE）
 │   └── linx64：src/targets/linx64/linux-7.1.8-linx/arch/linx/include/asm/ssr.h、
-│       ptrace.h、pgtable-bits.h、block_head.h；qemu-linx/target/linx/{cpu.h,cpu.c,translate.c,helper.c}
+│       ptrace.h、pgtable-bits.h、block_head.h；src/qemu-11.2.0/target/linx/{cpu.h,cpu.c,translate.c,helper.c}
 ├── LinxISA 规范/ABI/实现证据
 │   ├── vendor/isa/linxisa-v0.58.json：
 │   │   ├── instruction_count=773；编码分布 16:38 / 32:341 / 48:200 / 64:194
@@ -1371,9 +1371,9 @@ LinxISA
 │   │   └── §9 note（PTO 184B/0.58.6 JSON/relocation/PLT）
 │   ├── docs/architecture.md（ISA 生成器/blockify/glibc/内核/QEMU/测试）
 │   ├── docs/binutils-port-notes.md（773 forms 差分、块头/原子/伪指令/note）
-│   ├── docs/linx20261026-resource-assessment.md（v0.58.6 773 forms/AVS/Sail 历史）
+│   ├── config/isa/linxisa-v0.58.json（v0.58.6 773 指令形式机器规范表）
 │   ├── docs/linx-lfs-industry-academia-value.md（垂直栈/教学科研价值）
-│   ├── src/targets/linx64/qemu-linx/docs/linxisa/
+│   ├── src/qemu-11.2.0/docs/linxisa/
 │   │   ├── README.md（目标/virt 机器/寄存器/调试）
 │   │   ├── pto-tile-support.md（VEC/SFU/TLSU/CUBE/Tile/Shared/Core4/fail-closed）
 │   │   └── bringup-plan.md（Linux bring-up 阶段/NOMMU→MMU/SMP 计划/跨模型）
@@ -1381,7 +1381,7 @@ LinxISA
 │       （Linx CPU/SSR/ACR/Tile/QEMU 实现细节）
 └── 主流四 ISA 事实/生态证据
     ├── Linux arch/{x86,arm64,riscv,loongarch} 头文件/配置（上面已列）
-    ├── QEMU src/targets/linx64/qemu-linx/target/{i386,arm,riscv,loongarch,linx}
+    ├── QEMU src/qemu-11.2.0/target/{i386,arm,riscv,loongarch,linx}
     ├── docs/qemu-{x86_64,aarch64,riscv64,loongarch64}-*.md
     └── docs/conformance-matrix.md / multi-target-*.md（L4 五目标矩阵）
 ```

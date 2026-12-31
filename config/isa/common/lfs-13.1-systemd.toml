@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "lfs-baseline/v1"
+lfs_version = "13.1-systemd"
+gnu_source_root = "vendor/lfs13.1sd"
+target_count = 5
+stage_count = 31
+global_components = "config/components.lock"
+policy_file = "config/versions.env"
+stages_root = "scripts/lfs/stages"
+stage_plan_root = "config/targets"

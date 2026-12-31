@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从官方 linux-7.1.8 + patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch
+# 引导构建步骤：从官方 linux-7.1.8 + patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch
 #          与 config/kernel/config-linx-fixed（CONFIG_LINX_INTC=n、CONFIG_LINX_INTC_DRIVER=y、
 #          CONFIG_DEBUG_INFO_NONE=y）编译生成路径中性 Baseline-Kernel（vendor/kernel/vmlinux）。
 set -euo pipefail

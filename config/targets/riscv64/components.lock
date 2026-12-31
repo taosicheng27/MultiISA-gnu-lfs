@@ -14,7 +14,7 @@ target:
   libdir: "/usr/lib"
   slibdir: "/lib64/lp64d"
   rtlddir: "/lib"
-  boot_firmware: "OpenSBI v1.6 + RISC-V EDK2 UEFI pflash (edk2-riscv-code.fd) + GRUB standalone riscv64-efi"
+  boot_firmware: "OpenSBI v1.8.1 + RISC-V EDK2 UEFI pflash (edk2-riscv-code.fd) + GRUB standalone riscv64-efi"
   patch_dir: "patches/targets/riscv64"
   layout: "isolated (build/targets/riscv64, logs/targets/riscv64)"
   conformance: "L4"

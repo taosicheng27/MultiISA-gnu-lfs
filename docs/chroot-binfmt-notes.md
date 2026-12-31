@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
-# `binfmt_misc` + `chroot` 无特权动态执行环境技术说明（V1.1.0）
+# `binfmt_misc` + `chroot` 无特权动态执行环境技术说明（V1.2.0）
 
-- **适用版本**：[`V1.1.0`](../VERSION)
+- **适用版本**：[`V1.2.0`](../VERSION)
 - **核心脚本**：[`scripts/lfs/stages/chapter07-chroot.sh`](../scripts/lfs/stages/chapter07-chroot.sh)、[`scripts/install-binfmt.sh`](../scripts/install-binfmt.sh)、[`scripts/build-qemu-static.sh`](../scripts/build-qemu-static.sh)、[`tests/test-chroot-dynamic.sh`](../tests/test-chroot-dynamic.sh)
 
 本文说明在宿主机 `chroot` 根文件系统环境中，通过 Linux `binfmt_misc` 与纯源码构建的静态用户态模拟器 `qemu-linx64`（`build/targets/linx64/host/qemu-static/qemu-linx64`）透明执行 `linx64` 静态/动态 ELF 二进制、目标端原生 GCC/GDB/Vim 工具及多进程信号控制流的实现机制。
@@ -47,7 +47,7 @@ acrc  SCT_SYS
 C.BSTOP
 ```
 
-该修正固化于 [`patches/targets/linx64/qemu/0001-linux-user-sigtramp-a7.patch`](../patches/targets/linx64/qemu/0001-linux-user-sigtramp-a7.patch)，由 `scripts/build-qemu-static.sh` 自动应用并构建 `build/targets/linx64/host/qemu-static/qemu-linx64`。
+该修正固化于 [`patches/bootstrap/qemu-11.2.0/0003-linx-linux-user.patch`](../patches/bootstrap/qemu-11.2.0/0003-linx-linux-user.patch)，由 `scripts/build-qemu-static.sh` 自动应用并构建 `build/targets/linx64/host/qemu-static/qemu-linx64`。
 
 ---
 

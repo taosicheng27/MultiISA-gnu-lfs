@@ -44,7 +44,7 @@ opensbi_bin="$(ls $FIRMWARE_DIR/opensbi-riscv64-generic-fw_dynamic.bin 2>/dev/nu
 if [[ -n "$opensbi_bin" ]]; then
   ok "QEMU OpenSBI firmware present: $opensbi_bin -> $(readlink -f "$opensbi_bin")"
 else
-  info "no $FIRMWARE_DIR/opensbi-riscv64-generic-fw_dynamic.bin (QEMU may embed OpenSBI)"
+  bad "missing pure-source OpenSBI firmware: $FIRMWARE_DIR/opensbi-riscv64-generic-fw_dynamic.bin"
 fi
 
 bios_out="$(timeout --foreground 3s "$QEMU" -machine virt -bios default -m 128M \

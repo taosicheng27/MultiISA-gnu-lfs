@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-qemu/v1"
+isa = "linx64"
+qemu_version = "11.2.0"
+system_target = "linx64-softmmu"
+user_target = "linx64-linux-user"
+system_binary = "build/host/qemu-11.2.0/qemu-system-linx64"
+user_binary = "build/host/qemu-11.2.0/qemu-linx64"
+user_static_binary = "build/targets/linx64/host/qemu-static/qemu-linx64"
+machine = "virt"
+cpu = "linx"
+display = "gtk"
+serial = "vc"
+firmware = "none (built-in MBR disk boot ROM)"
+boot_scheme = "mbr-disk-boot-rom"
+
+[notes]
+model_include = ""
+source_patch_dir = "patches/bootstrap/qemu-11.2.0"
+notes = "GTK/VTE 串口输入竞态修复（移除 linx_uart_read data/status read 的 qemu_chr_fe_accept_input 调用）已固化在 patches/bootstrap/qemu-11.2.0/0006-linx-uart-vte-input-race.patch；CLZ 字段宽度计算修复固化在 0007-linx-clz-field-width.patch；五架构统一构建脚本：scripts/build-qemu-unified.sh。"

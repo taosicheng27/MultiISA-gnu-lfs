@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-boot/v1"
+isa = "linx64"
+scheme = "mbr-disk-boot-rom"
+image_file = "lfs-linx.img"
+disk_image = "lfs-linx-disk.img"
+partitions = "MBR: p1 raw ELF kernel LBA=2048 sectors=131072 ; p2 ext4 root LBA=133120 sectors=8388608"
+firmware_code = ""
+firmware_vars = ""
+grub_format = ""
+efi_name = ""
+cmdline = "lpj=1000000 loglevel=2 console=ttyS0 earlycon panic=-1 root=/dev/vda2 rw init=/sbin/init"

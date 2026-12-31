@@ -2,9 +2,9 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # QEMU / Bochs / gem5 源代码面向对象架构对比分析
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 对比对象：
-> - **QEMU**：工作区源码树 `src/targets/linx64/qemu-linx/`（`VERSION=10.2.50`）
+> - **QEMU**：工作区源码树 `src/qemu-11.2.0/`（`VERSION=10.2.50`）
 > - **Bochs**：官方公开源码树 `bochs-emu/Bochs`（参考 3.1 发布；工作区未保留源码）
 > - **gem5**：官方公开源码树 `gem5/gem5`（stable/最新文档；工作区未保留源码）
 >
@@ -2374,7 +2374,7 @@ ISA                              src/arch/<isa>/                                
 ```text
 事实/数字                          值/内容                                      来源
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-QEMU 版本                          10.2.50                                      qemu-linx/VERSION
+QEMU 版本                          10.2.50                                      qemu-11.2.0/VERSION
 QEMU Linx 系统/用户态产物          qemu-system-linx64（45,059,056 B）/           build/targets/linx64/host/
                                     qemu-linx64（26,341,672 B）
 QEMU QOM 基础                       Object/ObjectClass/TypeInfo/TypeImpl/         include/qom/object.h、qom/object.c

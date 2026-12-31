@@ -5,9 +5,9 @@ ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: help version static-check bootstrap-source bootstrap-release bootstrap-verify \
-        check env-check targets-check lfs relocate release release-deps release-verify \
+        check env-check isa-config-check isa-coverage targets-check lfs relocate release release-deps release-verify \
         ext-fetch assets isa demos note-check note-fix pto-note-test \
-        qemu-static qemu-system qemu-system-gtk run-gtk firmware grub-efi kernel-intc-off \
+        qemu-static qemu-system qemu-system-gtk qemu-unified qemu-paths-check qemu-paths-test run-gtk firmware grub-efi \
         clean-logs archive-logs binutils binutils-test isa-forms-test isa-profile-test \
         gdb gdb-test gdb-target gdbserver gdbserver-test qemu-gdbstub-test \
         gcc gcc-test cxx-eh-test dynamic-test static-pie-test tls-test chroot-test \
@@ -20,13 +20,17 @@ help:
 	@printf '%s\n' \
 	  'make version               显示当前工程版本号（VERSION）' \
 	  'make static-check          离线静态合规门禁（策略/五目标隔离/补丁头/SPDX/零二进制源/零路径泄漏）' \
-	  'make bootstrap-source      从官方锁定 Commit 与 61 个官方纯源码包全量构建五架构依赖与虚拟固件' \
+	  'make bootstrap-source      从官方锁定 Commit 与 76 个官方纯源码包全量构建五架构依赖与虚拟固件' \
 	  'make bootstrap-release     从 GitHub Release 下载校验 5 个模块化基础依赖归档包' \
 	  'make bootstrap-verify      对比源码引导产物与参考基线的一致性（test-bootstrap-equivalence.sh）' \
 	  'make release-deps          打包并审计供 --from-release 使用的 5 个模块化依赖归档包' \
 	  'make release               生成当前版本分卷 repro 包与已完成 L4 目标的 target-<arch> 归档包' \
 	  'make release-verify        校验 release/ 下的模块化依赖包或分卷发布包与路径中性' \
-	  'make env-check             运行工作区策略、五目标隔离与磁盘预算检查' \
+	  'make env-check             运行工作区策略、五目标隔离、ISA 配置、QEMU 路径与磁盘预算检查' \
+	  'make isa-config-check      五指令集声明式配置子模块一致性校验（config/isa/<isa> 与 target.env）' \
+	  'make isa-coverage          五指令集 L0-L4 覆盖度评测（输出 logs/isa-coverage.{tsv,json}）' \
+	  'make qemu-unified          从纯源码一次编译五架构 10 个 QEMU 11.2.0 模拟器（零预编译 blob）' \
+	  'make qemu-paths-check      校验五目标动态/静态 QEMU 11.2.0 规范路径' \
 	  'make targets-check         五指令集（x86_64/aarch64/riscv64/loongarch64/linx64）路径/三元组/阶段校验' \
 	  'make lfs [TARGET=linx64]   按目标执行 31 个 LFS 阶段（支持 RUN_LFS_ARGS="--only ..."）' \
 	  'make relocate              异地目录移动后同步五目标已构建工具链 specs 与元数据路径' \
@@ -49,13 +53,22 @@ static-check:
 	bash "$(ROOT)/scripts/check-policy.sh" --static
 	bash "$(ROOT)/scripts/check-assets.sh" --static
 	bash "$(ROOT)/scripts/check-targets.sh"
+	python3 "$(ROOT)/scripts/isa_config.py" validate
 
 check: env-check assets note-check isa binutils-test isa-forms-test isa-profile-test gcc-test cxx-eh-test dynamic-test static-pie-test tls-test
 
 env-check:
 	bash "$(ROOT)/scripts/check-policy.sh"
 	bash "$(ROOT)/scripts/check-targets.sh"
+	bash "$(ROOT)/scripts/check-qemu-paths.sh"
+	python3 "$(ROOT)/scripts/isa_config.py" validate
 	bash "$(ROOT)/scripts/check-disk-usage.sh"
+
+isa-config-check:
+	python3 "$(ROOT)/scripts/isa_config.py" validate
+
+isa-coverage:
+	python3 "$(ROOT)/scripts/isa_coverage.py" check --write
 
 targets-check:
 	bash "$(ROOT)/scripts/check-targets.sh"
@@ -130,13 +143,19 @@ qemu-static:
 qemu-system-gtk:
 	bash "$(ROOT)/scripts/build-qemu-system-gtk.sh"
 
-qemu-system: qemu-system-gtk
+qemu-unified:
+	bash "$(ROOT)/scripts/build-qemu-unified.sh"
+
+qemu-paths-check:
+	bash "$(ROOT)/scripts/check-qemu-paths.sh" --require
+
+qemu-paths-test:
+	bash "$(ROOT)/tests/test-qemu-paths.sh"
+
+qemu-system: qemu-unified
 
 run-gtk:
 	bash "$(ROOT)/scripts/run-lfs-gtk.sh"
-
-kernel-intc-off:
-	bash "$(ROOT)/scripts/kernel-intc-off.sh"
 
 binutils:
 	bash "$(ROOT)/scripts/build-binutils.sh"

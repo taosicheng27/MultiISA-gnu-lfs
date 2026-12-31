@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	group	extension	examples	probe	required	notes
+LA-BASE	LoongArch64 base	LoongArch64 (LA64)	addi.d/add.d/sub.d/ld.d/sd.d/beq/jirl	gcc+binutils+qemu	yes	integer base and control flow
+LA-FPU	scalar floating point	LoongArch64 (LA64)	fadd.d/fsub.d/fmul.d/fld.d/fst.d/fcvt.d.w	gcc+binutils+qemu	yes	scalar FPU baseline
+LA-SYSTEM	system/privileged	LoongArch64 (LA64)	syscall/ertn/csrrd/csrwr/rdtime.d	gcc+kernel+gdb	yes	system and trap instructions
+LA-ATOMIC	atomic/memory ordering	LoongArch64 (LA64)	ll.w/sc.w/amswap.w/amadd.d/dbar	gcc+binutils+gdb	yes	atomic and barriers
+LA-LSX	optional SIMD	LSX(optional)	vadd.w/vmul.d/vld/vst	binutils+gcc -mlsx	no	128-bit vector extension
+LA-LASX	optional SIMD	LASX(optional)	xvadd.w/xvmul.d/xvld/xvst	binutils+gcc -mlasx	no	256-bit vector extension

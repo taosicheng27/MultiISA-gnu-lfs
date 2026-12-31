@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "patch-policy/v1"
+layers = ["common", "isa", "target"]
+common_dir = "patches/common"
+isa_dir = "patches/isa"
+target_dir = "patches/targets"
+explicit_order = true
+checksum = "sha256"
+notes = "补丁按 patches.toml 显式声明；target 目录保持兼容，后续可将 ISA 端口补丁迁移到 patches/isa/<isa>/<component>/。"

@@ -22,17 +22,7 @@ if [[ -z "${IMAGE:-}" ]]; then
     IMAGE="$LFS_BUILD/chapter10-image/$TARGET_IMAGE_FILE"
   fi
 fi
-if [[ -z "${QEMU_SYSTEM_BIN:-}" ]]; then
-  if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
-    if [[ -x "$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64" ]]; then
-      QEMU_SYSTEM_BIN="$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64"
-    else
-      QEMU_SYSTEM_BIN="$QEMU_SYSTEM"
-    fi
-  else
-    QEMU_SYSTEM_BIN="$QEMU_SYSTEM"
-  fi
-fi
+QEMU_SYSTEM_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
 QEMU_BIN="$QEMU_SYSTEM_BIN"
 LOG="${SYSTEMD_BOOT_LOG:-$LFS_LOGS_DIR/test-systemd-boot.log}"
 CLEAN="${SYSTEMD_BOOT_CLEAN_LOG:-$LFS_LOGS_DIR/test-systemd-boot.clean.log}"

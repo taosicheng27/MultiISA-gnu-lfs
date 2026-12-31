@@ -1,7 +1,7 @@
 From 917c78e2edafc3f9534f72672e13b01f083d806d Mon Sep 17 00:00:00 2001
 From: LinxISA Project <noreply@linxisa.org>
 Date: Sat, 26 Dec 2026 00:00:00 +0800
-Subject: [PATCH 4/4] treewide: enforce Linx PTO 0.58.6 ELF note and clang ABI
+Subject: [PATCH 4/5] treewide: enforce Linx PTO 0.58.6 ELF note and clang ABI
  workarounds
 
 Enforce canonical .note.pto.isa (release 0.58.6) verification in

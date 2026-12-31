@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-lfs/v1"
+isa = "riscv64"
+lfs_version = "13.1-systemd"
+stages_file = "config/targets/riscv64/lfs-stages.tsv"
+stage_count = 31
+
+[overrides]
+rootfs_fixes = ["scripts/lfs/rootfs-fix.sh"]
+notes = "共享 LFS 13.1-systemd 31 阶段；QEMU virt 使用 OpenSBI + RISC-V EDK2 + GRUB。"

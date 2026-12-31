@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-qemu/v1"
+isa = "loongarch64"
+qemu_version = "11.2.0"
+system_target = "loongarch64-softmmu"
+user_target = "loongarch64-linux-user"
+system_binary = "build/host/qemu-11.2.0/qemu-system-loongarch64"
+user_binary = "build/host/qemu-11.2.0/qemu-loongarch64"
+user_static_binary = "build/targets/loongarch64/host/qemu-static/qemu-loongarch64"
+machine = "virt"
+cpu = "la464"
+display = "gtk"
+serial = "vc"
+firmware = "edk2-loongarch64"
+boot_scheme = "uefi+grub"

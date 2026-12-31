@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+id	group	extension	examples	probe	required	notes
+LINX-BASE	LinxISA scalar base	LinxISA v0.58.6	scalar ALU/load-store/branch/CSR forms	gcc+binutils+qemu	yes	Linx64 baseline instruction set
+LINX-BLOCK	block ISA	block-isa	C.BSTART/C.BSTOP/block-relative flow	binutils+gcc blockify+qemu	yes	Linx block ISA control
+LINX-CBSTART	block start form	C.BSTART	C.BSTART fallback target/block entry	binutils+gcc+qemu	yes	block start instruction family
+LINX-BLOCKIFY	compiler blockify	linx-blockify	GCC blockify pass / fallback head insertion	gcc cc1 + qemu	yes	every-16-instruction fallback blockification
+LINX-SYSTEM	system/privileged	LinxISA v0.58.6	trap/IRQ/MMU/SSR/ACR/CSR forms	kernel+gdb+qemu	yes	Linx user/kernel privileged interface
+LINX-PTO-NOTE	ELF PTO note	PTO-note-184B	ELF .note PTO 184B canonical identity	scripts/check-note-identity.py	yes	clang/kernel/glibc note consistency
+LINX-A1-FORMS	ISA forms differential	A1-full-form	v0.58 773 instruction forms	tools/isa_form_diff.py + test-isa-forms	yes	full-form GNU/LLVM differential
+LINX-A3-PROFILE	obsolete profile reject	A3-v0.59.2-obsolete-reject	v0.59.2 obsolete forms rejection	test-isa-profile	yes	193 obsolete forms rejection

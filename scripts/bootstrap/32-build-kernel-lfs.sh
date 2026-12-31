@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 引导构建步骤：从官方 linux-7.1.8 + patches/targets/linx64/kernel-7.1.8/0001..0004-*.patch
+# 引导构建步骤：从官方 linux-7.1.8 + patches/targets/linx64/kernel-7.1.8/0001..0005-*.patch
 #          与 linx_lfs_defconfig（CONFIG_LINX_INTC=n + CONFIG_DEBUG_INFO_DWARF4=y）编译并引导验证
 #          LFS-Kernel（vendor/kernel/lfs-7.1.8-linx/）。
 set -euo pipefail
@@ -104,9 +104,9 @@ env \
   "LINX_DEBUG_PC_WATCH=0x10000,0x10002" \
   "LINX_DEBUG_PC_WATCH_HIT_LIMIT=1" \
   "LINX_DEBUG_PC_WATCH_PRINT=1" \
-  timeout --signal=TERM --kill-after=5s 60s \
+  timeout --signal=TERM --kill-after=5s 20s \
   "$QEMU_SYSTEM_BASELINE" \
-    -nographic -monitor none -machine virt -m 512M -smp 1 \
+    -display none -serial stdio -monitor none -machine virt -m 512M -smp 1 \
     -kernel "$BUILD/vmlinux" \
     -initrd "$PROOF_INITRD" \
     -append "lpj=1000000 loglevel=7 console=ttyS0 earlycon panic=-1" \

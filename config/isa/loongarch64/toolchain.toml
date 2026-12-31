@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-toolchain/v1"
+isa = "loongarch64"
+
+[binutils]
+target = "loongarch64-unknown-linux-gnu"
+patches = []
+
+[gcc]
+target = "loongarch64-unknown-linux-gnu"
+flags = ["-march=loongarch64", "-mabi=lp64d"]
+patches = []
+
+[gdb]
+target = "loongarch64-unknown-linux-gnu"
+patches = []
+
+[glibc]
+dynamic_loader = "ld-linux-loongarch-lp64d.so.1"
+patches = []
+
+[notes]
+native_host = false
+upstream_arch = true
+notes = "使用 GNU 官方 loongarch64 支持；ISA 扩展通过 -march 扩展与 HWCAP/LSX/LASX 探测。"

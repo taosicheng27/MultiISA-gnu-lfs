@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-kernel/v1"
+isa = "linx64"
+arch = "linx"
+version = "7.1.8-linx"
+config = "linx_lfs_defconfig"
+artifact = "vmlinux"
+boot_image = "boot/vmlinux-7.1.8-linx"
+
+[patchset]
+name = "kernel-7.1.8"
+dir = "patches/targets/linx64/kernel-7.1.8"
+base_version = "7.1.8"

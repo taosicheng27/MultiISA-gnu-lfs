@@ -1,0 +1,32 @@
+From 06c2f8a7ed1f94185fd57bd966de306899380071 Mon Sep 17 00:00:00 2001
+From: LinxISA Project <noreply@linxisa.org>
+Date: Sun, 27 Dec 2026 00:00:00 +0800
+Subject: [PATCH 5/5] arch/linx: populate Kconfig.debug bring-up debug options
+
+Define CONFIG_LINX_DEBUG and CONFIG_LINX_VIRT_UART_MARKERS (both default n)
+in arch/linx/Kconfig.debug for Linux 7.1.8-linx.
+
+Signed-off-by: Tao Sicheng <taosicheng2001@gmail.com>
+---
+
+diff --git a/arch/linx/Kconfig.debug b/arch/linx/Kconfig.debug
+index a4e40e5..83c2f71 100644
+--- a/arch/linx/Kconfig.debug
++++ b/arch/linx/Kconfig.debug
+@@ -1 +1,16 @@
+ # SPDX-License-Identifier: GPL-2.0-only
++
++config LINX_DEBUG
++	bool "Enable Linx bring-up debug output"
++	depends on ARCH_LINX
++	default n
++	help
++	  Enable low-level bring-up UART markers and debug dumps for
++	  LinxISA.  Keep disabled for normal boots.
++
++config LINX_VIRT_UART_MARKERS
++	bool "Enable Linx virt UART bring-up markers"
++	depends on LINX_DEBUG
++	default n
++	help
++	  Enable verbose virt UART markers during early bring-up.

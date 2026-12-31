@@ -31,7 +31,7 @@ inside_workspace() {
   esac
 }
 
-echo "== 需求基线（MultiISA-gnu-lfs V1.1.0）=="
+echo "== 需求基线（MultiISA-gnu-lfs V1.2.0）=="
 ok "工作区隔离：本机资源仅从工作区及子目录取用（$WORKSPACE），不足时按锁定哈希/Commit 联网获取"
 ok "五架构目标：构建 x86_64/aarch64/riscv64/loongarch64/linx64 GNU 工具链与 LFS 13.1-systemd（L0-L4）"
 if [[ -n "${MAX_JOBS:-}" ]]; then
@@ -89,10 +89,10 @@ if [[ -f "$UPSTREAM_REPOS_LOCK" ]]; then
       bad "upstream-repos.tsv [$cid] Commit SHA 必须为 40 位十六进制：$csha"
     fi
   done <"$UPSTREAM_REPOS_LOCK"
-  if (( up_rows == 8 )); then
-    ok "upstream-repos.tsv 锁定 $up_rows 个上游公开仓库（含 SeaBIOS/OpenSBI/EDK2 固件源码；五架构内核统一至官方 linux-7.1.8.tar.xz）"
+  if (( up_rows == 6 )); then
+    ok "upstream-repos.tsv 锁定 $up_rows 个上游公开仓库（LLVM/musl/dtc/SeaBIOS/OpenSBI 1.8.1/EDK2；五架构内核与 QEMU 11.2.0 统一至官方纯源码包）"
   else
-    bad "upstream-repos.tsv 期望 8 个锁定仓库，实际 $up_rows"
+    bad "upstream-repos.tsv 期望 6 个锁定仓库，实际 $up_rows"
   fi
 else
   bad "缺少上游源码锁定表：$UPSTREAM_REPOS_LOCK"
@@ -135,7 +135,7 @@ fi
 
 if (( STATIC_ONLY == 0 )); then
   echo "== GNU 源码来源与引导依赖检查 =="
-  for tarball in binutils gcc glibc gdb grub gmp mpfr mpc; do
+  for tarball in binutils gcc glibc gdb grub qemu gmp mpfr mpc; do
     found=$(find "$GNU_LFS" -maxdepth 4 -name "${tarball}-*.tar.*" -not -path "$LFS_PACKAGES/*" 2>/dev/null | head -5)
     if [[ -n "$found" ]]; then
       bad "vendor/lfs13.1sd 之外存在 $tarball tarball："
@@ -145,7 +145,7 @@ if (( STATIC_ONLY == 0 )); then
     fi
   done
   for tarball in binutils-2.47.tar.xz gcc-16.2.0.tar.xz glibc-2.44.tar.xz \
-                 gdb-18.1.tar.xz grub-2.14.tar.xz linux-7.1.8.tar.xz \
+                 gdb-18.1.tar.xz grub-2.14.tar.xz linux-7.1.8.tar.xz qemu-11.2.0.tar.xz \
                  gmp-6.3.0.tar.xz mpfr-4.2.2.tar.xz mpc-1.4.1.tar.xz; do
     if [[ -f "$LFS_PACKAGES/$tarball" ]]; then
       ok "vendor/lfs13.1sd/$tarball"
@@ -204,10 +204,10 @@ else
       ext_pending=$((ext_pending + 1))
     fi
   done <"$registry"
-  if (( ext_rows == 61 )); then
+  if (( ext_rows == 76 )); then
     ok "external-sources.tsv 已登记 $ext_rows 个官方纯源码包（零二进制包；已核验哈希: $ext_verified，待下载: $ext_pending）"
   else
-    bad "external-sources.tsv 登记条目数应为 61，实际 $ext_rows"
+    bad "external-sources.tsv 登记条目数应为 76，实际 $ext_rows"
   fi
 fi
 
@@ -264,10 +264,10 @@ if (( STATIC_ONLY == 1 )); then
       bad "补丁缺少 From/Date/Subject/Signed-off-by/--- 标准头部：${p#"$ROOT"/}"
     fi
   done < <(find "$ROOT/patches" -type f -name '*.patch' -print0 | sort -z)
-  if (( patch_total == 36 )); then
-    ok "补丁总数 36"
+  if (( patch_total == 37 )); then
+    ok "补丁总数 37"
   else
-    bad "补丁总数应为 36，实际 $patch_total"
+    bad "补丁总数应为 37，实际 $patch_total"
   fi
 
   mkdir -p "$TMP_ROOT"
@@ -344,7 +344,7 @@ for lf in sorted(lic_dir.glob("*.txt")):
 
 re_spdx = re.compile(r"SPDX-License-Identifier:\s*([A-Za-z0-9.+ ()-]+?)(?:\s*-->|\s*\*/|\s*$)", re.M)
 re_cpr = re.compile(r"SPDX-FileCopyrightText:\s*(.+?)(?:\s*-->|\s*\*/|\s*$)", re.M)
-toml_only_allowed = {"VERSION", "LICENSE", "NOTICE", "CITATION.cff", "config/isa/linxisa-v0.58.json"}
+toml_only_allowed = {"VERSION", "LICENSE", "NOTICE", "CITATION.cff", "config/isa/linxisa-v0.58.json", "config/isa/core/schema/isa-module.schema.json"}
 
 used_licenses = set()
 

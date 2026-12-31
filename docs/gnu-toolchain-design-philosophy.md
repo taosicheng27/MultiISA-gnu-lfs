@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors -->
 # GNU 工具链设计哲学与架构分析（binutils / GCC / glibc / GDB）
 
-> 版本：V1.1.0（2026-12-26）
+> 版本：V1.2.0（2026-12-29）
 > 分析对象：本工作区五目标（x86_64 / aarch64 / riscv64 / loongarch64 / linx64）共用的 GNU 工具链，重点以 Linx64 的完整移植栈为观察样本：
 > - `binutils 2.47`（BFD / opcodes / gas / ld / binutils 工具集）
 > - `GCC 16.2.0`（driver / 前端 / 中端 / 后端 / libgcc / libstdc++ / LTO）
@@ -1968,7 +1968,7 @@ gdbserver 架构
 │   ├── low_get_next_pcs：块头解码计算可能下一 PC（软件单步）
 │   └── low_prepare_to_resume：恢复/准备执行（含块状态处理）
 └── QEMU gdbstub：QEMU 在模拟器中实现 RSP 子集，直接读写虚拟 CPU 寄存器/
-    内存/断点；Linx QEMU 补丁 0006–0008 提供 gdbstub、块头断点、恢复 PC/ICALL
+    内存/断点；Linx QEMU 补丁 0006（0001-linx-target-core.patch） 提供 gdbstub、块头断点、恢复 PC/ICALL
     目标修复；与 GDB 的 25 寄存器 XML 对齐。
 ```
 

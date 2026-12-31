@@ -152,6 +152,16 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" != 1 ]]; then
   done
 fi
 
+# ncurses' pkg-config generator copies LDFLAGS (-pie) into Libs;
+# strip it so target builds using ncursesw.pc do not pass -pie to -shared.
+for pc_dir in "$TARGET/usr/lib/pkgconfig" "$TARGET/usr/lib64/pkgconfig"; do
+  [[ -d "$pc_dir" ]] || continue
+  for pc in "$pc_dir"/*.pc; do
+    [[ -e "$pc" ]] || continue
+    sed -i 's/ -pie//g' "$pc"
+  done
+done
+
 # --- 3.1 D-Bus 系统总线运行目录/机器 ID -----------------------------------
 mkdir -p "$TARGET/run/dbus" "$TARGET/var/lib/dbus"
 chmod 0755 "$TARGET/run/dbus" "$TARGET/var/lib/dbus"

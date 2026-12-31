@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-defaults/v1"
+project = "MultiISA-gnu-lfs"
+lfs_version = "13.1-systemd"
+kernel_base_version = "7.1.8"
+qemu_version = "11.2.0"
+conformance_level = "L4"
+conformance_matrix = "docs/conformance-matrix.md"
+evidence_file = "logs/evidence-verify.tsv"
+support_five_isas = true

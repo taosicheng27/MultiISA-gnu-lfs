@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
-# 资产完整性检查：离线纯文本仓库资产（--static）或引导依赖 + 61 包源码池 + note 一致性。
+# 资产完整性检查：离线纯文本仓库资产（--static）或引导依赖 + 76 包源码池 + note 一致性。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -53,32 +53,36 @@ if (( STATIC == 1 )); then
     LICENSES/LGPL-2.1-or-later.txt \
     LICENSES/GPL-2.0-only.txt LICENSES/GPL-2.0-or-later.txt \
     LICENSES/LicenseRef-LinxISA-Specification.txt LICENSES/MIT.txt \
+    LICENSES/Artistic-1.0-Perl.txt LICENSES/GPL-1.0-or-later.txt \
     config/versions.env config/components.lock config/upstream-repos.tsv \
     config/external-sources.tsv config/lfs13.1-systemd-packages.tsv config/lfs13.1-systemd-probes.tsv \
-    config/other-projects.deny config/isa/linxisa-v0.58.json config/kernel/config-linx-fixed \
+    config/other-projects.deny config/isa/linxisa-v0.58.json config/isa/registry.toml \
+    config/isa/core/schema/isa-module.schema.json config/kernel/config-linx-fixed \
     examples/README.md examples/hello.c examples/cxx_eh.cpp; do
     check_file "$ROOT/$f"
   done
   for arch in linx64 x86_64 aarch64 riscv64 loongarch64; do
-    for tf in target.env components.lock lfs-stages.tsv; do
+    for tf in target.env components.lock lfs-stages.tsv isa.toml; do
       check_file "$ROOT/config/targets/$arch/$tf"
     done
   done
   for x in \
     bootstrap.sh scripts/normalize-pto-note.py scripts/lfs-completeness.py scripts/verify-evidence.py \
+    scripts/isa_config.py scripts/isa_coverage.py scripts/build-qemu-unified.sh scripts/check-qemu-paths.sh \
     scripts/build-edk2-firmware.sh scripts/build-grub-efi.sh scripts/bootstrap/65-build-firmware.sh \
     tests/test-pto-note-normalize.sh tests/test-isa-forms.sh tests/test-isa-profile.sh \
     scripts/lfs/rootfs-fix.sh scripts/lfs/rootfs-stage.sh scripts/lfs/chapter08-extra-packages.sh \
+    scripts/lfs/chapter08-perl-python.sh \
     scripts/lfs/stages/chapter07-chroot.sh scripts/lfs/stages/chapter08-system.sh \
     scripts/lfs/stages/chapter10-image.sh scripts/lfs/stages/chapter11-diskboot.sh \
     scripts/lfs/stages/chapter11-diskboot-uefi.sh; do
     check_exec "$ROOT/$x"
   done
   patch_count="$(find "$ROOT/patches" -type f -name '*.patch' | wc -l)"
-  if (( patch_count == 36 )); then
-    ok "patches: 36"
+  if (( patch_count == 37 )); then
+    ok "patches: 37"
   else
-    bad "patches: expected 36, got $patch_count"
+    bad "patches: expected 37, got $patch_count"
   fi
   if python3 - "$ROOT/config/isa/linxisa-v0.58.json" <<'PY'
 import json, sys
@@ -132,7 +136,7 @@ check_boot_file "$LFS_PACKAGES/wget-list"
 check_boot_file "$LFS_PACKAGES/check.sh"
 for pkg in "binutils-${BINUTILS_VERSION}.tar.xz" "gcc-${GCC_VERSION}.tar.xz" \
            "glibc-${GLIBC_VERSION}.tar.xz" "gdb-${GDB_VERSION}.tar.xz" \
-           "grub-${GRUB_VERSION}.tar.xz" "linux-${MAINSTREAM_KERNEL_VERSION}.tar.xz"; do
+           "grub-${GRUB_VERSION}.tar.xz" "linux-${MAINSTREAM_KERNEL_VERSION}.tar.xz" "qemu-${QEMU_VERSION}.tar.xz"; do
   if [[ ! -s "$LFS_PACKAGES/$pkg" ]]; then
     bad "missing $pkg"
   else
@@ -170,7 +174,7 @@ fi
 
 echo "== linx sources =="
 for p in \
-  "$GNU_LFS/src/targets/linx64/qemu-linx/meson.build" \
+  "$QEMU_SRC/meson.build" \
   "$KERNEL_SRC/arch/linx/Kconfig"; do
   if [[ -e "$p" ]]; then ok "$p"; else warn "not extracted yet: $p"; fi
 done

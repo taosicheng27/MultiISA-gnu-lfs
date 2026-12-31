@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "target-isa-binding/v1"
+target = "x86_64"
+isa = "x86_64"
+target_env = "config/targets/x86_64/target.env"
+components_lock = "config/targets/x86_64/components.lock"
+stages_file = "config/targets/x86_64/lfs-stages.tsv"

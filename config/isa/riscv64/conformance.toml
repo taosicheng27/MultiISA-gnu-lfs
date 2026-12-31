@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-FileCopyrightText: 2026 MultiISA-gnu-lfs Contributors
+schema = "isa-conformance/v1"
+isa = "riscv64"
+target = "riscv64"
+level = "L4"
+probes = ["elf-machine", "dynamic-loader", "isa-baseline", "opensbi-uefi-grub", "qemu-system-smoke", "qemu-user-smoke"]
+evidence = "logs/evidence-verify.tsv"
+notes = "L4: OpenSBI v1.8.1 + RISC-V EDK2 UEFI + GRUB standalone riscv64-efi，root=/dev/vda2。"

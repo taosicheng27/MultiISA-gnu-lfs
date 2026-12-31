@@ -32,6 +32,8 @@ mkdir -p "$BUILD"
 cd "$BUILD"
 
 log "configure gcc pass1"
+CFLAGS="${GCC_PASS1_CFLAGS:--O2}" \
+CXXFLAGS="${GCC_PASS1_CXXFLAGS:--O2}" \
 "$SRC/configure" \
   --target="$LFS_TGT" \
   --prefix="$LFS_TOOLS" \

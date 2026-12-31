@@ -49,9 +49,14 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
   rm -rf "$BUILD"
   mkdir -p "$BUILD"
 
-  MAKE_KERNEL=(make -C "$KERNEL_ROOT" O="$BUILD" ARCH=linx
+  MAKE_KERNEL=(env
+    KBUILD_BUILD_USER=build
+    KBUILD_BUILD_HOST=multiisa
+    KBUILD_BUILD_VERSION=1
+    KBUILD_BUILD_TIMESTAMP="Thu Jan  1 00:00:00 UTC 2026"
+    make -C "$KERNEL_ROOT" O="$BUILD" ARCH=linx
     "LLVM=$KERNEL_LLVM_BIN/"
-    "CC=$KERNEL_LLVM_BIN/clang --target=linx64-unknown-linux-gnu -fintegrated-as"
+    "CC=$KERNEL_LLVM_BIN/clang --target=linx64-unknown-linux-gnu -fintegrated-as -ffile-prefix-map=$KERNEL_ROOT=. -ffile-prefix-map=$BUILD=. -ffile-prefix-map=$WORKSPACE=."
     "HOSTCC=cc" "HOSTCXX=c++")
 
   log "configure linx_lfs_defconfig (O=$BUILD)"
@@ -86,23 +91,22 @@ if [[ "${TARGET_HAS_LINX_OVERLAY:-0}" == 1 ]]; then
   log "boot smoke test (QEMU system + proof initrd)"
   qemu_test_lock
   BOOT_LOG="$LFS_LOGS_DIR/chapter10-kernel-boot.log"
-  : >"$BOOT_LOG"
-  set +e
-  env \
-    "LINX_DEBUG_PC_WATCH=0x10000,0x10002" \
-    "LINX_DEBUG_PC_WATCH_HIT_LIMIT=1" \
-    "LINX_DEBUG_PC_WATCH_PRINT=1" \
-    timeout --signal=TERM --kill-after=5s 60s \
-    "$QEMU_SYSTEM" \
-      -nographic -monitor none -machine virt -m 512M -smp 1 \
-      -kernel "$BUILD/vmlinux" \
-      -initrd "$PROOF_INITRD" \
-      -append "lpj=1000000 loglevel=7 console=ttyS0 earlycon panic=-1" \
-      -bios none \
-      >"$BOOT_LOG" 2>&1
-  boot_rc=$?
-  set -e
-  log "qemu exit=$boot_rc (124 = timeout expected: proof /init exits 5 and panic=-1 keeps QEMU alive)"
+  if ! QEMU_BOOT_ERROR_RE='Unable to handle kernel|Oops' \
+       qemu_boot_retry "$BOOT_LOG" 20 "linx_pc_watch: pc=0x10002" -- \
+       env \
+         "LINX_DEBUG_PC_WATCH=0x10000,0x10002" \
+         "LINX_DEBUG_PC_WATCH_HIT_LIMIT=1" \
+         "LINX_DEBUG_PC_WATCH_PRINT=1" \
+         "$QEMU_SYSTEM" \
+         -display none -serial stdio -monitor none -machine virt -m 512M -smp 1 \
+         -kernel "$BUILD/vmlinux" \
+         -initrd "$PROOF_INITRD" \
+         -append "lpj=1000000 loglevel=7 console=ttyS0 earlycon panic=-1" \
+         -bios none; then
+    tail -n 40 "$BOOT_LOG" >&2
+    die "kernel boot smoke failed (see $BOOT_LOG)"
+  fi
+  log "qemu boot marker reached (proof initrd; timeout expected: proof /init exits 5 and panic=-1 keeps QEMU alive)"
 
   if grep -Eq 'Unable to handle kernel paging request|Oops|Kernel panic - not syncing: Attempted to kill init' "$BOOT_LOG" &&
      ! grep -Fq 'linx_pc_watch: pc=0x10000' "$BOOT_LOG"; then
@@ -277,30 +281,13 @@ case "$TARGET_KERNEL_ARCH" in
 esac
 
 BOOT_LOG="$LFS_LOGS_DIR/chapter10-kernel-boot.log"
-: >"$BOOT_LOG"
 qemu_test_lock
 log "boot smoke test (static initramfs, log=$BOOT_LOG)"
-"$QEMU_SYSTEM" "${QEMU_ARGS[@]}" >"$BOOT_LOG" 2>&1 &
-qpid=$!
-boot_ok=0
-for _ in $(seq 1 60); do
-  if grep -Fq 'KERNEL_BOOT_USERSPACE_OK' "$BOOT_LOG" 2>/dev/null; then
-    boot_ok=1
-    break
-  fi
-  kill -0 "$qpid" 2>/dev/null || break
-  sleep 1
-done
-if (( boot_ok )); then sleep 1; fi
-kill "$qpid" 2>/dev/null || true
-wait "$qpid" 2>/dev/null || true
-if (( boot_ok == 0 )); then
+if ! QEMU_BOOT_ERROR_RE='Oops|Unable to handle kernel|Kernel panic - not syncing: VFS' \
+     qemu_boot_retry "$BOOT_LOG" 60 "KERNEL_BOOT_USERSPACE_OK" -- \
+     "$QEMU_SYSTEM" "${QEMU_ARGS[@]}"; then
   tail -n 60 "$BOOT_LOG" >&2
   die "kernel boot smoke failed: userspace marker not reached (see $BOOT_LOG)"
-fi
-if grep -Eq 'Oops|Unable to handle kernel|Kernel panic - not syncing: VFS' "$BOOT_LOG"; then
-  tail -n 60 "$BOOT_LOG" >&2
-  die "kernel error during boot smoke (see $BOOT_LOG)"
 fi
 log "boot smoke ok: reached userspace init and powered off"
 

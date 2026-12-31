@@ -24,13 +24,7 @@ if [[ -z "${IMAGE:-}" ]]; then
     IMAGE="$LFS_BUILD/chapter10-image/lfs-linx.img"
   fi
 fi
-if [[ -z "${QEMU_SYSTEM_BIN:-}" ]]; then
-  if [[ -x "$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64" ]]; then
-    QEMU_SYSTEM_BIN="$TARGET_HOST_BUILD_ROOT/qemu-system-gtk/qemu-system-linx64"
-  else
-    QEMU_SYSTEM_BIN="$QEMU_SYSTEM"
-  fi
-fi
+QEMU_SYSTEM_BIN="${QEMU_SYSTEM_BIN:-$QEMU_SYSTEM}"
 QEMU_BIN="$QEMU_SYSTEM_BIN"
 GCC="$LFS/tools/bin/$LFS_TGT-gcc"
 HOSTPORT="${GDB_TEST_HOSTPORT:-24610}"
